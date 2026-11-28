@@ -4,6 +4,7 @@ import { readApiConfig } from "./config.js";
 import {
   createConfiguredAuthCodeDelivery,
   createTwilioSmsTransport,
+  upcomingChargeMessage,
   type SmsTransport,
 } from "./email-delivery.js";
 
@@ -42,6 +43,24 @@ const twilioConfig = readApiConfig({
   TWILIO_AUTH_TOKEN: "test-only-auth-token",
   TWILIO_PHONE_NUMBER: "+15551234567",
   SMS_REQUEST_TIMEOUT_SECONDS: "10",
+});
+
+describe("upcoming charge reminder email", () => {
+  it("includes amount and Pakistan-time due without session secrets", () => {
+    const message = upcomingChargeMessage("no-reply@skillup.example", {
+      email: "learner@example.com",
+      amountMinor: 99_000,
+      currency: "PKR",
+      nextDueAt: new Date("2026-08-31T19:00:00.000Z"),
+      planLabel: "Premium",
+    });
+    expect(message.to).toBe("learner@example.com");
+    expect(message.subject).toContain("Upcoming SkillUp Premium charge");
+    expect(message.text).toMatch(/Rs\s*990|PKR\s*990/);
+    expect(message.text).toContain("Pakistan time");
+    expect(message.text).toContain("cancel");
+    expect(JSON.stringify(message)).not.toContain("sessionToken");
+  });
 });
 
 describe("configured authentication code delivery", () => {

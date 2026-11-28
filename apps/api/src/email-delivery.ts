@@ -28,6 +28,74 @@ function formatExpiry(expiresAt: Date): string {
   }).format(expiresAt);
 }
 
+function formatPkrMajor(amountMinor: number): string {
+  const major = amountMinor / 100;
+  return new Intl.NumberFormat("en-PK", {
+    style: "currency",
+    currency: "PKR",
+    maximumFractionDigits: major % 1 === 0 ? 0 : 2,
+  }).format(major);
+}
+
+function formatKarachiDateTime(when: Date): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Karachi",
+    dateStyle: "medium",
+    timeStyle: "short",
+    hourCycle: "h23",
+  }).format(when);
+}
+
+/** Upcoming auto-charge notice (~48h before JazzCash debit). */
+export function upcomingChargeMessage(
+  from: string,
+  input: Readonly<{
+    email: string;
+    amountMinor: number;
+    currency: string;
+    nextDueAt: Date;
+    planLabel?: string;
+  }>,
+): SignInMessage {
+  const amount =
+    input.currency.toUpperCase() === "PKR"
+      ? formatPkrMajor(input.amountMinor)
+      : `${(input.amountMinor / 100).toFixed(2)} ${input.currency}`;
+  const when = formatKarachiDateTime(input.nextDueAt);
+  const plan = input.planLabel?.trim() || "Premium";
+  return {
+    from,
+    to: input.email,
+    subject: `Upcoming SkillUp ${plan} charge on ${when}`,
+    text: [
+      `Your SkillUp ${plan} subscription will renew soon.`,
+      "",
+      `Amount: ${amount}`,
+      `Scheduled charge: ${when} (Pakistan time)`,
+      "",
+      "Your linked JazzCash wallet will be charged automatically. No action is needed if you want to keep Premium.",
+      "To cancel before the charge, open SkillUp → Premium / Billing and cancel your subscription.",
+      "",
+      "If you did not expect this email, sign in to SkillUp and review your billing settings.",
+    ].join("\n"),
+    html: [
+      '<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a">',
+      `<h1 style="font-size:22px;margin:0 0 16px">Upcoming ${plan} charge</h1>`,
+      `<p style="margin:0 0 12px">Your SkillUp ${plan} subscription will renew soon.</p>`,
+      `<p style="margin:0 0 8px"><strong>Amount:</strong> ${amount}</p>`,
+      `<p style="margin:0 0 16px"><strong>Scheduled charge:</strong> ${when} (Pakistan time)</p>`,
+      "<p style=\"margin:0 0 12px\">Your linked JazzCash wallet will be charged automatically. No action is needed if you want to keep Premium.</p>",
+      '<p style="margin:0 0 12px">To cancel before the charge, open SkillUp → Premium / Billing and cancel your subscription.</p>',
+      '<p style="color:#475569;margin:0">If you did not expect this email, sign in to SkillUp and review your billing settings.</p>',
+      "</div>",
+    ].join(""),
+    headers: {
+      "X-Auto-Response-Suppress": "All",
+      "X-Entity-Ref-ID": "skillup-upcoming-charge",
+    },
+  };
+}
+
 function signInMessage(
   from: string,
   input: Readonly<{ email: string; code: string; expiresAt: Date }>,

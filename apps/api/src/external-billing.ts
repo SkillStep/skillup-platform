@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import type { AuthService } from "./auth.js";
 import type { ApiConfig } from "./config.js";
+import { createSmtpTransport, upcomingChargeMessage } from "./email-delivery.js";
 import {
   type ExternalPaymentClient,
   type ExternalPaymentPlan,
@@ -42,6 +43,7 @@ const PaymentWebhookTypeSchema = z.enum([
   "subscription.created",
   "subscription.activated",
   "subscription.renewed",
+  "subscription.charge_upcoming",
   "subscription.past_due",
   "subscription.payment_failed",
   "subscription.expired",
@@ -374,9 +376,82 @@ export function createExternalBillingService(
     config: ApiConfig;
     client: ExternalPaymentClient;
     now?: () => Date;
+    /** Optional override for tests; defaults to SMTP when EMAIL_PROVIDER=smtp. */
+    sendUpcomingChargeEmail?: (
+      input: Readonly<{
+        email: string;
+        amountMinor: number;
+        currency: string;
+        nextDueAt: Date;
+        planLabel?: string;
+      }>,
+    ) => Promise<void>;
   }>,
 ): ExternalBillingService {
   const now = options.now ?? (() => new Date());
+
+  async function defaultSendUpcomingChargeEmail(
+    input: Readonly<{
+      email: string;
+      amountMinor: number;
+      currency: string;
+      nextDueAt: Date;
+      planLabel?: string;
+    }>,
+  ): Promise<void> {
+    if (options.config.EMAIL_PROVIDER !== "smtp") {
+      if (options.config.APP_ENV === "local") {
+        console.info(
+          `[local-billing] upcoming charge email for ${input.email}: ${input.amountMinor} ${input.currency} at ${input.nextDueAt.toISOString()}`,
+        );
+      }
+      return;
+    }
+    const from = options.config.EMAIL_FROM;
+    if (!from) return;
+    const smtp = createSmtpTransport(options.config);
+    await smtp.sendMail(upcomingChargeMessage(from, input));
+  }
+
+  const sendUpcomingChargeEmail =
+    options.sendUpcomingChargeEmail ?? defaultSendUpcomingChargeEmail;
+
+  async function maybeEmailUpcomingCharge(event: PaymentWebhook): Promise<void> {
+    if (event.type !== "subscription.charge_upcoming") return;
+    const data = event.data;
+    const amountMinor = Number(data.amountMinor);
+    const currency = typeof data.currency === "string" ? data.currency : "PKR";
+    const nextDueRaw = typeof data.nextDueAt === "string" ? data.nextDueAt : null;
+    const nextDueAt = nextDueRaw ? new Date(nextDueRaw) : null;
+    if (!Number.isFinite(amountMinor) || amountMinor < 0 || !nextDueAt || Number.isNaN(nextDueAt.getTime())) {
+      return;
+    }
+
+    const emailRow = await options.pool.query<{ email_display: string }>(
+      `select email_display
+         from user_email_identities
+        where user_id = $1
+        limit 1`,
+      [event.userId],
+    );
+    const email = emailRow.rows[0]?.email_display?.trim();
+    if (!email) return;
+
+    const planCode = typeof data.planCode === "string" ? data.planCode : "";
+    const planLabel = planCode.toLowerCase().includes("year")
+      ? "Premium yearly"
+      : planCode
+        ? "Premium"
+        : "Premium";
+
+    await sendUpcomingChargeEmail({
+      email,
+      amountMinor,
+      currency,
+      nextDueAt,
+      planLabel,
+    });
+  }
 
   async function listPlans(): Promise<readonly BillingPlan[]> {
     const actual = await options.client.listPlans();
@@ -757,6 +832,11 @@ export function createExternalBillingService(
           eventCreatedAt,
           reason: `Payment-service event ${event.type}`,
         });
+        try {
+          await maybeEmailUpcomingCharge(event);
+        } catch (mailError) {
+          console.error("Upcoming charge email failed.", mailError);
+        }
         await finishWebhook(
           options.pool,
           event.eventId,
