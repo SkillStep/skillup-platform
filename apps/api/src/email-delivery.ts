@@ -84,7 +84,7 @@ export function upcomingChargeMessage(
       `<p style="margin:0 0 12px">Your SkillUp ${plan} subscription will renew soon.</p>`,
       `<p style="margin:0 0 8px"><strong>Amount:</strong> ${amount}</p>`,
       `<p style="margin:0 0 16px"><strong>Scheduled charge:</strong> ${when} (Pakistan time)</p>`,
-      "<p style=\"margin:0 0 12px\">Your linked JazzCash wallet will be charged automatically. No action is needed if you want to keep Premium.</p>",
+      '<p style="margin:0 0 12px">Your linked JazzCash wallet will be charged automatically. No action is needed if you want to keep Premium.</p>',
       '<p style="margin:0 0 12px">To cancel before the charge, open SkillUp → Premium / Billing and cancel your subscription.</p>',
       '<p style="color:#475569;margin:0">If you did not expect this email, sign in to SkillUp and review your billing settings.</p>',
       "</div>",

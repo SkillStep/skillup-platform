@@ -413,8 +413,7 @@ export function createExternalBillingService(
     await smtp.sendMail(upcomingChargeMessage(from, input));
   }
 
-  const sendUpcomingChargeEmail =
-    options.sendUpcomingChargeEmail ?? defaultSendUpcomingChargeEmail;
+  const sendUpcomingChargeEmail = options.sendUpcomingChargeEmail ?? defaultSendUpcomingChargeEmail;
 
   async function maybeEmailUpcomingCharge(event: PaymentWebhook): Promise<void> {
     if (event.type !== "subscription.charge_upcoming") return;
@@ -423,7 +422,12 @@ export function createExternalBillingService(
     const currency = typeof data.currency === "string" ? data.currency : "PKR";
     const nextDueRaw = typeof data.nextDueAt === "string" ? data.nextDueAt : null;
     const nextDueAt = nextDueRaw ? new Date(nextDueRaw) : null;
-    if (!Number.isFinite(amountMinor) || amountMinor < 0 || !nextDueAt || Number.isNaN(nextDueAt.getTime())) {
+    if (
+      !Number.isFinite(amountMinor) ||
+      amountMinor < 0 ||
+      !nextDueAt ||
+      Number.isNaN(nextDueAt.getTime())
+    ) {
       return;
     }
 
