@@ -19,6 +19,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - name: Remove runtime env files before foundation check
+        run: |
+          rm -f .env
+          find . -maxdepth 1 -type f -name '.env.*' ! -name '.env.example' -delete
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
