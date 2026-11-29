@@ -397,6 +397,7 @@ jobs:
                     if key not in written:
                         output.append(f'{key}={updates[key]}')
                         written.add(key)
+                    # Drop duplicate key occurrences so stale values cannot override.
                     continue
                 output.append(line)
             for key, value in updates.items():
