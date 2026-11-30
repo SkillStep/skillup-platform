@@ -97,8 +97,7 @@ export function acknowledgeExternalWalletReturn(
   }
   // Wallet link succeeded (linked / already_terminal). First charge may still settle via
   // webhook, but the browser return should unlock the success UI — not stay on pending forever.
-  const status =
-    outcome === "linked" || outcome === "already_terminal" ? "succeeded" : "pending";
+  const status = outcome === "linked" || outcome === "already_terminal" ? "succeeded" : "pending";
   return {
     statusCode: 201,
     body: {
