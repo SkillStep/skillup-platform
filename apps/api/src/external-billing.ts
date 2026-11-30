@@ -418,9 +418,9 @@ export function createExternalBillingService(
   async function maybeEmailUpcomingCharge(event: PaymentWebhook): Promise<void> {
     if (event.type !== "subscription.charge_upcoming") return;
     const data = event.data;
-    const amountMinor = Number(data.amountMinor);
-    const currency = typeof data.currency === "string" ? data.currency : "PKR";
-    const nextDueRaw = typeof data.nextDueAt === "string" ? data.nextDueAt : null;
+    const amountMinor = Number(data["amountMinor"]);
+    const currency = typeof data["currency"] === "string" ? data["currency"] : "PKR";
+    const nextDueRaw = typeof data["nextDueAt"] === "string" ? data["nextDueAt"] : null;
     const nextDueAt = nextDueRaw ? new Date(nextDueRaw) : null;
     if (
       !Number.isFinite(amountMinor) ||
@@ -441,7 +441,7 @@ export function createExternalBillingService(
     const email = emailRow.rows[0]?.email_display?.trim();
     if (!email) return;
 
-    const planCode = typeof data.planCode === "string" ? data.planCode : "";
+    const planCode = typeof data["planCode"] === "string" ? data["planCode"] : "";
     const planLabel = planCode.toLowerCase().includes("year")
       ? "Premium yearly"
       : planCode
