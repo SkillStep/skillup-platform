@@ -66,7 +66,7 @@ describe("JazzCash IPN forward", () => {
     expect(missing.body).toEqual({ received: true, status: "ignored_unknown" });
   });
 
-  it("turns a linked wallet return into a pending order and keeps failures", () => {
+  it("turns a linked wallet return into a succeeded order and keeps failures", () => {
     const linked = acknowledgeExternalWalletReturn(
       { disposition: "applied", body: { ok: true, kind: "wallet", outcome: "linked" } },
       "R1",
@@ -75,7 +75,22 @@ describe("JazzCash IPN forward", () => {
       statusCode: 201,
       body: {
         checkoutMode: "jazzcash_wallet_link",
-        order: { id: "R1", status: "pending" },
+        order: { id: "R1", status: "succeeded" },
+      },
+    });
+
+    const already = acknowledgeExternalWalletReturn(
+      {
+        disposition: "applied",
+        body: { ok: true, kind: "wallet", outcome: "already_terminal" },
+      },
+      "R2",
+    );
+    expect(already).toEqual({
+      statusCode: 201,
+      body: {
+        checkoutMode: "jazzcash_wallet_link",
+        order: { id: "R2", status: "succeeded" },
       },
     });
 

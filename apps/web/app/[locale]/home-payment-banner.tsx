@@ -119,13 +119,73 @@ function paymentCopy(payment: string | null | undefined): Readonly<{
 }
 
 export function HomePaymentBanner({ payment, orderId, conversionReceipt }: PaymentBannerProps) {
-  const copy = paymentCopy(payment);
   const titleId = useId();
-  const [visible, setVisible] = useState(Boolean(copy));
+  const [resolvedPayment, setResolvedPayment] = useState(payment ?? null);
+  const copy = paymentCopy(resolvedPayment);
+  const [visible, setVisible] = useState(Boolean(paymentCopy(payment)));
   const [guestAuthPrompt, setGuestAuthPrompt] = useState(false);
 
   useEffect(() => {
-    if (!copy || !payment) return;
+    setResolvedPayment(payment ?? null);
+    setVisible(Boolean(paymentCopy(payment)));
+  }, [payment]);
+
+  // If JazzCash returned pending (charge still settling), poll billing status briefly
+  // and upgrade the banner to succeeded once Premium is granted.
+  useEffect(() => {
+    if (payment !== "pending") return;
+    let cancelled = false;
+    let attempts = 0;
+    const poll = async () => {
+      attempts += 1;
+      try {
+        const response = await fetch("/api/v1/billing/status", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (cancelled) return;
+        if (response.ok) {
+          const payload = (await response.json().catch(() => ({}))) as Readonly<{
+            status?: Readonly<{
+              wallet_linked?: boolean;
+              subscription_status?: string;
+              current_period_paid?: boolean;
+              last_payment_status?: string | null;
+            }>;
+            alreadySubscribed?: boolean;
+          }>;
+          const st = payload.status;
+          const active =
+            payload.alreadySubscribed === true ||
+            st?.subscription_status === "active" ||
+            st?.subscription_status === "trialing" ||
+            st?.last_payment_status === "completed" ||
+            (st?.wallet_linked === true && st?.current_period_paid === true);
+          if (active) {
+            setResolvedPayment("succeeded");
+            return;
+          }
+        }
+      } catch {
+        // keep pending; retry below
+      }
+      if (!cancelled && attempts < 15) {
+        window.setTimeout(() => {
+          void poll();
+        }, 2000);
+      }
+    };
+    const timer = window.setTimeout(() => {
+      void poll();
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [payment]);
+
+  useEffect(() => {
+    if (!copy || !resolvedPayment) return;
     if (copy.tone === "success") markPremiumUnlocked();
 
     let cancelled = false;
@@ -135,7 +195,7 @@ export function HomePaymentBanner({ payment, orderId, conversionReceipt }: Payme
       if (orderId) {
         let receiptVerified = false;
         let allowConversion = true;
-        if (payment === "succeeded") {
+        if (resolvedPayment === "succeeded") {
           const hasQueryReceipt = Boolean(conversionReceipt?.trim());
           const verifyResult = await verifyConversionReceipt(orderId, conversionReceipt);
           receiptVerified = verifyResult === "verified";
@@ -145,7 +205,7 @@ export function HomePaymentBanner({ payment, orderId, conversionReceipt }: Payme
         }
         if (!cancelled && allowConversion) {
           trackPaymentConversion({
-            paymentStatus: payment,
+            paymentStatus: resolvedPayment,
             transactionId: orderId,
             receiptVerified,
           });
@@ -178,7 +238,7 @@ export function HomePaymentBanner({ payment, orderId, conversionReceipt }: Payme
     return () => {
       cancelled = true;
     };
-  }, [conversionReceipt, copy, orderId, payment]);
+  }, [conversionReceipt, copy, orderId, resolvedPayment]);
 
   if (!copy || !visible) return null;
 

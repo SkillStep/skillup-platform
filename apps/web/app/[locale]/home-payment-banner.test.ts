@@ -16,6 +16,12 @@ describe("home payment status message", () => {
     expect(source).not.toContain('href={"/en/premium" as Route}');
   });
 
+  it("can upgrade a pending return to succeeded after billing settles", () => {
+    expect(source).toContain('payment !== "pending"');
+    expect(source).toContain("/api/v1/billing/status");
+    expect(source).toContain('setResolvedPayment("succeeded")');
+  });
+
   it("verifies conversion receipt before Subscribe (§3A)", () => {
     expect(source).toContain("/api/campaign/conversion-receipt");
     expect(source).toContain("conversionReceipt");
