@@ -18,8 +18,8 @@ services:
     environment:
       RELEASE_ARTIFACT_REF: ${API_RELEASE_ARTIFACT_REF:-local}
       RELEASE_IMAGE_DIGEST: ${API_RELEASE_IMAGE_DIGEST:-local}
-    extra_hosts:
-      - "payments.codistan.org:172.17.0.1"
+    # Do not override payments.codistan.org via extra_hosts — that pointed at
+    # Docker bridge (172.17.0.1) for local/ngrok and breaks the public payment host.
     ports:
       - "4020:3001"
 
