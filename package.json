@@ -56,8 +56,8 @@
     "certificates:history:check": "node --test tools/aifs-certificate-backfill-dry-run.test.mjs tools/aifs-certificate-history-audit-core.test.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.11",
-    "tsx": "4.23.12",
+    "@biomejs/biome": "2.6.9",
+    "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "4.1.11"
   }
