@@ -26,7 +26,7 @@ import { Icon } from "./landing-icons";
 type CheckoutMode = "jazzcash_wallet_link" | "jazzcash_v11" | "premium_bypass" | null;
 
 const DEFAULT_OFFER_NOTICE =
-  "Subscribe Now click kertay he Rs.1 kat lia jae ga. Ye limited offer sirf aj k din k liye valid hai. Us k bad PKR 990/month inclusive of tax lago hun gay.";
+  "Subscribe Now click kertay he aaj k din free trial milti hai. Us k bad PKR 990/month inclusive of tax lago hun gay.";
 
 export function LandingSubscribeCard({
   campaign,
@@ -147,6 +147,14 @@ export function LandingSubscribeCard({
       }
       postHostedJazzCashForm(link.actionUrl, link.fields);
       handedOffToProvider = true;
+      // CSP form-action (or a blocked navigation) leaves this page mounted with busy=true.
+      window.setTimeout(() => {
+        if (document.visibilityState !== "visible") return;
+        setBusy(false);
+        setMessage(
+          "JazzCash did not open. If this keeps happening, hard-refresh and try again — or use the production SkillUp host.",
+        );
+      }, 2500);
     } catch {
       setMessage("Payment could not be started. Check your connection and try again.");
     } finally {

@@ -200,10 +200,36 @@ function dateOrNull(value: string | null | undefined): Date | null {
   return Number.isNaN(parsed.valueOf()) ? null : parsed;
 }
 
+const OPEN_BILLING_STATUSES = new Set([
+  "initiated",
+  "trialing",
+  "active",
+  "past_due",
+  "paused",
+  "payment_failed",
+]);
+
+function furthestBillingEnd(
+  subscription: ExternalSubscription,
+  now: Date,
+): Date | null {
+  const candidates = [
+    dateOrNull(subscription.current_period_end),
+    dateOrNull(subscription.trial_ends_at),
+    dateOrNull(subscription.next_due_at),
+  ].filter((value): value is Date => value != null);
+  if (candidates.length === 0) return null;
+  const latest = new Date(Math.max(...candidates.map((value) => value.valueOf())));
+  // When restriction is off and every clock is already past, keep a short open window
+  // so a failed charge does not immediately revoke.
+  return latest > now ? latest : new Date(now.getTime() + 30 * 24 * 3600_000);
+}
+
 function accessForSubscription(
   subscription: ExternalSubscription,
   status: ExternalPaymentStatus,
   now: Date,
+  restrictOnFailedCharge: boolean,
 ): AccessDecision {
   const periodEnd = dateOrNull(subscription.current_period_end);
   const trialEnd = dateOrNull(subscription.trial_ends_at);
@@ -226,9 +252,25 @@ function accessForSubscription(
   ) {
     return { mode: "grace", endsAt: periodEnd, subscription };
   }
-  if (subscription.status === "canceled") {
+  if (subscription.status === "canceled" || subscription.status === "expired") {
     return { mode: "none", endsAt: null, subscription };
   }
+
+  // Failed / unpaid charge path: only restrict when the feature flag is on.
+  if (!restrictOnFailedCharge && OPEN_BILLING_STATUSES.has(subscription.status)) {
+    const endsAt = furthestBillingEnd(subscription, now);
+    if (endsAt) {
+      const troubled = ["past_due", "paused", "payment_failed"].includes(subscription.status);
+      const unpaidActive =
+        subscription.status === "active" && !status.status.current_period_paid;
+      return {
+        mode: troubled || unpaidActive ? "grace" : "active",
+        endsAt,
+        subscription,
+      };
+    }
+  }
+
   return { mode: "none", endsAt: null, subscription };
 }
 
@@ -240,7 +282,11 @@ function subscriptionTimestamp(subscription: ExternalSubscription): number {
   );
 }
 
-function chooseAccess(status: ExternalPaymentStatus, now: Date): AccessDecision {
+export function chooseAccess(
+  status: ExternalPaymentStatus,
+  now: Date,
+  restrictOnFailedCharge = true,
+): AccessDecision {
   if (status.status.last_payment_status === "refunded") {
     const refunded =
       [...status.subscriptions].sort(
@@ -250,7 +296,9 @@ function chooseAccess(status: ExternalPaymentStatus, now: Date): AccessDecision 
   }
 
   const decisions = status.subscriptions
-    .map((subscription) => accessForSubscription(subscription, status, now))
+    .map((subscription) =>
+      accessForSubscription(subscription, status, now, restrictOnFailedCharge),
+    )
     .filter((decision) => decision.mode !== "none" && decision.endsAt);
 
   decisions.sort((left, right) => {
@@ -262,9 +310,8 @@ function chooseAccess(status: ExternalPaymentStatus, now: Date): AccessDecision 
   const entitled = decisions[0];
   if (entitled) return entitled;
 
-  const openStatuses = new Set(["initiated", "trialing", "active", "past_due", "paused"]);
   const primary =
-    status.subscriptions.find((subscription) => openStatuses.has(subscription.status)) ??
+    status.subscriptions.find((subscription) => OPEN_BILLING_STATUSES.has(subscription.status)) ??
     [...status.subscriptions].sort(
       (left, right) => subscriptionTimestamp(right) - subscriptionTimestamp(left),
     )[0] ??
@@ -495,7 +542,11 @@ export function createExternalBillingService(
   ): Promise<Readonly<{ stale: boolean }>> {
     const connection = await options.pool.connect();
     const synchronizedAt = now();
-    const access = chooseAccess(status, synchronizedAt);
+    const access = chooseAccess(
+      status,
+      synchronizedAt,
+      options.config.FEATURE_PAYMENT_FAILURE_ACCESS_RESTRICTION === true,
+    );
     const subscription = access.subscription;
 
     try {

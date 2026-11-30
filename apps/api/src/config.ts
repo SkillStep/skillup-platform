@@ -81,6 +81,11 @@ const ApiConfigSchema = z
     PAYMENT_SERVICE_MONTHLY_PLAN_CODE: z.string().trim().min(1).max(64).default("monthly"),
     PAYMENT_SERVICE_YEARLY_PLAN_CODE: z.string().trim().min(1).max(64).default("yearly"),
     PAYMENT_SERVICE_TIMEOUT_SECONDS: z.coerce.number().int().min(3).max(60).default(15),
+    /**
+     * When true, failed / unpaid charges can revoke or grace-restrict Premium access.
+     * When false (default), unsuccessful charges do not revoke access (cancel/expire/refund still do).
+     */
+    FEATURE_PAYMENT_FAILURE_ACCESS_RESTRICTION: EnvironmentBooleanSchema,
 
     // Legacy direct-provider path. Keep fail-closed during the payment-service migration.
     FEATURE_JAZZCASH_ENABLED: EnvironmentBooleanSchema,
@@ -404,6 +409,7 @@ type OptionalInjectedConfig =
   | "CAMPAIGN_DAILY_REPORT_TO"
   | "CAMPAIGN_DAILY_REPORT_HOUR_PKT"
   | "FEATURE_PAYMENT_SERVICE_ENABLED"
+  | "FEATURE_PAYMENT_FAILURE_ACCESS_RESTRICTION"
   | "PAYMENT_SERVICE_BASE_URL"
   | "PAYMENT_SERVICE_API_KEY"
   | "PAYMENT_SERVICE_WEBHOOK_SECRET"
@@ -441,6 +447,7 @@ export type ApiConfig = Omit<ParsedApiConfig, OptionalInjectedConfig> &
     CAMPAIGN_DAILY_REPORT_TO?: string | undefined;
     CAMPAIGN_DAILY_REPORT_HOUR_PKT?: number;
     FEATURE_PAYMENT_SERVICE_ENABLED?: boolean;
+    FEATURE_PAYMENT_FAILURE_ACCESS_RESTRICTION?: boolean;
     PAYMENT_SERVICE_BASE_URL?: string | undefined;
     PAYMENT_SERVICE_API_KEY?: string | undefined;
     PAYMENT_SERVICE_WEBHOOK_SECRET?: string | undefined;

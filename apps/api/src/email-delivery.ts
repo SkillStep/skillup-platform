@@ -46,7 +46,7 @@ function formatKarachiDateTime(when: Date): string {
   }).format(when);
 }
 
-/** Upcoming auto-charge notice (~48h before JazzCash debit). */
+/** Upcoming auto-charge notice (~24h before JazzCash debit). */
 export function upcomingChargeMessage(
   from: string,
   input: Readonly<{
