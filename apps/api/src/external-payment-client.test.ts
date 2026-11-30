@@ -98,6 +98,39 @@ describe("external payment-service client", () => {
     } satisfies Partial<ExternalPaymentRequestError>);
   });
 
+  it("accepts digit-string subscription amounts from the payment service", async () => {
+    const client = createExternalPaymentClient(config, (async () =>
+      jsonResponse({
+        wallet: { status: "linked", msisdn_masked: "032****017" },
+        alreadySubscribed: false,
+        status: {
+          wallet_linked: true,
+          subscription_status: "expired",
+          current_period_paid: false,
+          last_payment_status: "failed",
+        },
+        subscriptions: [
+          {
+            id: "sub-1",
+            plan_code: "monthly",
+            amount_minor: "99000",
+            step_amount_minor: "99000",
+            charge_tier: null,
+            currency: "PKR",
+            interval: "monthly",
+            status: "expired",
+            next_due_at: "2026-11-30T17:20:20.029Z",
+            current_period_end: "2026-11-30T17:20:20.029Z",
+            trial_ends_at: null,
+          },
+        ],
+      })) as typeof fetch);
+
+    const status = await client.getStatus("50561734-3f87-40aa-b8e8-194912ae0367");
+    expect(status.subscriptions[0]?.amount_minor).toBe(99000);
+    expect(status.subscriptions[0]?.step_amount_minor).toBe(99000);
+  });
+
   it("preserves documented payment-service errors such as rate limiting", async () => {
     const client = createExternalPaymentClient(config, (async () =>
       jsonResponse(

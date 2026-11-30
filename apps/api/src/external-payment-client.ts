@@ -93,8 +93,9 @@ export const ExternalSubscriptionSchema = z
   .object({
     id: z.string().min(1).max(256),
     plan_code: z.string().min(1).max(64),
-    amount_minor: z.number().int().positive(),
-    step_amount_minor: z.number().int().positive().optional(),
+    // Payment-service Postgres bigints often serialize as digit strings.
+    amount_minor: MinorAmountSchema,
+    step_amount_minor: MinorAmountSchema.nullish(),
     charge_tier: z.enum(["full", "step"]).nullable().optional(),
     currency: z.literal("PKR"),
     interval: z.enum(["weekly", "monthly", "yearly"]),
@@ -127,7 +128,7 @@ export const ExternalPaymentStatusSchema = z
 export const ExternalPaymentRecordSchema = z
   .object({
     id: z.string().min(1).max(256),
-    amount_minor: z.number().int().positive(),
+    amount_minor: MinorAmountSchema,
     charge_kind: z.enum(["full", "step"]).optional(),
     currency: z.literal("PKR"),
     status: PaymentStatusSchema,
