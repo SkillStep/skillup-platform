@@ -29,7 +29,6 @@ import { postJazzCashIpn } from "./jazzcash-ipn-forward.js";
 import { createGameplayService } from "./gameplay.js";
 import { resolveJazzCashCpsClient } from "./jazzcash-cps.js";
 import { createJazzCashV11BillingService } from "./jazzcash-v11-billing.js";
-import { ensureLearnerMigrationPasswords } from "./learner-password.js";
 import { createMaintenanceRunner } from "./maintenance.js";
 import {
   createPaymentOperationsService,
@@ -58,15 +57,6 @@ const authService = createAuthService({
   appEnv: config.APP_ENV,
 });
 
-void ensureLearnerMigrationPasswords(database.pool)
-  .then((count) => {
-    if (count > 0) {
-      console.info(`Assigned migration password to ${count} existing phone learner(s).`);
-    }
-  })
-  .catch((error: unknown) => {
-    console.error("Failed to ensure learner migration passwords.", error);
-  });
 const gameplayService = createGameplayService({ pool: database.pool });
 const progressService = createProgressService({ pool: database.pool });
 const jazzCashCps = resolveJazzCashCpsClient(config);

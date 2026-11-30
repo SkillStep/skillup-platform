@@ -8,10 +8,7 @@ const scrypt = promisify(scryptCallback);
 const SCRYPT_KEYLEN = 64;
 const SCRYPT_SALT_BYTES = 16;
 
-/** Default password assigned to existing OTP-era phone learners. */
-export const LEARNER_MIGRATION_PASSWORD = "Abc@123";
-
-/** Matches Abc@123-style passwords: 7+ chars with upper, lower, digit, and symbol. */
+/** Matches passwords: 7+ chars with upper, lower, digit, and symbol (e.g. Abc@123). */
 export function isValidLearnerPassword(password: string): boolean {
   return (
     password.length >= 7 &&
@@ -91,29 +88,4 @@ export async function loadLearnerPasswordCredential(
     hash: row.password_hash,
     algorithm: row.algorithm,
   };
-}
-
-/**
- * Idempotently assign the migration password to phone learners who still have no password.
- * Safe to run on every API boot.
- */
-export async function ensureLearnerMigrationPasswords(pool: Pool): Promise<number> {
-  const users = await pool.query<{ user_id: string }>(
-    `select ph.user_id
-       from user_phone_identities ph
-       join users u on u.id = ph.user_id
-       left join learner_password_credentials c on c.user_id = ph.user_id
-      where u.status = 'active'
-        and c.user_id is null`,
-  );
-
-  let updated = 0;
-  for (const row of users.rows) {
-    await upsertLearnerPasswordCredential(pool, {
-      userId: row.user_id,
-      password: LEARNER_MIGRATION_PASSWORD,
-    });
-    updated += 1;
-  }
-  return updated;
 }

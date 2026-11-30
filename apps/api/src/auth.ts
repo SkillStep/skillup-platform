@@ -40,8 +40,12 @@ const AdminPasswordSignInSchema = z.object({
 });
 
 const LearnerPasswordSignInSchema = z.object({
-  /** Required when creating a new learner; optional for returning sign-in. */
-  displayName: z.string().trim().min(2).max(60).optional(),
+  phone: z.string().trim().min(10).max(20),
+  password: z.string().min(7).max(128),
+});
+
+const LearnerPasswordRegisterSchema = z.object({
+  displayName: z.string().trim().min(2).max(60),
   phone: z.string().trim().min(10).max(20),
   password: z.string().min(7).max(128),
 });
@@ -187,11 +191,16 @@ export type AuthService = Readonly<{
   signInAdminPassword: (
     input: Readonly<{ email: string; password: string }>,
   ) => Promise<VerifiedSession>;
+  /** Learner mobile + password sign-in (existing account only). */
+  signInLearnerPassword: (
+    input: Readonly<{ phone: string; password: string }>,
+  ) => Promise<VerifiedSession>;
   /**
-   * Learner mobile + password sign-in or account creation (replaces OTP for learners).
+   * Learner sign-up: create account, or claim a pay-first JazzCash checkout phone shell
+   * (same userId / Premium) by setting name + password.
    */
-  signInOrRegisterLearnerPassword: (
-    input: Readonly<{ displayName?: string | undefined; phone: string; password: string }>,
+  registerLearnerPassword: (
+    input: Readonly<{ displayName: string; phone: string; password: string }>,
   ) => Promise<VerifiedSession>;
   /**
    * Merge a phone-only checkout account into the signed-in learner when they verify that phone.
@@ -981,7 +990,72 @@ export function createAuthService(
       }
     },
 
-    signInOrRegisterLearnerPassword: async ({ displayName, phone, password }) => {
+    signInLearnerPassword: async ({ phone, password }) => {
+      if (!isValidLearnerPassword(password)) {
+        throw new AuthRequestError(
+          400,
+          "Password must be at least 7 characters and include upper, lower, number and symbol.",
+        );
+      }
+
+      let identity: NormalizedIdentity;
+      try {
+        identity = normalizeAuthIdentity(phone);
+      } catch {
+        throw new AuthRequestError(400, "Enter a valid Pakistani mobile number.");
+      }
+      if (identity.type !== "phone") {
+        throw new AuthRequestError(400, "Enter a valid Pakistani mobile number.");
+      }
+
+      const verifiedAt = now();
+      const client = await options.pool.connect();
+      try {
+        await client.query("begin");
+        await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          `${identity.type}:${identity.normalized}`,
+        ]);
+
+        const owner = await identityOwner(client, identity);
+        if (!owner) {
+          throw new AuthRequestError(401, "Invalid mobile number or password.");
+        }
+        if (owner.status !== "active") {
+          throw new AuthRequestError(403, "This account is not available for sign-in.");
+        }
+        const credential = await loadLearnerPasswordCredential(options.pool, owner.userId);
+        if (!credential) {
+          throw new AuthRequestError(
+            401,
+            "Create an account with this JazzCash number to set your password.",
+          );
+        }
+        if (!(await verifyLearnerPassword(password, credential))) {
+          throw new AuthRequestError(401, "Invalid mobile number or password.");
+        }
+
+        const sessionToken = createToken();
+        const sessionTokenDigest = digest(options.secret, `session:${sessionToken}`);
+        const sessionExpiresAt = addHours(verifiedAt, options.sessionAbsoluteHours);
+        const idleExpiresAt = addMinutes(verifiedAt, options.sessionIdleMinutes);
+        await client.query(
+          `insert into auth_sessions
+            (user_id, token_digest, expires_at, idle_expires_at, last_seen_at, created_at)
+           values ($1, $2, $3::timestamptz, least($4::timestamptz, $3::timestamptz), $5::timestamptz, $5::timestamptz)`,
+          [owner.userId, sessionTokenDigest, sessionExpiresAt, idleExpiresAt, verifiedAt],
+        );
+        const learner = await loadLearner(client, owner.userId);
+        await client.query("commit");
+        return { sessionToken, sessionExpiresAt, learner };
+      } catch (error) {
+        await client.query("rollback").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    registerLearnerPassword: async ({ displayName, phone, password }) => {
       if (!isValidLearnerPassword(password)) {
         throw new AuthRequestError(
           400,
@@ -1012,25 +1086,42 @@ export function createAuthService(
 
         if (owner) {
           if (owner.status !== "active") {
-            throw new AuthRequestError(403, "This account is not available for sign-in.");
+            throw new AuthRequestError(403, "This account is not available for sign-up.");
           }
           userId = owner.userId;
           const credential = await loadLearnerPasswordCredential(options.pool, userId);
-          if (!credential || !(await verifyLearnerPassword(password, credential))) {
-            throw new AuthRequestError(401, "Invalid mobile number or password.");
-          }
-          if (displayName) {
-            await client.query(
-              `update learner_profiles
-                  set display_name = $2, updated_at = $3
-                where user_id = $1`,
-              [userId, displayName, verifiedAt],
+          const profile = await client.query<{ display_name: string | null }>(
+            `select display_name from learner_profiles where user_id = $1`,
+            [userId],
+          );
+          const existingName = profile.rows[0]?.display_name?.trim() ?? "";
+          // Pay-first checkout shell: claim same userId so Premium stays attached.
+          const isCheckoutShell = !credential || existingName.length === 0;
+          if (!isCheckoutShell) {
+            throw new AuthRequestError(
+              409,
+              "An account already exists for this number. Sign in instead.",
             );
           }
+          await client.query(
+            `update learner_profiles
+                set display_name = $2, updated_at = $3
+              where user_id = $1`,
+            [userId, displayName, verifiedAt],
+          );
+          const hashed = await hashLearnerPassword(password);
+          await client.query(
+            `insert into learner_password_credentials
+              (user_id, password_hash, password_salt, algorithm, created_at, updated_at)
+             values ($1, $2, $3, $4, $5, $5)
+             on conflict (user_id) do update
+               set password_hash = excluded.password_hash,
+                   password_salt = excluded.password_salt,
+                   algorithm = excluded.algorithm,
+                   updated_at = excluded.updated_at`,
+            [userId, hashed.hash, hashed.salt, hashed.algorithm, verifiedAt],
+          );
         } else {
-          if (!displayName) {
-            throw new AuthRequestError(400, "Enter your full name to create an account.");
-          }
           const user = await client.query<{ id: string }>(
             "insert into users (status, created_at, updated_at) values ('active', $1, $1) returning id",
             [verifiedAt],
@@ -1128,6 +1219,19 @@ export function createAuthService(
           sourceUserId,
           targetUserId,
         ]);
+        // Prefer target's payment-service state when both exist; otherwise move source.
+        await client.query(
+          `delete from payment_service_subscription_state
+            where user_id = $1
+              and exists (
+                select 1 from payment_service_subscription_state where user_id = $2
+              )`,
+          [sourceUserId, targetUserId],
+        );
+        await client.query(
+          `update payment_service_subscription_state set user_id = $2 where user_id = $1`,
+          [sourceUserId, targetUserId],
+        );
         await client.query(
           `update users
               set status = 'deleted', deleted_at = coalesce(deleted_at, now()), updated_at = now()
@@ -1321,16 +1425,30 @@ export function registerAuthRoutes(
   app.post("/v1/auth/password/login", async (request, reply) => {
     requireTrustedOrigin(request, options.config);
     const body = LearnerPasswordSignInSchema.parse(request.body);
-    const verified = await options.authService.signInOrRegisterLearnerPassword({
+    const verified = await options.authService.signInLearnerPassword({
       phone: body.phone,
       password: body.password,
-      ...(body.displayName !== undefined ? { displayName: body.displayName } : {}),
     });
     reply.header(
       "set-cookie",
       sessionCookie(options.config, verified.sessionToken, verified.sessionExpiresAt),
     );
     return reply.status(200).send({ learner: verified.learner });
+  });
+
+  app.post("/v1/auth/password/register", async (request, reply) => {
+    requireTrustedOrigin(request, options.config);
+    const body = LearnerPasswordRegisterSchema.parse(request.body);
+    const verified = await options.authService.registerLearnerPassword({
+      displayName: body.displayName,
+      phone: body.phone,
+      password: body.password,
+    });
+    reply.header(
+      "set-cookie",
+      sessionCookie(options.config, verified.sessionToken, verified.sessionExpiresAt),
+    );
+    return reply.status(201).send({ learner: verified.learner });
   });
 
   app.get("/v1/auth/session", async (request) => {

@@ -11,9 +11,10 @@ describe("sign-in form password flow", () => {
     expect(source).toContain("Confirm password");
     expect(source).toContain("{isSignUp ? (");
     expect(source).toContain("/api/v1/auth/password/login");
+    expect(source).toContain("/api/v1/auth/password/register");
+    expect(source).toContain('isSignUp ? "/api/v1/auth/password/register" : "/api/v1/auth/password/login"');
     expect(source).not.toContain("/api/v1/auth/otp/");
     expect(source).toContain("LANDING_MSISDN_STORAGE_KEY");
-    expect(source).toContain("...(isSignUp ? { displayName: trimmedName } : {})");
     expect(source).toContain("phoneLocked");
     expect(source).toContain("readOnly={phoneLocked}");
     expect(source).toContain("clearPremiumUnlockedFlag");

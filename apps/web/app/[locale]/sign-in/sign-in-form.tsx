@@ -105,16 +105,19 @@ export function SignInForm({ returnTo, mode = "learner", intent = "sign-in" }: S
     setMessage(null);
 
     try {
-      const response = await fetch("/api/v1/auth/password/login", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...(isSignUp ? { displayName: trimmedName } : {}),
-          phone: phone.trim(),
-          password,
-        }),
-      });
+      const response = await fetch(
+        isSignUp ? "/api/v1/auth/password/register" : "/api/v1/auth/password/login",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(
+            isSignUp
+              ? { displayName: trimmedName, phone: phone.trim(), password }
+              : { phone: phone.trim(), password },
+          ),
+        },
+      );
 
       if (!response.ok) {
         setIsError(true);
@@ -180,7 +183,7 @@ export function SignInForm({ returnTo, mode = "learner", intent = "sign-in" }: S
       <h2>{isSignUp ? "Sign up" : "Sign in"}</h2>
       <p className={styles["cardLead"]}>
         {isSignUp
-          ? "Enter your name, JazzCash mobile number and password to create your SkillUp account."
+          ? "Enter your name, JazzCash mobile number and password. If you already paid with that number, this attaches Premium to your new account."
           : "Enter your JazzCash mobile number and password to continue learning."}
       </p>
 

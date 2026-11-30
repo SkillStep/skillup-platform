@@ -7,6 +7,7 @@ const source = readFileSync(new URL("./home-payment-banner.tsx", import.meta.url
 describe("home payment status message", () => {
   it("shows a guest Sign up / Sign in dialog after JazzCash success", () => {
     expect(source).toContain("Premium Features Unlocked");
+    expect(source).toContain("Sign up with the same JazzCash number");
     expect(source).toContain("markPremiumUnlocked");
     expect(source).toContain('role="dialog"');
     expect(source).toContain("Sign up");

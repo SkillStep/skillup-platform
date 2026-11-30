@@ -56,7 +56,7 @@ function paymentCopy(payment: string | null | undefined): Readonly<{
     return {
       tone: "success",
       title: "Premium Features Unlocked",
-      body: "Your JazzCash subscription is active. Create an account or sign in with your JazzCash number to use Premium.",
+      body: "Your JazzCash subscription is active. Sign up with the same JazzCash number to set your password and use Premium.",
       showPricingLink: false,
       showAuthPrompt: true,
     };

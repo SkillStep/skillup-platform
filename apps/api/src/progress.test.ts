@@ -80,7 +80,10 @@ function createAuthService(): AuthService {
     signInAdminPassword: vi.fn(async () => {
       throw new Error("not implemented in test mock");
     }),
-    signInOrRegisterLearnerPassword: vi.fn(async () => {
+    signInLearnerPassword: vi.fn(async () => {
+      throw new Error("not implemented in test mock");
+    }),
+    registerLearnerPassword: vi.fn(async () => {
       throw new Error("not implemented in test mock");
     }),
     mergePhoneCheckoutAccountIfNeeded: vi.fn(async () => ({ merged: false })),
