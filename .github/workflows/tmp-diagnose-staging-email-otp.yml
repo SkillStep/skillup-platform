@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 10
     environment: staging
     steps:
-      - name: Host payment flags + API log for requestId
+      - name: Host payment auth probe + API logs
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
@@ -47,7 +47,7 @@ jobs:
           cd /opt/skillup
           test -f .env
 
-          echo "=== payment-related env (redacted values) ==="
+          echo "=== payment-related env ==="
           for key in \
             FEATURE_JAZZCASH_ENABLED \
             FEATURE_PAYMENT_SERVICE_ENABLED \
@@ -62,23 +62,61 @@ jobs:
           do
             if grep -q "^${key}=" .env; then
               raw="$(grep -m1 "^${key}=" .env | cut -d= -f2-)"
-              case "$key" in
-                *URL*|*BASE*)
-                  echo "${key}=${raw}"
-                  ;;
-                *)
-                  echo "${key}=${raw}"
-                  ;;
-              esac
+              echo "${key}=${raw}"
             else
               echo "${key}=[missing]"
             fi
           done
 
-          echo "=== recent api logs matching requestId / link/start / payment ==="
-          docker compose -f docker-compose.staging.yml logs --tail=800 api 2>/dev/null \
-            | grep -E "${REQUEST_ID}|link/start|wallet-link|payment-service|ExternalPayment|invalid_app_return|ECONNREFUSED|ngrok|JazzCash wallet-link" \
-            | tail -n 120 || true
+          echo "=== PAYMENT_SERVICE_API_KEY presence (redacted) ==="
+          if grep -q "^PAYMENT_SERVICE_API_KEY=" .env; then
+            raw="$(grep -m1 "^PAYMENT_SERVICE_API_KEY=" .env | cut -d= -f2-)"
+            prefix="$(printf '%s' "$raw" | cut -c1-12)"
+            len="$(printf '%s' "$raw" | wc -c | tr -d ' ')"
+            echo "env_file_prefix=${prefix}… length=${len}"
+          else
+            echo "env_file=missing"
+          fi
+
+          container_key="$(docker compose -f docker-compose.staging.yml exec -T api printenv PAYMENT_SERVICE_API_KEY 2>/dev/null || true)"
+          if [ -n "${container_key}" ]; then
+            prefix="$(printf '%s' "$container_key" | cut -c1-12)"
+            len="$(printf '%s' "$container_key" | wc -c | tr -d ' ')"
+            echo "container_prefix=${prefix}… length=${len}"
+          else
+            echo "container=missing_or_empty"
+          fi
+
+          echo "=== probe payments.codistan.org /v1/plans with host key ==="
+          if [ -n "${container_key}" ]; then
+            code="$(curl -sS -o /tmp/ps-plans.json -w '%{http_code}' \
+              -H 'accept: application/json' \
+              -H "x-api-key: ${container_key}" \
+              'https://payments.codistan.org/v1/plans' || echo curl_fail)"
+            echo "plans_http_status=${code}"
+            # Print only non-secret error shape (code/message), never echo API key.
+            python3 - <<'PY'
+          import json
+          try:
+              raw=open('/tmp/ps-plans.json','r',encoding='utf-8').read()
+              data=json.loads(raw) if raw.strip() else {}
+              if isinstance(data, dict):
+                  keep={k:data.get(k) for k in ('code','error','message','status','errorCode') if k in data}
+                  print('plans_body_keys=', sorted(data.keys())[:20])
+                  print('plans_safe=', keep or '(no known error fields)')
+              else:
+                  print('plans_body_type=', type(data).__name__)
+          except Exception as e:
+              print('plans_parse_error=', type(e).__name__)
+          PY
+          else
+            echo "plans_http_status=skipped_no_key"
+          fi
+
+          echo "=== recent api logs matching requestId / payment_service ==="
+          docker compose -f docker-compose.staging.yml logs --tail=1200 api 2>/dev/null \
+            | grep -E "${REQUEST_ID}|link/start|wallet-link|payment_service|ExternalPayment|JazzCash wallet-link" \
+            | tail -n 80 || true
           REMOTE
 
           rm -f "$key_file" "$known_hosts_file"
