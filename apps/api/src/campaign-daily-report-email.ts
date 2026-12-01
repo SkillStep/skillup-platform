@@ -12,7 +12,11 @@ import {
 import { PREMIUM_REPORT_TIMEZONE, PremiumReportQuerySchema } from "./premium-reporting-contract.js";
 
 export const CAMPAIGN_DAILY_REPORT_EMAIL_ACTION = "campaign.daily_report_email";
-const DEFAULT_RECIPIENTS = ["m.abdullah73111@gmail.com", "moizkhalid2000@gmail.com"] as const;
+const DEFAULT_RECIPIENTS = [
+  "m.abdullah73111@gmail.com",
+  "moizkhalid2000@gmail.com",
+  "fatima@digisphere.com.pk",
+] as const;
 
 /** Parse one email or a comma-separated list into normalized unique addresses. */
 export function parseCampaignDailyReportRecipients(raw: string | undefined | null): string[] {

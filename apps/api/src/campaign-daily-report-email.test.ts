@@ -145,7 +145,7 @@ describe("resolveCampaignDailyReportRecipient", () => {
       resolveCampaignDailyReportRecipient(
         baseConfig({ CAMPAIGN_DAILY_REPORT_TO: undefined, APP_ENV: "staging" }),
       ),
-    ).toBe("m.abdullah73111@gmail.com, moizkhalid2000@gmail.com");
+    ).toBe("m.abdullah73111@gmail.com, moizkhalid2000@gmail.com, fatima@digisphere.com.pk");
     expect(
       resolveCampaignDailyReportRecipient(
         baseConfig({ CAMPAIGN_DAILY_REPORT_TO: undefined, APP_ENV: "local" }),
