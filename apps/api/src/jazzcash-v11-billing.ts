@@ -846,11 +846,8 @@ export function registerJazzCashV11BillingRoutes(
         // product merchant is sandbox (MC*), rewrite to the orchestrator portal
         // so staging CSP (onlinepayments only) and JazzCash sandbox stay aligned.
         let actionUrl = linked.portalUrl;
-        const merchantId = linked.fields.pp_MerchantID ?? linked.fields.pp_MerchantId ?? "";
-        if (
-          /^MC/i.test(merchantId) &&
-          actionUrl.includes("://pgw.jazzcash.com.pk/")
-        ) {
+        const merchantId = linked.fields["pp_MerchantID"] ?? linked.fields["pp_MerchantId"] ?? "";
+        if (/^MC/i.test(merchantId) && actionUrl.includes("://pgw.jazzcash.com.pk/")) {
           actionUrl =
             "https://onlinepayments.jazzcash.com.pk/payment-orchestrator/WalletLinkingPortal/wallet/LinkWallet";
         }

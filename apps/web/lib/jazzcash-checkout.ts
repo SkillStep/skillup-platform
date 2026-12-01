@@ -26,7 +26,7 @@ export function resolveJazzCashLinkPortalUrl(
   actionUrl: string,
   fields?: Readonly<Record<string, string>>,
 ): string {
-  const merchant = fields?.pp_MerchantID ?? fields?.pp_MerchantId ?? "";
+  const merchant = fields?.["pp_MerchantID"] ?? fields?.["pp_MerchantId"] ?? "";
   const isSandboxMerchant = /^MC/i.test(merchant);
   if (!isSandboxMerchant) return actionUrl;
   try {

@@ -15,7 +15,8 @@ export function launchPaymentServicePlans(config: ApiConfig): readonly LaunchPay
         interval: "monthly",
         fullAmountMinor: 99_000,
         stepAmountMinor: 99_000,
-        trialHours: 0,
+        // Digisphere Skill up product catalog uses a 24h trial window.
+        trialHours: 24,
         currency: "PKR",
       },
     },
@@ -26,7 +27,7 @@ export function launchPaymentServicePlans(config: ApiConfig): readonly LaunchPay
         interval: "yearly",
         fullAmountMinor: 499_900,
         stepAmountMinor: 499_900,
-        trialHours: 0,
+        trialHours: 24,
         currency: "PKR",
       },
     },

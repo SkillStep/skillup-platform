@@ -209,10 +209,7 @@ const OPEN_BILLING_STATUSES = new Set([
   "payment_failed",
 ]);
 
-function furthestBillingEnd(
-  subscription: ExternalSubscription,
-  now: Date,
-): Date | null {
+function furthestBillingEnd(subscription: ExternalSubscription, now: Date): Date | null {
   const candidates = [
     dateOrNull(subscription.current_period_end),
     dateOrNull(subscription.trial_ends_at),
@@ -261,8 +258,7 @@ function accessForSubscription(
     const endsAt = furthestBillingEnd(subscription, now);
     if (endsAt) {
       const troubled = ["past_due", "paused", "payment_failed"].includes(subscription.status);
-      const unpaidActive =
-        subscription.status === "active" && !status.status.current_period_paid;
+      const unpaidActive = subscription.status === "active" && !status.status.current_period_paid;
       return {
         mode: troubled || unpaidActive ? "grace" : "active",
         endsAt,
@@ -296,9 +292,7 @@ export function chooseAccess(
   }
 
   const decisions = status.subscriptions
-    .map((subscription) =>
-      accessForSubscription(subscription, status, now, restrictOnFailedCharge),
-    )
+    .map((subscription) => accessForSubscription(subscription, status, now, restrictOnFailedCharge))
     .filter((decision) => decision.mode !== "none" && decision.endsAt);
 
   decisions.sort((left, right) => {
