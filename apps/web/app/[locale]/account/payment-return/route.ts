@@ -86,8 +86,10 @@ function emptyGetResponse(request: NextRequest): NextResponse {
   });
 }
 
-function isJazzCashWalletMissingCode(fields: Readonly<Record<string, string>>): boolean {
-  return (fields["pp_ResponseCode"] ?? "").trim() === "999";
+function isJazzCashWalletLinkRejected(fields: Readonly<Record<string, string>>): boolean {
+  const code = (fields["pp_ResponseCode"] ?? "").trim();
+  if (!code) return false;
+  return code !== "000";
 }
 
 async function completeLink(request: NextRequest): Promise<NextResponse> {
@@ -116,8 +118,8 @@ async function completeLink(request: NextRequest): Promise<NextResponse> {
       },
     );
 
-    // JazzCash 999 (wrong OTP / cancel / unmatched wallet) — map from pp_* even if upstream is generic.
-    if (isJazzCashWalletMissingCode(fields)) {
+    // Any non-000 LinkWallet return (999 or other) → wallet-missing homepage copy.
+    if (isJazzCashWalletLinkRejected(fields)) {
       return paymentResultRedirect(request, "wallet_not_found");
     }
 
@@ -128,8 +130,11 @@ async function completeLink(request: NextRequest): Promise<NextResponse> {
       }>;
       if (
         failure.error === "jazzcash_wallet_not_found" ||
+        failure.error === "jazzcash_wallet_link_failed" ||
         (typeof failure.message === "string" &&
-          failure.message.toLocaleLowerCase("en-US").includes("not linked to a jazzcash"))
+          (failure.message.toLocaleLowerCase("en-US").includes("not linked to a jazzcash") ||
+            failure.message.toLocaleLowerCase("en-US").includes("wallet linking failed") ||
+            failure.message.toLocaleLowerCase("en-US").includes("wallet does not exist")))
       ) {
         return paymentResultRedirect(request, "wallet_not_found");
       }
