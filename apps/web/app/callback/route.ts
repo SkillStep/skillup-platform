@@ -116,12 +116,8 @@ async function completeLink(request: NextRequest): Promise<NextResponse> {
         failure.error === "jazzcash_wallet_link_failed" ||
         (typeof failure.message === "string" &&
           (failure.message.toLocaleLowerCase("en-US").includes("not linked to a jazzcash") ||
-            failure.message
-              .toLocaleLowerCase("en-US")
-              .includes("wallet linking failed") ||
-            failure.message
-              .toLocaleLowerCase("en-US")
-              .includes("wallet does not exist")))
+            failure.message.toLocaleLowerCase("en-US").includes("wallet linking failed") ||
+            failure.message.toLocaleLowerCase("en-US").includes("wallet does not exist")))
       ) {
         return paymentResultRedirect(request, "wallet_not_found");
       }
