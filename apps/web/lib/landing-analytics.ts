@@ -38,7 +38,10 @@ export function packageCommerceMapping(
 ): Readonly<{ conversion_event: "subscribe" | "purchase"; value: number; item_name: string }> {
   const plan = planCodeForPackage(packageId);
   if (plan === "premium-yearly") {
-    const discounted = parameter.trim().toLowerCase() === "20percentoff";
+    const normalizedParameter = parameter.trim().toLowerCase();
+    // `scotty` is the live TikTok landing2 parameter; keep `20percentoff` for old links.
+    const discounted =
+      normalizedParameter === "scotty" || normalizedParameter === "20percentoff";
     return {
       conversion_event: "purchase",
       value: discounted ? 3999 : 4999,
@@ -84,7 +87,7 @@ export function rebuildLandingAnalyticsContext(): LandingAnalyticsContext {
   const campaign: LandingCampaign = {
     utm: stored.utm?.trim() || "T",
     package: stored.package?.trim() || "2",
-    parameter: stored.parameter?.trim() || "20percentoff",
+    parameter: stored.parameter?.trim() || "scotty",
     payment: stored.payment?.trim() || "jazzcash",
   };
   const landing = stored.landing?.trim() || "landing2";

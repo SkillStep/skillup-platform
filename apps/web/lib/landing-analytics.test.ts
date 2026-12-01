@@ -31,13 +31,22 @@ describe("landing analytics mapping", () => {
     });
   });
 
+  it("maps yearly scotty parameter to the same discounted purchase @ 3999", () => {
+    expect(packageCommerceMapping("2", "scotty")).toEqual({
+      conversion_event: "purchase",
+      value: 3999,
+      item_name: "SkillUp Premium Yearly (20% off)",
+    });
+  });
+
   it("maps utm T to tiktok traffic_source", () => {
     const context = buildLandingAnalyticsContext(
-      { utm: "T", package: "2", parameter: "20percentoff", payment: "jazzcash" },
+      { utm: "T", package: "2", parameter: "scotty", payment: "jazzcash" },
       { landing: "landing2" },
     );
     expect(context.traffic_source).toBe("tiktok");
     expect(context.conversion_event).toBe("purchase");
+    expect(context.banner_parameter).toBe("scotty");
   });
 });
 
