@@ -1,6 +1,7 @@
 "use client";
 
 import { BrandMark } from "@skillup/ui";
+import type { Route } from "next";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 
@@ -57,7 +58,7 @@ export function AdminHeader(): ReactNode {
         aria-label="Admin navigation"
       >
         {ADMIN_TABS.map((tab) => (
-          <Link key={tab.href} className={styles["adminNavTextLink"]} href={tab.href}>
+          <Link key={tab.href} className={styles["adminNavTextLink"]} href={tab.href as Route}>
             {tab.label}
           </Link>
         ))}
@@ -75,7 +76,7 @@ export function AdminHeader(): ReactNode {
         <summary aria-label="Open navigation">Menu</summary>
         <nav aria-label="Admin mobile navigation">
           {ADMIN_TABS.map((tab) => (
-            <Link key={tab.href} href={tab.href}>
+            <Link key={tab.href} href={tab.href as Route}>
               {tab.label}
             </Link>
           ))}

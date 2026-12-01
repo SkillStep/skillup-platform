@@ -1,5 +1,6 @@
 "use client";
 
+import type { Route } from "next";
 import Link from "next/link";
 import { useDeferredValue, useId, useMemo, useState } from "react";
 
@@ -105,7 +106,7 @@ export function SkillSearch({ skills }: Readonly<{ skills: readonly PublicSkill[
                 <span className={styles["disabledPractice"]}>Start practice unavailable</span>
                 <Link
                   className={styles["secondaryLink"]}
-                  href={`/en/skills/upcoming/${skill.slug}`}
+                  href={`/en/skills/upcoming/${skill.slug}` as Route}
                 >
                   View planned learning path
                 </Link>
