@@ -152,26 +152,39 @@ jobs:
           DELETE FROM membership_periods
            WHERE user_id IN (SELECT id FROM tmp_purge_users);
 
-          -- Entitlement graph (RESTRICT)
+          -- Entitlement graph (RESTRICT). entitlement_events is append-only via trigger.
+          ALTER TABLE entitlement_events DISABLE TRIGGER entitlement_events_append_only;
           DELETE FROM entitlement_events
            WHERE entitlement_id IN (
              SELECT id FROM entitlements WHERE user_id IN (SELECT id FROM tmp_purge_users)
            );
+          ALTER TABLE entitlement_events ENABLE TRIGGER entitlement_events_append_only;
           UPDATE entitlements
              SET source_order_id = NULL
            WHERE user_id IN (SELECT id FROM tmp_purge_users);
           DELETE FROM entitlements
            WHERE user_id IN (SELECT id FROM tmp_purge_users);
 
-          -- Payment graph (RESTRICT)
+          -- Payment graph (RESTRICT). payment_events is append-only via trigger.
           DELETE FROM payment_financial_effects
            WHERE order_id IN (
              SELECT id FROM payment_orders WHERE user_id IN (SELECT id FROM tmp_purge_users)
            );
+          ALTER TABLE payment_events DISABLE TRIGGER payment_events_append_only;
           DELETE FROM payment_events
            WHERE order_id IN (
              SELECT id FROM payment_orders WHERE user_id IN (SELECT id FROM tmp_purge_users)
            );
+          ALTER TABLE payment_events ENABLE TRIGGER payment_events_append_only;
+          DO \$\$
+          BEGIN
+            IF to_regclass('public.commercial_events') IS NOT NULL THEN
+              EXECUTE 'ALTER TABLE commercial_events DISABLE TRIGGER commercial_events_append_only';
+              EXECUTE 'DELETE FROM commercial_events WHERE user_id IN (SELECT id FROM tmp_purge_users) OR order_id IN (SELECT id FROM payment_orders WHERE user_id IN (SELECT id FROM tmp_purge_users)) OR entitlement_id IN (SELECT id FROM entitlements WHERE user_id IN (SELECT id FROM tmp_purge_users))';
+              EXECUTE 'ALTER TABLE commercial_events ENABLE TRIGGER commercial_events_append_only';
+            END IF;
+          END
+          \$\$;
           DELETE FROM payment_orders
            WHERE user_id IN (SELECT id FROM tmp_purge_users);
 
