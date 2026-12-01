@@ -7,19 +7,19 @@ on:
         description: unused
         required: false
         type: string
-        default: "api-key-check"
+        default: "digisphere-plans"
 
 permissions:
   contents: read
 
 jobs:
   diagnose:
-    name: Read live PAYMENT_SERVICE_API_KEY
+    name: Digisphere plans vs SkillUp
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: staging
     steps:
-      - name: Print payment API key from host env + container
+      - name: Fetch Digisphere /v1/plans with live key
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
@@ -44,20 +44,88 @@ jobs:
             bash -s <<'REMOTE'
           set -euo pipefail
           cd /opt/skillup
-          echo "=== /opt/skillup/.env ==="
-          if grep -q "^PAYMENT_SERVICE_API_KEY=" .env; then
-            echo "PAYMENT_SERVICE_API_KEY=$(grep -m1 '^PAYMENT_SERVICE_API_KEY=' .env | cut -d= -f2-)"
-          else
-            echo "PAYMENT_SERVICE_API_KEY=[missing]"
-          fi
-          if grep -q "^PAYMENT_SERVICE_WEBHOOK_SECRET=" .env; then
-            echo "PAYMENT_SERVICE_WEBHOOK_SECRET=$(grep -m1 '^PAYMENT_SERVICE_WEBHOOK_SECRET=' .env | cut -d= -f2-)"
-          else
-            echo "PAYMENT_SERVICE_WEBHOOK_SECRET=[missing]"
-          fi
-          echo "=== api container ==="
-          docker compose -f docker-compose.staging.yml exec -T api printenv PAYMENT_SERVICE_API_KEY || echo "container_api_key=[unavailable]"
-          docker compose -f docker-compose.staging.yml exec -T api printenv PAYMENT_SERVICE_WEBHOOK_SECRET || echo "container_webhook=[unavailable]"
+          api_key="$(docker compose -f docker-compose.staging.yml exec -T api printenv PAYMENT_SERVICE_API_KEY)"
+          base_url="$(docker compose -f docker-compose.staging.yml exec -T api printenv PAYMENT_SERVICE_BASE_URL)"
+          monthly="$(docker compose -f docker-compose.staging.yml exec -T api printenv PAYMENT_SERVICE_MONTHLY_PLAN_CODE || true)"
+          yearly="$(docker compose -f docker-compose.staging.yml exec -T api printenv PAYMENT_SERVICE_YEARLY_PLAN_CODE || true)"
+          echo "base_url=${base_url}"
+          echo "monthly_code=${monthly:-monthly}"
+          echo "yearly_code=${yearly:-yearly}"
+          echo "api_key_prefix=$(printf '%s' "$api_key" | cut -c1-18)…"
+          echo "=== Digisphere GET /v1/plans ==="
+          code="$(curl -sS -o /tmp/ds-plans.json -w '%{http_code}' \
+            -H 'accept: application/json' \
+            -H "x-api-key: ${api_key}" \
+            "${base_url%/}/v1/plans" || echo curl_fail)"
+          echo "http_status=${code}"
+          python3 - <<'PY'
+          import json
+          raw=open('/tmp/ds-plans.json','r',encoding='utf-8').read()
+          print('raw_len', len(raw))
+          try:
+              data=json.loads(raw) if raw.strip() else None
+          except Exception as e:
+              print('parse_error', type(e).__name__, raw[:500])
+              raise SystemExit(0)
+          print('type', type(data).__name__)
+          if isinstance(data, dict):
+              print('dict_keys', sorted(data.keys())[:30])
+              print(json.dumps(data, indent=2)[:4000])
+          elif isinstance(data, list):
+              print('plan_count', len(data))
+              # Print each plan with amount fields only (no secrets)
+              slim=[]
+              for p in data:
+                  if not isinstance(p, dict):
+                      slim.append({'non_object': type(p).__name__})
+                      continue
+                  slim.append({k:p.get(k) for k in sorted(p.keys()) if any(x in k.lower() for x in ('code','interval','amount','trial','currency','name','id','step','full','price')) or k in ('code','interval','currency')})
+                  # also keep full plan for diagnosis (plans are not secrets)
+                  print('PLAN_FULL', json.dumps(p, sort_keys=True))
+              print('SLIM', json.dumps(slim, indent=2))
+          else:
+              print('value', repr(data)[:1000])
+
+          expected=[
+            {'code':'monthly','interval':'monthly','fullAmountMinor':99000,'stepAmountMinor':99000,'trialHours':0,'currency':'PKR'},
+            {'code':'yearly','interval':'yearly','fullAmountMinor':499900,'stepAmountMinor':499900,'trialHours':0,'currency':'PKR'},
+          ]
+          print('=== SkillUp expected ===')
+          print(json.dumps(expected, indent=2))
+          if isinstance(data, list):
+              by={str(p.get('code') or p.get('planCode') or ''): p for p in data if isinstance(p, dict)}
+              for exp in expected:
+                  actual=by.get(exp['code'])
+                  print('--- compare', exp['code'], '---')
+                  if not actual:
+                      print('MISSING on Digisphere')
+                      continue
+                  def num(*keys):
+                      for k in keys:
+                          if k in actual and actual[k] is not None:
+                              try: return int(actual[k])
+                              except Exception: return actual[k]
+                      return None
+                  actual_full=num('fullAmountMinor','full_amount_minor','fullAmount','amount_minor','amountMinor')
+                  actual_step=num('stepAmountMinor','step_amount_minor','stepAmount')
+                  actual_trial=num('trialHours','trial_hours')
+                  if actual_trial is None: actual_trial=0
+                  actual_interval=actual.get('interval') or actual.get('billingInterval')
+                  actual_currency=(actual.get('currency') or '').upper()
+                  ok=(
+                    actual_interval==exp['interval'] and
+                    actual_full==exp['fullAmountMinor'] and
+                    actual_step==exp['stepAmountMinor'] and
+                    int(actual_trial or 0)==exp['trialHours'] and
+                    actual_currency=='PKR'
+                  )
+                  print('actual_interval', actual_interval)
+                  print('actual_fullAmountMinor', actual_full)
+                  print('actual_stepAmountMinor', actual_step)
+                  print('actual_trialHours', actual_trial)
+                  print('actual_currency', actual_currency)
+                  print('MATCH' if ok else 'MISMATCH')
+          PY
           REMOTE
 
           rm -f "$key_file" "$known_hosts_file"
