@@ -86,6 +86,10 @@ function emptyGetResponse(request: NextRequest): NextResponse {
   });
 }
 
+function isJazzCashWalletMissingCode(fields: Readonly<Record<string, string>>): boolean {
+  return (fields["pp_ResponseCode"] ?? "").trim() === "999";
+}
+
 async function completeLink(request: NextRequest): Promise<NextResponse> {
   try {
     const fields = await collectFields(request);
@@ -111,6 +115,11 @@ async function completeLink(request: NextRequest): Promise<NextResponse> {
         signal: AbortSignal.timeout(45_000),
       },
     );
+
+    // JazzCash 999 (wrong OTP / cancel / unmatched wallet) — map from pp_* even if upstream is generic.
+    if (isJazzCashWalletMissingCode(fields)) {
+      return paymentResultRedirect(request, "wallet_not_found");
+    }
 
     if (!upstream.ok) {
       const failure = (await upstream.json().catch(() => ({}))) as Readonly<{
