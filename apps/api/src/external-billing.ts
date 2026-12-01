@@ -10,9 +10,9 @@ import { createSmtpTransport, upcomingChargeMessage } from "./email-delivery.js"
 import {
   type ExternalPaymentClient,
   type ExternalPaymentPlan,
+  ExternalPaymentRequestError,
   type ExternalPaymentStatus,
   type ExternalSubscription,
-  ExternalPaymentRequestError,
 } from "./external-payment-client.js";
 import {
   launchPaymentServicePlans,
@@ -313,15 +313,30 @@ export function chooseAccess(
   return { mode: "none", endsAt: null, subscription: primary };
 }
 
-function assertSubscriptionLaunchContract(
+/**
+ * Digisphere may step-charge a partial wallet debit when balance is below full plan price.
+ * Accept any positive charged/subscription amount up to the launch full price, and any
+ * positive step_amount_minor up to that same full price. Still reject unknown plans,
+ * wrong currency/interval, zero amounts, and amounts above SkillUp launch pricing.
+ */
+export function assertSubscriptionLaunchContract(
   config: ApiConfig,
   subscription: ExternalSubscription,
 ): LocalPlanCode {
   const localCode = localPlanCode(config, subscription.plan_code);
   const expected = launchPlan(config, localCode).external;
+  const amountMinor = subscription.amount_minor;
+  const stepAmountMinor = subscription.step_amount_minor;
+  const amountOk =
+    Number.isSafeInteger(amountMinor) && amountMinor > 0 && amountMinor <= expected.fullAmountMinor;
+  const stepOk =
+    stepAmountMinor == null ||
+    (Number.isSafeInteger(stepAmountMinor) &&
+      stepAmountMinor > 0 &&
+      stepAmountMinor <= expected.fullAmountMinor);
   if (
-    subscription.amount_minor !== expected.fullAmountMinor ||
-    (subscription.step_amount_minor ?? subscription.amount_minor) !== expected.stepAmountMinor ||
+    !amountOk ||
+    !stepOk ||
     subscription.currency !== "PKR" ||
     subscription.interval !== expected.interval
   ) {
