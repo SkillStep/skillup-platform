@@ -4,27 +4,26 @@ on:
   workflow_dispatch:
     inputs:
       request_id:
-        description: API requestId to search in logs (optional)
+        description: unused
         required: false
         type: string
-        default: "4f389c5e-692e-4543-bddd-8226ef77add1"
+        default: "api-key-check"
 
 permissions:
   contents: read
 
 jobs:
   diagnose:
-    name: Diagnose JazzCash link/start failure
+    name: Read live PAYMENT_SERVICE_API_KEY
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: staging
     steps:
-      - name: Host payment flags + API log for requestId
+      - name: Print payment API key from host env + container
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
           STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
-          REQUEST_ID: ${{ inputs.request_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -42,43 +41,23 @@ jobs:
             -o "UserKnownHostsFile=$known_hosts_file" \
             -o StrictHostKeyChecking=yes \
             "$STAGING_SSH_USER@$STAGING_HOST" \
-            "REQUEST_ID=$(printf '%q' "$REQUEST_ID") bash -s" <<'REMOTE'
+            bash -s <<'REMOTE'
           set -euo pipefail
           cd /opt/skillup
-          test -f .env
-
-          echo "=== payment-related env (redacted values) ==="
-          for key in \
-            FEATURE_JAZZCASH_ENABLED \
-            FEATURE_PAYMENT_SERVICE_ENABLED \
-            FEATURE_PREMIUM_ENABLED \
-            JAZZCASH_V11_ENABLED \
-            PAYMENT_SERVICE_BASE_URL \
-            PAYMENT_SERVICE_APP_RETURN_URL \
-            PAYMENT_SERVICE_MONTHLY_PLAN_CODE \
-            PAYMENT_SERVICE_YEARLY_PLAN_CODE \
-            PUBLIC_APP_URL \
-            APP_ENV
-          do
-            if grep -q "^${key}=" .env; then
-              raw="$(grep -m1 "^${key}=" .env | cut -d= -f2-)"
-              case "$key" in
-                *URL*|*BASE*)
-                  echo "${key}=${raw}"
-                  ;;
-                *)
-                  echo "${key}=${raw}"
-                  ;;
-              esac
-            else
-              echo "${key}=[missing]"
-            fi
-          done
-
-          echo "=== recent api logs matching requestId / link/start / payment ==="
-          docker compose -f docker-compose.staging.yml logs --tail=800 api 2>/dev/null \
-            | grep -E "${REQUEST_ID}|link/start|wallet-link|payment-service|ExternalPayment|invalid_app_return|ECONNREFUSED|ngrok|JazzCash wallet-link" \
-            | tail -n 120 || true
+          echo "=== /opt/skillup/.env ==="
+          if grep -q "^PAYMENT_SERVICE_API_KEY=" .env; then
+            echo "PAYMENT_SERVICE_API_KEY=$(grep -m1 '^PAYMENT_SERVICE_API_KEY=' .env | cut -d= -f2-)"
+          else
+            echo "PAYMENT_SERVICE_API_KEY=[missing]"
+          fi
+          if grep -q "^PAYMENT_SERVICE_WEBHOOK_SECRET=" .env; then
+            echo "PAYMENT_SERVICE_WEBHOOK_SECRET=$(grep -m1 '^PAYMENT_SERVICE_WEBHOOK_SECRET=' .env | cut -d= -f2-)"
+          else
+            echo "PAYMENT_SERVICE_WEBHOOK_SECRET=[missing]"
+          fi
+          echo "=== api container ==="
+          docker compose -f docker-compose.staging.yml exec -T api printenv PAYMENT_SERVICE_API_KEY || echo "container_api_key=[unavailable]"
+          docker compose -f docker-compose.staging.yml exec -T api printenv PAYMENT_SERVICE_WEBHOOK_SECRET || echo "container_webhook=[unavailable]"
           REMOTE
 
           rm -f "$key_file" "$known_hosts_file"
