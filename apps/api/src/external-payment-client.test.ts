@@ -83,7 +83,7 @@ describe("external payment-service client", () => {
       jsonResponse({ error: "unauthorized", message: "bad key" }, 401)) as typeof fetch);
 
     await expect(client.listPlans()).rejects.toMatchObject({
-      statusCode: 502,
+      statusCode: 503,
       errorCode: "payment_service_unauthorized",
     } satisfies Partial<ExternalPaymentRequestError>);
   });
