@@ -65,8 +65,15 @@ async function collectFields(request: NextRequest): Promise<Record<string, strin
   return fields;
 }
 
-function isJazzCashWalletMissingCode(fields: Readonly<Record<string, string>>): boolean {
-  return (fields["pp_ResponseCode"] ?? "").trim() === "999";
+/**
+ * JazzCash LinkWallet failure (wrong OTP / cancel / unmatched wallet).
+ * Digisphere docs cite 999; live returns may use other non-000 codes or omit the code
+ * after Digisphere collapses the outcome — treat any unsuccessful LinkWallet return the same.
+ */
+function isJazzCashWalletLinkRejected(fields: Readonly<Record<string, string>>): boolean {
+  const code = (fields["pp_ResponseCode"] ?? "").trim();
+  if (!code) return false;
+  return code !== "000";
 }
 
 async function completeLink(request: NextRequest): Promise<NextResponse> {
@@ -94,8 +101,8 @@ async function completeLink(request: NextRequest): Promise<NextResponse> {
       },
     );
 
-    // Digisphere may collapse JazzCash 999 into a generic link failure; map from pp_* directly.
-    if (isJazzCashWalletMissingCode(fields)) {
+    // Prefer JazzCash pp_* over Digisphere's generic failed ack.
+    if (isJazzCashWalletLinkRejected(fields)) {
       return paymentResultRedirect(request, "wallet_not_found");
     }
 
@@ -106,8 +113,15 @@ async function completeLink(request: NextRequest): Promise<NextResponse> {
       }>;
       if (
         failure.error === "jazzcash_wallet_not_found" ||
+        failure.error === "jazzcash_wallet_link_failed" ||
         (typeof failure.message === "string" &&
-          failure.message.toLocaleLowerCase("en-US").includes("not linked to a jazzcash"))
+          (failure.message.toLocaleLowerCase("en-US").includes("not linked to a jazzcash") ||
+            failure.message
+              .toLocaleLowerCase("en-US")
+              .includes("wallet linking failed") ||
+            failure.message
+              .toLocaleLowerCase("en-US")
+              .includes("wallet does not exist")))
       ) {
         return paymentResultRedirect(request, "wallet_not_found");
       }

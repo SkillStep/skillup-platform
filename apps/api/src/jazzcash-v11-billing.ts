@@ -907,7 +907,19 @@ export function registerJazzCashV11BillingRoutes(
     const body = LinkCallbackBodySchema.parse(request.body);
     if (options.forwardJazzCashWalletReturn) {
       const forwarded = await options.forwardJazzCashWalletReturn(body.fields);
-      if ((body.fields["pp_ResponseCode"] ?? "").trim() === "999") {
+      const responseCode = (body.fields["pp_ResponseCode"] ?? "").trim();
+      request.log.info(
+        {
+          checkoutMode: "jazzcash_wallet_link",
+          requestId: body.fields["pp_RequestID"]?.trim() ?? null,
+          providerResponseCode: responseCode || null,
+          providerResponseMessage: body.fields["pp_ResponseMessage"]?.trim() ?? null,
+          forwardDisposition: forwarded.disposition,
+        },
+        "JazzCash wallet-link return forwarded",
+      );
+      // Any unsuccessful LinkWallet code (wrong OTP / cancel / unmatched wallet), not only 999.
+      if (responseCode && responseCode !== "000") {
         return reply.status(402).send({
           error: "jazzcash_wallet_not_found",
           message: "Wallet does not exist or the provided information does not match",
@@ -917,6 +929,13 @@ export function registerJazzCashV11BillingRoutes(
         forwarded,
         body.fields["pp_RequestID"]?.trim() ?? "",
       );
+      // Digisphere often collapses wrong-OTP / cancel into generic 402 link_failed.
+      if (decision.statusCode === 402) {
+        return reply.status(402).send({
+          error: "jazzcash_wallet_not_found",
+          message: "Wallet does not exist or the provided information does not match",
+        });
+      }
       return reply.status(decision.statusCode).send(decision.body);
     }
     const result = await options.billingService.completeWalletLink({
