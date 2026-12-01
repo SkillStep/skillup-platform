@@ -103,7 +103,9 @@ export function isJazzCashWalletNotRegisteredFailure(
 ): boolean {
   const code = responseCode.trim();
   const message = responseMessage.trim().toLocaleLowerCase("en-US");
-  if (["157", "199", "210", "999"].includes(code) && message.includes("wallet")) return true;
+  // JazzCash 999: wallet missing / unmatched info / failed OTP / cancel return.
+  if (code === "999") return true;
+  if (["157", "199", "210"].includes(code) && message.includes("wallet")) return true;
   return (
     message.includes("wallet not") ||
     message.includes("not registered") ||
@@ -651,7 +653,7 @@ export function createJazzCashV11BillingService(
         throw new JazzCashV11BillingError(
           402,
           walletMissing
-            ? "This mobile number is not linked to a JazzCash wallet. Open the JazzCash app and create an account, then try again."
+            ? "Wallet does not exist or the provided information does not match"
             : responseMessage,
           walletMissing ? "jazzcash_wallet_not_found" : "jazzcash_wallet_link_failed",
         );
@@ -905,6 +907,12 @@ export function registerJazzCashV11BillingRoutes(
     const body = LinkCallbackBodySchema.parse(request.body);
     if (options.forwardJazzCashWalletReturn) {
       const forwarded = await options.forwardJazzCashWalletReturn(body.fields);
+      if ((body.fields["pp_ResponseCode"] ?? "").trim() === "999") {
+        return reply.status(402).send({
+          error: "jazzcash_wallet_not_found",
+          message: "Wallet does not exist or the provided information does not match",
+        });
+      }
       const decision = acknowledgeExternalWalletReturn(
         forwarded,
         body.fields["pp_RequestID"]?.trim() ?? "",

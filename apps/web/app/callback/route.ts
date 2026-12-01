@@ -65,6 +65,10 @@ async function collectFields(request: NextRequest): Promise<Record<string, strin
   return fields;
 }
 
+function isJazzCashWalletMissingCode(fields: Readonly<Record<string, string>>): boolean {
+  return (fields["pp_ResponseCode"] ?? "").trim() === "999";
+}
+
 async function completeLink(request: NextRequest): Promise<NextResponse> {
   try {
     const fields = await collectFields(request);
@@ -90,7 +94,25 @@ async function completeLink(request: NextRequest): Promise<NextResponse> {
       },
     );
 
-    if (!upstream.ok) return paymentResultRedirect(request, "error");
+    // Digisphere may collapse JazzCash 999 into a generic link failure; map from pp_* directly.
+    if (isJazzCashWalletMissingCode(fields)) {
+      return paymentResultRedirect(request, "wallet_not_found");
+    }
+
+    if (!upstream.ok) {
+      const failure = (await upstream.json().catch(() => ({}))) as Readonly<{
+        error?: string;
+        message?: string;
+      }>;
+      if (
+        failure.error === "jazzcash_wallet_not_found" ||
+        (typeof failure.message === "string" &&
+          failure.message.toLocaleLowerCase("en-US").includes("not linked to a jazzcash"))
+      ) {
+        return paymentResultRedirect(request, "wallet_not_found");
+      }
+      return paymentResultRedirect(request, "error");
+    }
 
     const payload = (await upstream.json()) as Readonly<{
       order?: Readonly<{ id?: string; status?: string }>;

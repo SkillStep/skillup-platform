@@ -30,4 +30,9 @@ describe("home payment status message", () => {
     expect(source).toContain('verifyResult === "rejected"');
     expect(source).toContain('url.searchParams.delete("cv")');
   });
+
+  it("shows JazzCash 999 wallet-missing copy on homepage", () => {
+    expect(source).toContain('payment === "wallet_not_found"');
+    expect(source).toContain("Wallet does not exist or the provided information does not match");
+  });
 });
