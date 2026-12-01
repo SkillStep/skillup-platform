@@ -118,16 +118,16 @@ function Landing2Content({
       <div className={styles["aboveFold"]}>
         <section className={styles["hero"]} aria-labelledby="premium-hero-heading">
           <h1 id="premium-hero-heading" className={styles["visuallyHidden"]}>
-            Learn AI Skills through games for better earning — 20% off yearly Premium
+            Learn AI Skills through games for better earning — SkillUp Premium yearly
           </h1>
           <LandingBanner
-            desktopSrc="/landing/tiktok-campaign-banner-web.jpg"
-            mobileSrc="/landing/tiktok-campaign-banner-mobile-v3.jpg"
-            alt="SkillUp Premium: Become a Pro Member. Win PKR 10,000 JazzCash Credit Every Month. Trusted by learners across Pakistan."
-            desktopWidth={1600}
-            desktopHeight={639}
-            mobileWidth={864}
-            mobileHeight={1152}
+            desktopSrc="/landing/tiktok-campaign-banner-web-scotty.png"
+            mobileSrc="/landing/tiktok-campaign-banner-mobile-scotty.png"
+            alt="SkillUp Premium TikTok campaign banner"
+            desktopWidth={1983}
+            desktopHeight={793}
+            mobileWidth={962}
+            mobileHeight={1282}
           />
         </section>
 

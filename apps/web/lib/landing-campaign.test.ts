@@ -17,9 +17,9 @@ describe("landing-campaign", () => {
     );
   });
 
-  it("builds the client landing2 20% off UTM URL", () => {
+  it("builds the client landing2 scotty UTM URL", () => {
     expect(buildLanding2Path(LANDING2_CAMPAIGN)).toBe(
-      "/landing2?utm=T&package=2&parameter=20percentoff&payment=jazzcash",
+      "/landing2?utm=T&package=2&parameter=scotty&payment=jazzcash",
     );
     expect(normalizeLanding2Campaign({})).toEqual(LANDING2_CAMPAIGN);
   });

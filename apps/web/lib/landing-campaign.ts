@@ -13,11 +13,11 @@ export const DEFAULT_LANDING_CAMPAIGN: LandingCampaign = {
   payment: "jazzcash",
 };
 
-/** Client 20% off yearly campaign landing (`/landing2`). */
+/** Client TikTok yearly campaign landing (`/landing2`). */
 export const LANDING2_CAMPAIGN: LandingCampaign = {
   utm: "T",
   package: "2",
-  parameter: "20percentoff",
+  parameter: "scotty",
   payment: "jazzcash",
 };
 
