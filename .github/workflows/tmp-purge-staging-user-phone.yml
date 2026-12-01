@@ -63,9 +63,15 @@ jobs:
           last10="${digits: -10}"
           e164="+92${last10}"
 
+          # Staging Postgres is published on loopback 5443 (compose service may not be named "postgres").
+          export PGHOST=127.0.0.1
+          export PGPORT=5443
+          export PGUSER="${POSTGRES_USER:-skillup_staging}"
+          export PGDATABASE="${POSTGRES_DB:-skillup_staging}"
+          export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}"
+
           psql_exec() {
-            docker compose -f docker-compose.staging.yml exec -T postgres \
-              psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 "$@" </dev/null
+            psql -X -v ON_ERROR_STOP=1 "$@" </dev/null
           }
 
           echo "=== target phone ==="
@@ -217,10 +223,7 @@ jobs:
           SQL
 
           echo "=== purge ==="
-          # Copy SQL into postgres container and execute
-          docker compose -f docker-compose.staging.yml cp "$sql_file" postgres:/tmp/purge.sql
-          docker compose -f docker-compose.staging.yml exec -T postgres \
-            psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -f /tmp/purge.sql </dev/null
+          psql_exec -f "$sql_file"
 
           echo "=== verify remaining (expect empty) ==="
           psql_exec -c "SELECT u.id::text, ph.phone_normalized, ph.phone_display
