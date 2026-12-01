@@ -256,6 +256,8 @@ jobs:
           JAZZCASH_V11_INTEGRITY_SALT: ${{ secrets.JAZZCASH_V11_INTEGRITY_SALT }}
           JAZZCASH_V11_RETURN_URL: ${{ secrets.JAZZCASH_V11_RETURN_URL }}
           JAZZCASH_V11_REFUND_URL: ${{ secrets.JAZZCASH_V11_REFUND_URL }}
+          PAYMENT_SERVICE_API_KEY: ${{ secrets.PAYMENT_SERVICE_API_KEY }}
+          PAYMENT_SERVICE_WEBHOOK_SECRET: ${{ secrets.PAYMENT_SERVICE_WEBHOOK_SECRET }}
           TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
           TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
           TWILIO_PHONE_NUMBER: ${{ secrets.TWILIO_PHONE_NUMBER }}
@@ -266,7 +268,7 @@ jobs:
           fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
           timeout: 60s
           command_timeout: 20m
-          envs: IMAGE_BASE,IMAGE_TAG,PIPELINE_ID,WEB_ARTIFACT_REF,WEB_IMAGE_DIGEST,API_ARTIFACT_REF,API_IMAGE_DIGEST,AI_ARTIFACT_REF,AI_IMAGE_DIGEST,PREVIOUS_RELEASE_REF,COMPOSE_B64,EXPECTED_IMAGE_ARCHIVE_SHA,EXPECTED_IMAGE_MANIFEST_SHA,JAZZCASH_V11_MERCHANT_ID,JAZZCASH_V11_PASSWORD,JAZZCASH_V11_INTEGRITY_SALT,JAZZCASH_V11_RETURN_URL,JAZZCASH_V11_REFUND_URL,TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN,TWILIO_PHONE_NUMBER
+          envs: IMAGE_BASE,IMAGE_TAG,PIPELINE_ID,WEB_ARTIFACT_REF,WEB_IMAGE_DIGEST,API_ARTIFACT_REF,API_IMAGE_DIGEST,AI_ARTIFACT_REF,AI_IMAGE_DIGEST,PREVIOUS_RELEASE_REF,COMPOSE_B64,EXPECTED_IMAGE_ARCHIVE_SHA,EXPECTED_IMAGE_MANIFEST_SHA,JAZZCASH_V11_MERCHANT_ID,JAZZCASH_V11_PASSWORD,JAZZCASH_V11_INTEGRITY_SALT,JAZZCASH_V11_RETURN_URL,JAZZCASH_V11_REFUND_URL,PAYMENT_SERVICE_API_KEY,PAYMENT_SERVICE_WEBHOOK_SECRET,TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN,TWILIO_PHONE_NUMBER
           script: |
             set -euo pipefail
 
@@ -371,8 +373,12 @@ jobs:
                     print('JazzCash V11 refund URL not supplied; Status Inquiry remains available, Full Refund stays queued-disabled until configured')
             else:
                 print('JazzCash V11 staging secrets incomplete; leaving checkout flags unchanged')
-            # Temporary until these move to GitHub staging secrets.
-            # Remove this block and the inlined key once environment secrets are available.
+            # Digisphere payment-service: prefer GitHub staging secrets; keep temporary
+            # inline fallbacks only until Digisphere issues a valid SkillUp product key.
+            payment_api_key = (os.environ.get('PAYMENT_SERVICE_API_KEY') or '').strip() or 'pk_Skill_up_44c23888bc7004dd2c68b811ff25a3f9'
+            payment_webhook_secret = (os.environ.get('PAYMENT_SERVICE_WEBHOOK_SECRET') or '').strip() or '886ddf728f96611820726c55bb8cc59f129d8e62df9b8b62'
+            if not (os.environ.get('PAYMENT_SERVICE_API_KEY') or '').strip():
+                print('PAYMENT_SERVICE_API_KEY staging secret missing; using temporary inline fallback (Digisphere currently rejects this key with 401)')
             updates.update({
                 'FEATURE_PREMIUM_ENABLED': 'true',
                 'FEATURE_PAYMENT_SERVICE_ENABLED': 'true',
@@ -381,8 +387,8 @@ jobs:
                 'PREMIUM_JAZZCASH_V11_CHECKOUT': 'true',
                 'PREMIUM_CHECKOUT_BYPASS': 'false',
                 'PAYMENT_SERVICE_BASE_URL': 'https://payments.codistan.org',
-                'PAYMENT_SERVICE_API_KEY': 'pk_Skill_up_44c23888bc7004dd2c68b811ff25a3f9',
-                'PAYMENT_SERVICE_WEBHOOK_SECRET': '886ddf728f96611820726c55bb8cc59f129d8e62df9b8b62',
+                'PAYMENT_SERVICE_API_KEY': payment_api_key,
+                'PAYMENT_SERVICE_WEBHOOK_SECRET': payment_webhook_secret,
                 'PAYMENT_SERVICE_APP_RETURN_URL': 'https://skillupshop.com/en/account?billingReturn=1',
                 'PAYMENT_SERVICE_MONTHLY_PLAN_CODE': 'monthly',
                 'PAYMENT_SERVICE_YEARLY_PLAN_CODE': 'yearly',

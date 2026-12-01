@@ -311,8 +311,10 @@ export function createExternalPaymentClient(
     if (!response.ok) {
       const parsed = PaymentServiceErrorSchema.safeParse(payload);
       if (response.status === 401) {
+        // Surface as 503 so API normalizeError does not collapse this into a generic
+        // internal_error (502+ becomes opaque 500 to clients).
         throw new ExternalPaymentRequestError(
-          502,
+          503,
           "payment_service_unauthorized",
           "SkillUp could not authenticate to the payment service.",
         );
