@@ -31,7 +31,7 @@ const plans: readonly ExternalPaymentPlan[] = [
     interval: "monthly",
     fullAmountMinor: 99_000,
     stepAmountMinor: 99_000,
-    trialHours: 0,
+    trialHours: 24,
     currency: "PKR",
   },
   {
@@ -39,7 +39,7 @@ const plans: readonly ExternalPaymentPlan[] = [
     interval: "yearly",
     fullAmountMinor: 499_900,
     stepAmountMinor: 499_900,
-    trialHours: 0,
+    trialHours: 24,
     currency: "PKR",
   },
 ];

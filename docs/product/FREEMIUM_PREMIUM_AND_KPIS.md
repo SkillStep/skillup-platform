@@ -9,7 +9,7 @@
 - The MVP offers monthly and yearly plans only.
 - The payment-service product catalog must use the configured monthly/yearly plan codes and the exact prices above.
 - Step-down billing is disabled for launch by setting `stepAmountMinor` equal to `fullAmountMinor` unless a later product approval changes that decision.
-- Launch billing uses `trialHours: 0` so successful wallet linking queues the first charge rather than silently introducing a free trial.
+- Launch billing uses `trialHours: 24` to match Digisphere Skill up product catalog (24h trial window after wallet link).
 - No token packs, lifetime plans, family plans, school plans or costume marketplace are included in the first payment pilot.
 
 ## 2. Product principle
@@ -82,7 +82,7 @@ Premium access is never granted from a browser redirect, query parameter or scre
 - The learner selects monthly or yearly Premium, enters a JazzCash MSISDN and explicitly consents to automatic billing.
 - SkillUp starts wallet linking through the payment service and submits the returned hosted-form fields to JazzCash.
 - On successful wallet link, the payment service owns the wallet token and subscription lifecycle.
-- Launch plans use `trialHours: 0`, so the first charge is queued immediately after successful linking.
+- Launch plans use `trialHours: 24` to match Digisphere; SkillUp reconciles trial/active status from Digisphere subscription state.
 - SkillUp must not create a duplicate first subscription after wallet-link success. `already_linked` and `already_subscribed` are recovery states, not reasons to charge twice.
 
 ### Duration and renewal

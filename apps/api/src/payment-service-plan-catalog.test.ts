@@ -26,7 +26,7 @@ const expected: readonly ExternalPaymentPlan[] = [
     interval: "monthly",
     fullAmountMinor: 99_000,
     stepAmountMinor: 99_000,
-    trialHours: 0,
+    trialHours: 24,
     currency: "PKR",
   },
   {
@@ -34,17 +34,17 @@ const expected: readonly ExternalPaymentPlan[] = [
     interval: "yearly",
     fullAmountMinor: 499_900,
     stepAmountMinor: 499_900,
-    trialHours: 0,
+    trialHours: 24,
     currency: "PKR",
   },
 ];
 
 describe("SkillUp payment-service launch catalog", () => {
-  it("pins monthly/yearly prices, disables step-down and starts billing without a trial", () => {
+  it("pins monthly/yearly prices, disables step-down, and matches Digisphere 24h trial", () => {
     expect(launchPaymentServicePlans(config).map(({ external }) => external)).toEqual(expected);
   });
 
-  it("rejects cheaper step pricing or an accidental free trial", () => {
+  it("rejects cheaper step pricing or a trialHours mismatch vs Digisphere", () => {
     expect(() =>
       assertPaymentServiceLaunchPlans(config, [
         { ...expected[0]!, stepAmountMinor: 24_900 },
@@ -53,7 +53,7 @@ describe("SkillUp payment-service launch catalog", () => {
     ).toThrow("does not match SkillUp launch pricing");
 
     expect(() =>
-      assertPaymentServiceLaunchPlans(config, [{ ...expected[0]!, trialHours: 24 }, expected[1]!]),
+      assertPaymentServiceLaunchPlans(config, [{ ...expected[0]!, trialHours: 0 }, expected[1]!]),
     ).toThrow("does not match SkillUp launch pricing");
   });
 
