@@ -250,10 +250,16 @@ try {
     enabled: true,
     releaseSha: "synthetic-only",
   });
+  const deniedCorrelation = randomUUID();
   await assert.rejects(
-    administration.apply(row.actor_id, row.version_id, { action: "withdraw" }, randomUUID()),
+    administration.apply(row.actor_id, row.version_id, { action: "withdraw" }, deniedCorrelation),
     { statusCode: 404 },
   );
+  const deniedAudit = await pool.query(
+    "select action, result from privileged_audit_events where correlation_id = $1",
+    [deniedCorrelation],
+  );
+  assert.deepEqual(deniedAudit.rows, [{ action: "v2.pilot.withdraw", result: "denied" }]);
   const correlation = randomUUID();
   await administration.apply(
     row.publisher_id,
@@ -267,11 +273,61 @@ try {
     [correlation],
   );
   assert.deepEqual(audit.rows, [{ action: "v2.pilot.revoke_learner", result: "succeeded" }]);
+  stage = "emergency withdrawal";
+  const security = await pool.query<{ id: string }>("insert into users default values returning id");
+  const securityId = security.rows[0]?.id;
+  if (!securityId) throw new Error("Missing synthetic security administrator.");
+  await pool.query("insert into admin_principals(user_id, status) values ($1, 'active')", [
+    securityId,
+  ]);
+  await pool.query(
+    "insert into admin_role_assignments(user_id, role, reason) values ($1, 'security_admin', 'Synthetic emergency fixture')",
+    [securityId],
+  );
+  await assert.rejects(
+    administration.apply(
+      securityId,
+      row.version_id,
+      { action: "grant_learner", userId: row.actor_id, durationHours: 1 },
+      randomUUID(),
+    ),
+    { statusCode: 404 },
+  );
+  await assert.rejects(
+    administration.apply(
+      row.publisher_id,
+      row.version_id,
+      { action: "emergency_withdraw", reasonCode: "security" },
+      randomUUID(),
+    ),
+    { statusCode: 404 },
+  );
+  const emergencyCorrelation = randomUUID();
   await administration.apply(
-    row.publisher_id,
+    securityId,
     row.version_id,
-    { action: "withdraw" },
-    randomUUID(),
+    { action: "emergency_withdraw", reasonCode: "security" },
+    emergencyCorrelation,
+  );
+  const emergencyAudit = await pool.query(
+    "select action, result, metadata from privileged_audit_events where correlation_id = $1",
+    [emergencyCorrelation],
+  );
+  assert.deepEqual(emergencyAudit.rows, [
+    {
+      action: "v2.pilot.emergency_withdraw",
+      result: "succeeded",
+      metadata: { reasonCode: "security" },
+    },
+  ]);
+  const withdrawn = await pool.query<{ withdrawn: boolean }>(
+    "select withdrawn_at is not null as withdrawn from v2_assessment_pilot_releases where assessment_version_id = $1",
+    [row.version_id],
+  );
+  assert.equal(withdrawn.rows[0]?.withdrawn, true);
+  await assert.rejects(
+    administration.apply(securityId, row.version_id, { action: "withdraw" }, randomUUID()),
+    { statusCode: 404 },
   );
   const after = await pool.query(legacyCounts);
   assert.deepEqual(after.rows, before.rows);

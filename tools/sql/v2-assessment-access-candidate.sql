@@ -86,7 +86,7 @@ returns boolean language sql volatile security invoker set search_path = public,
     where p.user_id = actor and p.status = 'active' and u.status = 'active'
       and r.role::text = required_role and r.revoked_at is null
       and (r.expires_at is null or r.expires_at > statement_timestamp())
-      and required_role in ('content_reviewer', 'publisher')
+      and required_role in ('content_reviewer', 'publisher', 'security_admin')
   );
 $$;
 revoke all on function v2_has_editorial_role(uuid,text) from public;

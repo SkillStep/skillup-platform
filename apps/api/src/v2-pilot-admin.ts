@@ -24,6 +24,12 @@ const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("revoke_learner"), userId: uuid }).strict(),
   z.object({ action: z.literal("revoke_reviewer"), userId: uuid }).strict(),
   z.object({ action: z.literal("withdraw") }).strict(),
+  z
+    .object({
+      action: z.literal("emergency_withdraw"),
+      reasonCode: z.enum(["privacy", "integrity", "security", "availability"]),
+    })
+    .strict(),
 ]);
 type Command = z.infer<typeof commandSchema>;
 
@@ -64,6 +70,16 @@ async function execute(client: PoolClient, actor: string, version: string, comma
     if (result.rowCount !== 1) throw unavailable();
     return;
   }
+  // An active security administrator can only withdraw, never publish or grant.
+  if (command.action === "emergency_withdraw") {
+    const changed = await client.query(
+      `update v2_assessment_pilot_releases set withdrawn_at = now()
+        where assessment_version_id = $1 and withdrawn_at is null and published_at <= now()`,
+      [version],
+    );
+    if (changed.rowCount !== 1) throw unavailable();
+    return;
+  }
   // Only the original publisher can manage this release; no role escalation.
   const release = await client.query(
     `select assessment_version_id from v2_assessment_pilot_releases
@@ -80,10 +96,9 @@ async function execute(client: PoolClient, actor: string, version: string, comma
     return;
   }
   if (command.action === "grant_learner" || command.action === "grant_reviewer") {
-    const active = await client.query(
-      "select id from users where id = $1 and status = 'active'",
-      [command.userId],
-    );
+    const active = await client.query("select id from users where id = $1 and status = 'active'", [
+      command.userId,
+    ]);
     if (active.rowCount !== 1 || command.userId === actor) throw unavailable();
     if (command.action === "grant_learner") {
       await client.query(
@@ -126,7 +141,12 @@ export function createV2PilotAdminService(
       const actor = uuid.parse(actorId);
       const version = uuid.parse(versionId);
       const command = commandSchema.parse(raw);
-      const role = command.action === "approve" ? "content_reviewer" : "publisher";
+      const role =
+        command.action === "approve"
+          ? "content_reviewer"
+          : command.action === "emergency_withdraw"
+            ? "security_admin"
+            : "publisher";
       let client: PoolClient | undefined;
       try {
         client = await options.pool.connect();
@@ -156,16 +176,40 @@ export function createV2PilotAdminService(
             version,
             correlationId,
             options.releaseSha,
-            JSON.stringify("userId" in command ? { targetUserId: command.userId } : {}),
+            JSON.stringify(
+              "userId" in command
+                ? { targetUserId: command.userId }
+                : command.action === "emergency_withdraw"
+                  ? { reasonCode: command.reasonCode }
+                  : {},
+            ),
           ],
         );
         await client.query("commit");
         return { assessmentVersionId: version, action: command.action, recorded: true };
       } catch (error) {
         if (client) await client.query("rollback").catch(() => undefined);
-        if (error instanceof PilotAdminError) throw error;
         const code =
           typeof error === "object" && error !== null && "code" in error ? error.code : null;
+        // A denied event must survive rollback, without recording untrusted command fields.
+        if (
+          client &&
+          ((error instanceof PilotAdminError && error.statusCode === 404) || code === "42501")
+        ) {
+          try {
+            await client.query(
+              `insert into privileged_audit_events
+                (actor_user_id, action, target_type, target_id, result, reason,
+                 correlation_id, release_sha, metadata)
+                values ($1,$2,'v2_assessment_version',$3,'denied',
+                  'V2 pilot authorization denied',$4,$5,'{}'::jsonb)`,
+              [actor, `v2.pilot.${command.action}`, version, correlationId, options.releaseSha],
+            );
+          } catch {
+            throw new PilotAdminError(503, "Pilot administration unavailable.");
+          }
+        }
+        if (error instanceof PilotAdminError) throw error;
         if (code === "42501") throw unavailable();
         if (["23505", "23514", "55000", "40001"].includes(String(code))) {
           throw new PilotAdminError(409, "Pilot administration conflict.");

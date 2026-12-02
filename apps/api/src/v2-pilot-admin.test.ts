@@ -44,9 +44,25 @@ describe("V2 pilot administration", () => {
     await expect(service.apply(id, id, { action: "withdraw" }, id)).rejects.toMatchObject({
       statusCode: 404,
     });
-    expect(query).toHaveBeenLastCalledWith("rollback");
-    expect(query).toHaveBeenCalledTimes(3);
+    expect(query.mock.calls[2]).toEqual(["rollback"]);
+    expect(query.mock.calls[3]?.[0]).toContain("'denied'");
+    expect(query).toHaveBeenCalledTimes(4);
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("checks security administrator authority for emergency withdrawal", async () => {
+    const query = vi.fn().mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [] });
+    const release = vi.fn();
+    const service = createV2PilotAdminService({
+      pool: { connect: async () => ({ query, release }) } as never,
+      enabled: true,
+      releaseSha: "fixture",
+    });
+    await expect(
+      service.apply(id, id, { action: "emergency_withdraw", reasonCode: "security" }, id),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(query.mock.calls[1]?.[1]).toEqual([id, "security_admin"]);
+    expect(query.mock.calls[2]).toEqual(["rollback"]);
   });
 
   it("rolls back withdrawal if atomic audit persistence fails", async () => {
