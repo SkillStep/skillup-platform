@@ -1,6 +1,4 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -21,7 +19,6 @@ if (
 
 const original = fileURLToPath(new URL("../../drizzle", import.meta.url));
 const candidate = new URL("../../../../tools/sql/", import.meta.url);
-const temporary = await mkdtemp(join(tmpdir(), "skillup-v2-migration-"));
 const client = createDatabaseClient({
   connectionString: url.toString(),
   applicationName: "skillup-v2-migration-smoke",
@@ -41,47 +38,37 @@ try {
   const previousCount = (await client.pool.query(ledgerSql)).rows[0]?.total;
   if (typeof previousCount !== "string") throw new Error("Missing migration baseline");
 
-  const migrationsFolder = join(temporary, "drizzle");
-  await cp(original, migrationsFolder, { recursive: true });
-  const journalPath = join(migrationsFolder, "meta", "_journal.json");
-  const journal = JSON.parse(await readFile(journalPath, "utf8"));
-  const last = journal.entries.at(-1);
-  if (!last || last.idx !== 35) throw new Error("Recheck V2 migration baseline");
-  const tag = "0036_v2_assessment_rehearsal";
-  journal.entries.push({
-    idx: last.idx + 1,
-    version: last.version,
-    when: last.when + 1,
-    tag,
-    breakpoints: true,
-  });
-  const ddl = await readFile(new URL("v2-assessment-persistence-candidate.sql", candidate), "utf8");
-  const submission = await readFile(
-    new URL("v2-assessment-submission-candidate.sql", candidate),
+  const migrationsFolder = original;
+  const journal = JSON.parse(
+    await readFile(new URL("../../drizzle/meta/_journal.json", import.meta.url), "utf8"),
+  );
+  if (journal.entries.at(-1)?.tag !== "0036_v2_assessment_pilot") {
+    throw new Error("V2 migration is not registered");
+  }
+  const candidateFiles = [
+    "v2-assessment-persistence-candidate.sql",
+    "v2-assessment-submission-candidate.sql",
+    "v2-assessment-access-candidate.sql",
+    "v2-assessment-session-candidate.sql",
+    "v2-written-grading-candidate.sql",
+    "v2-written-queue-candidate.sql",
+    "v2-written-review-candidate.sql",
+    "v2-written-review-read-candidate.sql",
+  ];
+  const reviewedSql = (
+    await Promise.all(candidateFiles.map((name) => readFile(new URL(name, candidate), "utf8")))
+  ).join("\n--> statement-breakpoint\n");
+  const registeredSql = await readFile(
+    new URL("../../drizzle/0036_v2_assessment_pilot.sql", import.meta.url),
     "utf8",
   );
-  const access = await readFile(new URL("v2-assessment-access-candidate.sql", candidate), "utf8");
-  const session = await readFile(new URL("v2-assessment-session-candidate.sql", candidate), "utf8");
-  const grading = await readFile(new URL("v2-written-grading-candidate.sql", candidate), "utf8");
-  const queue = await readFile(new URL("v2-written-queue-candidate.sql", candidate), "utf8");
-  const review = await readFile(new URL("v2-written-review-candidate.sql", candidate), "utf8");
-  const reviewRead = await readFile(
-    new URL("v2-written-review-read-candidate.sql", candidate),
-    "utf8",
-  );
-  await writeFile(
-    join(migrationsFolder, tag + ".sql"),
-    [ddl, submission, access, session, grading, queue, review, reviewRead].join(
-      "\n--> statement-breakpoint\n",
-    ),
-  );
-  await writeFile(journalPath, JSON.stringify(journal));
-
+  if (reviewedSql !== registeredSql) throw new Error("Registered migration differs from reviewed SQL");
+  // The clone already contains the migrated, seeded legacy baseline and the additive schema.
   await migrate(client.db, { migrationsFolder });
   await migrate(client.db, { migrationsFolder });
   const afterCount = (await client.pool.query(ledgerSql)).rows[0]?.total;
-  if (afterCount !== String(Number(previousCount) + 1)) {
-    throw new Error("Candidate migration was not applied exactly once");
+  if (afterCount !== previousCount) {
+    throw new Error("Registered migration was not repeatable");
   }
   const relations = [
     "v2_module_assessment_versions",
@@ -143,5 +130,4 @@ try {
   console.log("V2 isolated migration rehearsal passed, including repeat application.");
 } finally {
   await client.close();
-  await rm(temporary, { recursive: true, force: true });
 }

@@ -232,7 +232,12 @@ export function registerV2PilotAdminRoutes(
   }>,
 ): void {
   if (options.enabled !== true) return;
-  if (options.config.APP_ENV !== "test") throw new Error("Synthetic pilot administration only.");
+  if (
+    options.config.APP_ENV !== "test" &&
+    !(options.config.APP_ENV === "staging" && options.config.FEATURE_V2_PILOT_ADMIN === true)
+  ) {
+    throw new Error("Synthetic pilot administration only.");
+  }
   app.post("/v1/admin/assessments/v2/:versionId/commands", async (request, reply) => {
     reply.header("cache-control", "private, no-store");
     requireTrustedRequestOrigin(request, options.config);

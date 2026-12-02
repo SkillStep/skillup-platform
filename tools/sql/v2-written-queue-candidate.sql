@@ -46,8 +46,10 @@ begin
     or exists (select 1 from v2_written_grade_candidates where attempt_id = target_attempt) then
     raise exception 'Written job already evaluated' using errcode = '55000';
   end if;
-  insert into v2_written_grade_jobs(attempt_id, evaluator_version, model_revision)
-    values (target_attempt, target.evaluator_version, model_revision_value);
+  -- Manual-only staging UAT never leases or sends learner data to a provider.
+  insert into v2_written_grade_jobs(attempt_id, evaluator_version, model_revision, state)
+    values (target_attempt, target.evaluator_version, model_revision_value,
+      case when model_revision_value = 'manual-review-only' then 'exhausted' else 'queued' end);
   return target_attempt;
 end;
 $$;

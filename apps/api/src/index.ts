@@ -6,6 +6,7 @@ import { createAiJobService, registerAiJobRoutes } from "./ai-job-service.js";
 import { createAiJobStatusService, registerAiJobStatusRoutes } from "./ai-job-status.js";
 import { createAnalyticsService } from "./analytics-service.js";
 import { buildApi } from "./app.js";
+import { registerV2StagingPilot } from "./v2-staging-pilot.js";
 import { createAuthService } from "./auth.js";
 import { createCampaignDailyLogsEmailTask } from "./campaign-daily-logs-email.js";
 import { createCampaignDailyReportEmailTask } from "./campaign-daily-report-email.js";
@@ -141,6 +142,8 @@ const app = buildApi({
   accountLifecycleService,
   analyticsService,
 });
+
+registerV2StagingPilot(app, { config, authService, pool: database.pool });
 
 if (externalBilling) {
   registerExternalBillingRoutes(app, {

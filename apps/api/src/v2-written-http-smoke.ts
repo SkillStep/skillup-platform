@@ -354,6 +354,32 @@ try {
     oldestPendingSeconds: 0,
     orphanWrittenAttempts: 0,
   });
+  stage = "manual-only staging written review";
+  const manual = createV2SubmissionService({
+    pool,
+    enabled: true,
+    verifyAccess: verifyV2PilotAccess,
+    writtenModelRevision: "manual-review-only",
+  });
+  const manualReceipt = await manual.submit(row.actor_id, row.session_id, {
+    ...writtenRequest,
+    idempotencyKey: randomUUID(),
+  });
+  assert.equal(manualReceipt.status, "pending");
+  const manualJob = await pool.query(
+    "select state, claim_count from v2_written_grade_jobs where attempt_id = $1",
+    [manualReceipt.attemptId],
+  );
+  assert.deepEqual(manualJob.rows, [{ state: "exhausted", claim_count: 0 }]);
+  assert.equal(await createV2WrittenQueueService({ pool, enabled: true }).claim(30), null);
+  const manualDetail = await reader.read(row.reviewer_id, manualReceipt.attemptId);
+  assert.equal(manualDetail.reviewMode, "manual_fallback");
+  await reviewer.settle(row.reviewer_id, manualReceipt.attemptId, {
+    evaluatorVersion: manualDetail.evaluatorVersion,
+    criteria: { accuracy: 3, reasoning: 3, completeness: 3, practical_relevance: 3, clarity: 3 },
+  });
+  assert.equal((await sessions.read(row.actor_id, row.session_id)).earned, 145);
+
   stage = "audited pilot administration and access revocation";
   const deniedCorrelation = randomUUID();
   await assert.rejects(
