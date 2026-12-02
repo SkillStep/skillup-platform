@@ -4,6 +4,7 @@ import { buildApi } from "./app.js";
 import type { AuthService } from "./auth.js";
 import type { ApiConfig } from "./config.js";
 import { registerV2SubmissionRoutes } from "./v2-assessment-submission.js";
+import { registerV2WrittenQueueRoutes } from "./v2-written-queue.js";
 import { registerV2WrittenReviewRoutes } from "./v2-written-review.js";
 
 const applications: ReturnType<typeof buildApi>[] = [];
@@ -594,5 +595,76 @@ describe("V2 written reviewer HTTP boundary", () => {
       maxPoints: 25,
       status: "settled",
     });
+  });
+});
+
+describe("V2 synthetic worker HTTP boundary", () => {
+  const prefix = "/v1/internal/assessments/v2/written-jobs";
+  const secret = "synthetic-worker-authentication-fixture";
+  const fixture = {
+    attemptId: learner.id,
+    leaseToken: learner.id,
+    evaluatorVersion: "rubric-fixture",
+    modelRevision: "model-fixture",
+  };
+
+  function setup(enabled: boolean) {
+    const app = createTestApi();
+    const service = {
+      claim: vi.fn(async () => fixture),
+      complete: vi.fn(async () => ({ attemptId: learner.id, state: "review" as const })),
+      fail: vi.fn(async () => ({ attemptId: learner.id, state: "exhausted" as const })),
+    };
+    registerV2WrittenQueueRoutes(app, {
+      enabled,
+      environment: "test",
+      sharedSecret: secret,
+      service,
+    });
+    return { app, service };
+  }
+
+  it("requires a dedicated worker credential and explicit registration", async () => {
+    const disabled = setup(false);
+    const missing = await disabled.app.inject({
+      method: "POST",
+      url: prefix + "/claim",
+      payload: { leaseSeconds: 120 },
+    });
+    expect(missing.statusCode).toBe(404);
+    const { app, service } = setup(true);
+    const denied = await app.inject({
+      method: "POST",
+      url: prefix + "/claim",
+      headers: { cookie: "skillup_session=test-session-token" },
+      payload: { leaseSeconds: 120 },
+    });
+    expect(denied.statusCode).toBe(401);
+    expect(service.claim).not.toHaveBeenCalled();
+    const accepted = await app.inject({
+      method: "POST",
+      url: prefix + "/claim",
+      headers: { authorization: `Bearer ${secret}` },
+      payload: { leaseSeconds: 120 },
+    });
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.headers["cache-control"]).toContain("no-store");
+    expect(accepted.json()).toEqual(fixture);
+  });
+
+  it("rejects private model text in completion requests", async () => {
+    const { app, service } = setup(true);
+    const response = await app.inject({
+      method: "POST",
+      url: `${prefix}/${learner.id}/complete`,
+      headers: { authorization: `Bearer ${secret}` },
+      payload: {
+        leaseToken: learner.id,
+        scores: [1, 2, 3, 4, 5],
+        rawOutput: "synthetic private fixture",
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(service.complete).not.toHaveBeenCalled();
   });
 });
