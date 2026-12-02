@@ -226,3 +226,13 @@ select s.id as session_id, a.max_points as maximum,
 from v2_assessment_sessions s
 join v2_module_assessment_versions a on a.id = s.assessment_version_id
 left join totals t on t.session_id = s.id;
+
+-- Explicit defense against inherited PUBLIC defaults; no runtime roles granted here.
+revoke all on v2_module_assessment_versions, v2_assessment_items,
+  v2_assessment_item_evaluators, v2_assessment_sessions, v2_assessment_attempts,
+  v2_assessment_settlements, v2_assessment_session_scores from public;
+revoke all on function v2_protect_assessment_version() from public;
+revoke all on function v2_protect_assessment_item() from public;
+revoke all on function v2_protect_item_evaluator() from public;
+revoke all on function v2_require_frozen_assessment() from public;
+revoke all on function v2_reject_evidence_update() from public;

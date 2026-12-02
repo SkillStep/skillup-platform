@@ -62,3 +62,46 @@ returns boolean language sql volatile security invoker set search_path = public,
   );
 $$;
 revoke all on function v2_has_pilot_access(uuid, uuid) from public;
+
+-- Approval evidence must be tied to a frozen digest. A withdrawal is one-way.
+-- New authorization after withdrawal requires a separately reviewed version.
+create function v2_protect_pilot_release() returns trigger
+language plpgsql security invoker set search_path = public, pg_temp as $$
+begin
+  if TG_OP = 'UPDATE' then
+    if old.withdrawn_at is not null or new.withdrawn_at is null
+      or (to_jsonb(new) - 'withdrawn_at') is distinct from (to_jsonb(old) - 'withdrawn_at') then
+      raise exception 'Pilot release evidence cannot be rewritten' using errcode = '23514';
+    end if;
+    return new;
+  end if;
+  if new.withdrawn_at is not null or not exists (
+    select 1 from v2_module_assessment_versions a
+      where a.id = new.assessment_version_id and a.state = 'frozen'
+        and a.content_digest = new.approved_digest
+  ) or (select count(*) from users where status = 'active'
+    and id in (new.subject_reviewer_id, new.accessibility_reviewer_id, new.publisher_id)) <> 3 then
+    raise exception 'Pilot approval evidence unavailable' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+create trigger v2_pilot_release_guard before insert or update on v2_assessment_pilot_releases
+for each row execute function v2_protect_pilot_release();
+revoke all on function v2_protect_pilot_release() from public;
+
+-- Immutable grant identity, issuer and expiration. Revocation cannot be undone.
+-- Renewal/retention requires separate product/security policy, not an UPDATE.
+create function v2_protect_grant_revocation() returns trigger
+language plpgsql security invoker set search_path = public, pg_temp as $$
+begin
+  if old.revoked_at is not null or new.revoked_at is null
+    or (to_jsonb(new) - 'revoked_at') is distinct from (to_jsonb(old) - 'revoked_at') then
+    raise exception 'Pilot grant evidence cannot be rewritten' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+create trigger v2_pilot_grant_guard before update on v2_assessment_pilot_grants
+for each row execute function v2_protect_grant_revocation();
+revoke all on function v2_protect_grant_revocation() from public;

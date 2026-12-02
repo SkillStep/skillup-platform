@@ -40,8 +40,18 @@ begin
   end loop;
   update v2_module_assessment_versions set state = 'frozen' where id = candidate;
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Unreleased access'; end if;
+  begin
+    insert into v2_assessment_pilot_releases values
+      (candidate, repeat('c',64), reviewer_a, reviewer_b, publisher, now(), null);
+    raise exception 'Mismatched approval digest accepted';
+  exception when check_violation then null; end;
   insert into v2_assessment_pilot_releases values
     (candidate, repeat('b',64), reviewer_a, reviewer_b, publisher, now(), null);
+  begin
+    update v2_assessment_pilot_releases set subject_reviewer_id = actor
+      where assessment_version_id = candidate;
+    raise exception 'Approval identity rewritten';
+  exception when check_violation then null; end;
   insert into v2_assessment_pilot_grants(assessment_version_id, user_id, expires_at)
     values (candidate, stranger, now() + interval '1 hour');
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Unentitled access'; end if;
@@ -107,6 +117,11 @@ begin
     perform v2_settle_written_review(written_attempt, reviewer_a, 'synthetic-only', array[4,4,4,4,4]);
     raise exception 'Ungrant reviewer accepted';
   exception when insufficient_privilege then null; end;
+  begin
+    insert into v2_written_reviewer_grants(assessment_version_id, reviewer_id, granted_by, expires_at)
+      values (candidate, reviewer_a, actor, now() + interval '1 hour');
+    raise exception 'Unauthorized grant issuer accepted';
+  exception when insufficient_privilege then null; end;
   insert into v2_written_reviewer_grants(assessment_version_id, reviewer_id, granted_by, expires_at)
     values (candidate, reviewer_a, publisher, now() + interval '1 hour'),
       (candidate, stranger, publisher, now() + interval '1 hour');
@@ -142,6 +157,11 @@ begin
   exception when unique_violation then null; end;
   update v2_written_reviewer_grants set revoked_at = now()
     where assessment_version_id = candidate and reviewer_id = reviewer_a;
+  begin
+    update v2_written_reviewer_grants set revoked_at = null
+      where assessment_version_id = candidate and reviewer_id = reviewer_a;
+    raise exception 'Revoked reviewer grant reactivated';
+  exception when check_violation then null; end;
   begin
     perform v2_settle_written_review(written_attempt, reviewer_a, 'synthetic-only', array[4,4,4,4,4]);
     raise exception 'Revoked reviewer accepted';
@@ -191,7 +211,25 @@ begin
     raise exception 'Manual fallback failed';
   end if;
   raise notice 'V2 bounded retries and manual fallback smoke passed';
+  begin
+    update v2_assessment_pilot_grants set expires_at = expires_at + interval '1 hour'
+      where assessment_version_id = candidate and user_id = stranger;
+    raise exception 'Learner grant expiry rewritten';
+  exception when check_violation then null; end;
+  update v2_assessment_pilot_grants set revoked_at = now()
+    where assessment_version_id = candidate and user_id = stranger;
+  if v2_has_pilot_access(stranger, candidate) then raise exception 'Revoked grant allowed'; end if;
+  begin
+    update v2_assessment_pilot_grants set revoked_at = null
+      where assessment_version_id = candidate and user_id = stranger;
+    raise exception 'Revoked learner grant reactivated';
+  exception when check_violation then null; end;
   update v2_assessment_pilot_releases set withdrawn_at = now() where assessment_version_id = candidate;
+  begin
+    update v2_assessment_pilot_releases set withdrawn_at = null where assessment_version_id = candidate;
+    raise exception 'Withdrawn release reactivated';
+  exception when check_violation then null; end;
+  raise notice 'V2 immutable approval and grant revocation smoke passed';
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Withdrawn access'; end if;
   begin
     perform v2_read_pilot_session(stranger, session_id_value);

@@ -113,3 +113,26 @@ begin
 end;
 $$;
 revoke all on function v2_settle_written_review(uuid, uuid, text, integer[]) from public;
+
+create function v2_require_reviewer_issuer() returns trigger
+language plpgsql security invoker set search_path = public, pg_temp as $$
+begin
+  if new.revoked_at is not null or not exists (
+    select 1 from v2_assessment_pilot_releases r
+      join users issuer on issuer.id = r.publisher_id
+      join users reviewer on reviewer.id = new.reviewer_id
+    where r.assessment_version_id = new.assessment_version_id
+      and r.publisher_id = new.granted_by and r.withdrawn_at is null
+      and r.published_at <= statement_timestamp()
+      and issuer.status = 'active' and reviewer.status = 'active'
+  ) then
+    raise exception 'Reviewer grant issuer unavailable' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+create trigger v2_reviewer_grant_issuer_guard before insert on v2_written_reviewer_grants
+for each row execute function v2_require_reviewer_issuer();
+create trigger v2_reviewer_grant_revocation_guard before update on v2_written_reviewer_grants
+for each row execute function v2_protect_grant_revocation();
+revoke all on function v2_require_reviewer_issuer() from public;
