@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { prepareV2DraftImport, rehearseV2DraftImport } from "./v2-private-draft-import.mjs";
 import { validateV2PrivatePilot } from "./validate-v2-private-pilot.mjs";
 
 const marketing = "campaign-metrics-budget-decisions";
@@ -178,4 +179,49 @@ test("rejects nonprivate and symlinked files", (t) => {
   rmSync(secondPath);
   symlinkSync(path, secondPath);
   assert.throws(() => validateV2PrivatePilot(second));
+});
+
+function mappings(root) {
+  return validateV2PrivatePilot(root).modules.map((entry, index) => ({
+    courseSlug: entry.course,
+    moduleSlug: entry.module,
+    privateFileSha256: entry.privateFileSha256,
+    moduleVersionId: `e8007c13-8e30-432e-91b4-${String(index).padStart(12, "0")}`,
+    version: 1,
+  }));
+}
+
+test("draft import binds file digest and separates learner fields from private evaluation", (t) => {
+  const root = fixture(t);
+  const bound = mappings(root);
+  const plan = prepareV2DraftImport(root, bound);
+  assert.equal(plan.length, 2);
+  assert.equal(plan[0].items.length, 12);
+  assert.deepEqual(plan, prepareV2DraftImport(root, bound));
+  for (const entry of plan) {
+    for (const item of entry.items) {
+      assert.doesNotMatch(
+        JSON.stringify(item.publicPayload),
+        /privateEvaluation|correctOptionKeys|rationales|Synthetic answer reference/,
+      );
+      assert.ok(item.privateEvaluation);
+    }
+  }
+  change(root, (draft) => {
+    draft.briefing += " updated";
+  });
+  assert.throws(() => prepareV2DraftImport(root, bound), /import rejected/);
+});
+
+test("import rehearsal cannot write to a nonisolated database", async (t) => {
+  const root = fixture(t);
+  const queries = [];
+  const client = {
+    async query(sql) {
+      queries.push(sql);
+      return { rows: [{ name: "production" }] };
+    },
+  };
+  await assert.rejects(rehearseV2DraftImport(client, root, mappings(root)), /import rejected/);
+  assert.ok(queries.every((sql) => sql === "select current_database() as name"));
 });

@@ -156,11 +156,12 @@ function validateItem(item, objectives, ids, prompts) {
 }
 
 /** Structural draft preflight only, never actual approval or import. No private text in output. */
-export function validateV2PrivatePilot(directory) {
+export function loadV2PrivatePilotForImport(directory) {
   const root = validatePrivateBankRoot(directory);
   const ids = new Set();
   const prompts = new Set();
   const summaries = [];
+  const drafts = [];
   for (const [course, module, numericCount, writtenCount] of PILOTS) {
     const { bank, digest } = readProtectedFile(root, module + ".draft.json");
     requireValid(
@@ -212,13 +213,21 @@ export function validateV2PrivatePilot(directory) {
       "pilot distribution mismatch",
     );
     summaries.push({ course, module, itemCount: 12, maxPoints: 150, privateFileSha256: digest });
+    drafts.push({ bank, digest });
   }
   return {
-    status: "draft_structure_only",
-    publicationAllowed: false,
-    items: ids.size,
-    modules: summaries,
+    summary: {
+      status: "draft_structure_only",
+      publicationAllowed: false,
+      items: ids.size,
+      modules: summaries,
+    },
+    drafts,
   };
+}
+
+export function validateV2PrivatePilot(directory) {
+  return loadV2PrivatePilotForImport(directory).summary;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
