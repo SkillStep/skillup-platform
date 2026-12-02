@@ -79,6 +79,19 @@ jobs:
           pnpm db:seed
           pnpm db:smoke
 
+      - name: Exercise V2 persistence candidate in rolled-back synthetic database transaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$APP_ENV" = test
+          {
+            printf 'BEGIN;\n'
+            cat tools/sql/v2-assessment-persistence-candidate.sql
+            cat tools/sql/v2-assessment-persistence-smoke.sql
+            printf 'ROLLBACK;\n'
+          } | docker compose -f infra/compose.yaml exec -T postgres \
+            psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+
       - name: Validate repository foundation
         run: pnpm foundation:check
 
