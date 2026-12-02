@@ -7,7 +7,15 @@ on:
         description: API requestId to search in logs (optional)
         required: false
         type: string
-        default: "4f389c5e-692e-4543-bddd-8226ef77add1"
+        default: "80ce84ae-c7ba-4524-bdf9-b67731486372"
+      target_environment:
+        description: Host environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - codistan-staging
+        default: codistan-staging
 
 permissions:
   contents: read
@@ -17,7 +25,7 @@ jobs:
     name: Diagnose JazzCash link/start failure
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: staging
+    environment: ${{ inputs.target_environment }}
     steps:
       - name: Host payment flags + API log for requestId
         env:
@@ -25,6 +33,7 @@ jobs:
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
           STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
           REQUEST_ID: ${{ inputs.request_id }}
+          TARGET_ENV: ${{ inputs.target_environment }}
         shell: bash
         run: |
           set -euo pipefail
@@ -42,12 +51,13 @@ jobs:
             -o "UserKnownHostsFile=$known_hosts_file" \
             -o StrictHostKeyChecking=yes \
             "$STAGING_SSH_USER@$STAGING_HOST" \
-            "REQUEST_ID=$(printf '%q' "$REQUEST_ID") bash -s" <<'REMOTE'
+            "REQUEST_ID=$(printf '%q' "$REQUEST_ID") TARGET_ENV=$(printf '%q' "$TARGET_ENV") bash -s" <<'REMOTE'
           set -euo pipefail
           cd /opt/skillup
           test -f .env
 
-          echo "=== payment-related env (redacted values) ==="
+          echo "=== target ${TARGET_ENV} host payment env ==="
+          echo "RELEASE_SHA=$(grep -m1 '^RELEASE_SHA=' .env | cut -d= -f2- || true)"
           for key in \
             FEATURE_JAZZCASH_ENABLED \
             FEATURE_PAYMENT_SERVICE_ENABLED \
@@ -57,14 +67,15 @@ jobs:
             PAYMENT_SERVICE_APP_RETURN_URL \
             PAYMENT_SERVICE_MONTHLY_PLAN_CODE \
             PAYMENT_SERVICE_YEARLY_PLAN_CODE \
+            PAYMENT_SERVICE_API_KEY \
             PUBLIC_APP_URL \
             APP_ENV
           do
             if grep -q "^${key}=" .env; then
               raw="$(grep -m1 "^${key}=" .env | cut -d= -f2-)"
               case "$key" in
-                *URL*|*BASE*)
-                  echo "${key}=${raw}"
+                *API_KEY*|*SECRET*)
+                  echo "${key}=${raw:0:14}…(len=${#raw})"
                   ;;
                 *)
                   echo "${key}=${raw}"
@@ -75,10 +86,38 @@ jobs:
             fi
           done
 
-          echo "=== recent api logs matching requestId / link/start / payment ==="
-          docker compose -f docker-compose.staging.yml logs --tail=800 api 2>/dev/null \
-            | grep -E "${REQUEST_ID}|link/start|wallet-link|payment-service|ExternalPayment|invalid_app_return|ECONNREFUSED|ngrok|JazzCash wallet-link" \
-            | tail -n 120 || true
+          echo "=== API container env ==="
+          docker compose -f docker-compose.staging.yml exec -T api printenv \
+            RELEASE_SHA FEATURE_PAYMENT_SERVICE_ENABLED PAYMENT_SERVICE_BASE_URL \
+            PAYMENT_SERVICE_MONTHLY_PLAN_CODE PAYMENT_SERVICE_YEARLY_PLAN_CODE 2>/dev/null || true
+
+          echo "=== Digisphere reachability from host ==="
+          PAYMENT_BASE="$(grep -m1 '^PAYMENT_SERVICE_BASE_URL=' .env | cut -d= -f2- | tr -d '\"')"
+          PAYMENT_KEY="$(grep -m1 '^PAYMENT_SERVICE_API_KEY=' .env | cut -d= -f2- | tr -d '\"')"
+          if [ -n "${PAYMENT_BASE:-}" ] && [ -n "${PAYMENT_KEY:-}" ]; then
+            echo "GET ${PAYMENT_BASE}/v1/plans"
+            curl --silent --show-error --max-time 20 -o /tmp/digi-plans.json -w 'http=%{http_code}\n' \
+              -H "accept: application/json" -H "x-api-key: ${PAYMENT_KEY}" \
+              "${PAYMENT_BASE}/v1/plans" || true
+            python3 -c 'import json;print(json.dumps(json.load(open("/tmp/digi-plans.json")),indent=2)[:2000])' 2>/dev/null || head -c 500 /tmp/digi-plans.json || true
+            echo "POST wallets/link planCode=monthly"
+            curl --silent --show-error --max-time 20 -o /tmp/digi-link-monthly.json -w 'http=%{http_code}\n' \
+              -H "accept: application/json" -H "content-type: application/json" -H "x-api-key: ${PAYMENT_KEY}" \
+              -d '{"userId":"00000000-0000-4000-8000-000000000001","msisdn":"03123456789","planCode":"monthly"}' \
+              "${PAYMENT_BASE}/v1/wallets/link" || true
+            head -c 800 /tmp/digi-link-monthly.json; echo
+            echo "POST wallets/link planCode=premium-monthly"
+            curl --silent --show-error --max-time 20 -o /tmp/digi-link-premium.json -w 'http=%{http_code}\n' \
+              -H "accept: application/json" -H "content-type: application/json" -H "x-api-key: ${PAYMENT_KEY}" \
+              -d '{"userId":"00000000-0000-4000-8000-000000000001","msisdn":"03123456789","planCode":"premium-monthly"}' \
+              "${PAYMENT_BASE}/v1/wallets/link" || true
+            head -c 800 /tmp/digi-link-premium.json; echo
+          fi
+
+          echo "=== recent api logs matching requestId / mapping / Digisphere ==="
+          docker compose -f docker-compose.staging.yml logs --tail=1500 api 2>/dev/null \
+            | grep -E "${REQUEST_ID}|digispherePlanCode|Mapping SkillUp commercial|payment_service_call|wallet-link|link/start|ExternalPayment|invalid_app_return|ECONNREFUSED|premium-monthly|JazzCash wallet-link|API request failed" \
+            | tail -n 200 || true
           REMOTE
 
           rm -f "$key_file" "$known_hosts_file"
