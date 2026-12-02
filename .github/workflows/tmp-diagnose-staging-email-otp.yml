@@ -94,26 +94,39 @@ jobs:
             </dev/null 2>/dev/null || true
 
           echo "=== Digisphere reachability from host ==="
-          PAYMENT_BASE="$(grep -m1 '^PAYMENT_SERVICE_BASE_URL=' .env | cut -d= -f2- | tr -d '\"')"
-          PAYMENT_KEY="$(grep -m1 '^PAYMENT_SERVICE_API_KEY=' .env | cut -d= -f2- | tr -d '\"')"
+          export PAYMENT_BASE="$(grep -m1 '^PAYMENT_SERVICE_BASE_URL=' .env | cut -d= -f2- | tr -d '\"')"
+          export PAYMENT_KEY="$(grep -m1 '^PAYMENT_SERVICE_API_KEY=' .env | cut -d= -f2- | tr -d '\"')"
           if [ -n "${PAYMENT_BASE:-}" ] && [ -n "${PAYMENT_KEY:-}" ]; then
-            echo "GET ${PAYMENT_BASE}/v1/plans"
-            curl --silent --show-error --max-time 20 -o /tmp/digi-plans.json -w 'http=%{http_code}\n' \
+            echo "DNS for Digisphere host"
+            python3 - <<'PY' || true
+from urllib.parse import urlparse
+import os, socket
+host = urlparse(os.environ["PAYMENT_BASE"]).hostname
+print("host=", host)
+try:
+  print("addrs=", socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)[:4])
+except Exception as e:
+  print("dns_error=", e)
+PY
+            echo "GET ${PAYMENT_BASE}/v1/plans (host network)"
+            curl -v --silent --show-error --max-time 20 -o /tmp/digi-plans.json -w 'http=%{http_code}\n' \
               -H "accept: application/json" -H "x-api-key: ${PAYMENT_KEY}" \
-              "${PAYMENT_BASE}/v1/plans" || true
+              "${PAYMENT_BASE}/v1/plans" 2>/tmp/digi-plans.err || true
+            tail -n 30 /tmp/digi-plans.err || true
             python3 -c 'import json;print(json.dumps(json.load(open("/tmp/digi-plans.json")),indent=2)[:2000])' 2>/dev/null || head -c 500 /tmp/digi-plans.json || true
+            echo "GET plans from inside API container"
+            docker compose -f docker-compose.staging.yml exec -T api \
+              wget -qO- --header="x-api-key: ${PAYMENT_KEY}" --header="accept: application/json" \
+              "${PAYMENT_BASE}/v1/plans" </dev/null 2>/tmp/digi-plans-container.err \
+              | head -c 800 || true
+            echo
+            tail -n 20 /tmp/digi-plans-container.err || true
             echo "POST wallets/link planCode=monthly"
             curl --silent --show-error --max-time 20 -o /tmp/digi-link-monthly.json -w 'http=%{http_code}\n' \
               -H "accept: application/json" -H "content-type: application/json" -H "x-api-key: ${PAYMENT_KEY}" \
               -d '{"userId":"00000000-0000-4000-8000-000000000001","msisdn":"03123456789","planCode":"monthly"}' \
               "${PAYMENT_BASE}/v1/wallets/link" || true
             head -c 800 /tmp/digi-link-monthly.json; echo
-            echo "POST wallets/link planCode=premium-monthly"
-            curl --silent --show-error --max-time 20 -o /tmp/digi-link-premium.json -w 'http=%{http_code}\n' \
-              -H "accept: application/json" -H "content-type: application/json" -H "x-api-key: ${PAYMENT_KEY}" \
-              -d '{"userId":"00000000-0000-4000-8000-000000000001","msisdn":"03123456789","planCode":"premium-monthly"}' \
-              "${PAYMENT_BASE}/v1/wallets/link" || true
-            head -c 800 /tmp/digi-link-premium.json; echo
           fi
 
           echo "=== recent api logs matching requestId / mapping / Digisphere ==="

@@ -33,8 +33,9 @@ services:
     environment:
       RELEASE_ARTIFACT_REF: ${API_RELEASE_ARTIFACT_REF:-local}
       RELEASE_IMAGE_DIGEST: ${API_RELEASE_IMAGE_DIGEST:-local}
-    extra_hosts:
-      - "payments.staging.codistan.org:172.17.0.1"
+    # Do NOT pin payments.staging.codistan.org to 172.17.0.1 — that forced Digisphere
+    # calls onto the docker bridge and broke wallet link/start (payment_service_unreachable).
+    # Use public DNS for Digisphere staging.
     ports:
       - "4020:3001"
     depends_on:
