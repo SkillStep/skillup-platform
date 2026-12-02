@@ -109,20 +109,21 @@ async function readSession(client: PoolClient, actorId: string, sessionId: strin
 export function createV2SessionService(options: Readonly<{ pool: Pool; enabled?: boolean }>) {
   async function transaction<T>(action: (client: PoolClient) => Promise<T>): Promise<T> {
     if (options.enabled !== true) throw new SessionError(404, "Assessment unavailable.");
-    const client = await options.pool.connect();
+    let client: PoolClient | undefined;
     try {
+      client = await options.pool.connect();
       await client.query("begin isolation level read committed");
       const result = await action(client);
       await client.query("commit");
       return result;
     } catch (error) {
-      await client.query("rollback").catch(() => undefined);
+      if (client) await client.query("rollback").catch(() => undefined);
       const code =
         typeof error === "object" && error !== null && "code" in error ? error.code : null;
       if (code === "42501") throw new SessionError(404, "Assessment unavailable.");
       throw new SessionError(503, "Assessment temporarily unavailable.");
     } finally {
-      client.release();
+      client?.release();
     }
   }
   return {
@@ -157,6 +158,7 @@ export function registerV2SessionRoutes(
   app.post("/v1/assessments/v2/modules/:moduleId/sessions", async (request, reply) => {
     requireTrustedRequestOrigin(request, options.config);
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
+    if (!request.headers.origin) throw new SessionError(403, "Trusted origin required.");
     const { moduleId } = z.object({ moduleId: uuid }).parse(request.params);
     const body = z.object({ locale }).strict().parse(request.body);
     reply.header("cache-control", "private, no-store");

@@ -488,6 +488,13 @@ describe("V2 assessment HTTP boundary", () => {
       payload,
     });
     expect(foreign.statusCode).toBe(403);
+    const noOrigin = await app.inject({
+      method: "POST",
+      url,
+      headers: { cookie: headers.cookie },
+      payload,
+    });
+    expect(noOrigin.statusCode).toBe(403);
     expect(submit).not.toHaveBeenCalled();
   });
 

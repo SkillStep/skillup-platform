@@ -36,7 +36,7 @@ describe("V2 written queue transport service", () => {
       attemptId: id,
       state: "exhausted",
     });
-    expect(query).toHaveBeenLastCalledWith("select v2_fail_written_job($1, $2, $3) as state", [
+    expect(query).toHaveBeenLastCalledWith("select v2_worker_fail($1, $2, $3) as state", [
       id,
       id,
       false,

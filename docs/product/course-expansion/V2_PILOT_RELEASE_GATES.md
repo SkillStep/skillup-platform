@@ -4,10 +4,9 @@ Status: engineering candidate only. No migration registration, production route 
 
 ## Observed evidence
 
-- Integration PR #329; previous head f01b532abaf37a7e43ab2453b5895ebed68aef91.
-- Quality CI 46865375567: isolated migration/import and combined learner, worker and human review smoke passed; formatting, lint, typecheck and workspace tests passed.
-- Repeatable Seed 46865375530: passed.
-- Chromium learner flow reached reviewer form, but exact rubric label lookup timed out. Explicit accessible labels are corrected in the next candidate; rerun required.
+- Integration PR #329; verified head dfeaaec69a85acc945a0b985a96e206637fe9757.
+- Quality CI 46869510977 and Repeatable Seed 46869511013: fully passed, including synthetic learner/worker/reviewer, Chromium and production container checks.
+- Subsequent candidate adds atomic enqueue and restricted worker facade; exact new head must pass again.
 - No real curriculum approval, live provider calibration or staging certification has been established.
 
 ## Release sequence
@@ -33,3 +32,9 @@ Status: engineering candidate only. No migration registration, production route 
 6. Require explicit production sign-off on the exact staged SHA; monitor errors, pending queue age, review throughput and legacy reconciliation.
 
 All provisional policy choices (60-minute sessions, paid entitlement plus explicit pilot grant, three worker claims, 70% module pass) need product-owner confirmation before activation. V1 certificate rules are unchanged.
+
+## Worker privilege boundary
+
+The restricted facade is candidate DDL only. Rehearsal grants EXECUTE to a transaction-scoped NOLOGIN test role with no access to learner answers, rubric tables, settlements or reviewer operations. Production must verify function ownership by a dedicated least-privilege non-superuser NOLOGIN role, safe schema ownership, effective role memberships, credential rotation, and the deployment network boundary before granting EXECUTE. The CI superuser is not an acceptable production owner. Runtime role grants are not installed by this candidate.
+
+Written submissions without a server-pinned model revision fail closed and roll back. Once configured, the submission and queue insert are atomic; exact retries preserve the original model pin. No real provider is connected.

@@ -137,3 +137,23 @@ begin
 end;
 $$;
 revoke all on function v2_fail_written_job(uuid, uuid, boolean) from public;
+
+-- Restricted dispatch facade. Candidate only; no role assignments at migration.
+-- Production ownership requires a dedicated non-login, non-superuser owner and
+-- verified non-writable schemas. Worker gets EXECUTE only, never raw tables.
+create function v2_worker_claim(lease_seconds integer)
+returns table(attempt_id uuid, evaluator_version text, model_revision text, lease_token uuid)
+language sql security definer set search_path = pg_catalog, public, pg_temp as $$
+  select * from public.v2_claim_written_job(lease_seconds);
+$$;
+create function v2_worker_complete(target_attempt uuid, token uuid, scores integer[])
+returns uuid language sql security definer set search_path = pg_catalog, public, pg_temp as $$
+  select public.v2_complete_written_job(target_attempt, token, scores);
+$$;
+create function v2_worker_fail(target_attempt uuid, token uuid, retryable boolean)
+returns text language sql security definer set search_path = pg_catalog, public, pg_temp as $$
+  select public.v2_fail_written_job(target_attempt, token, retryable);
+$$;
+revoke all on function v2_worker_claim(integer) from public;
+revoke all on function v2_worker_complete(uuid, uuid, integer[]) from public;
+revoke all on function v2_worker_fail(uuid, uuid, boolean) from public;

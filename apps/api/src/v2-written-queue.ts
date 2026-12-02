@@ -50,7 +50,7 @@ export function createV2WrittenQueueService(options: Readonly<{ pool: Pool; enab
         const result = await options.pool.query(
           `select attempt_id as "attemptId", lease_token as "leaseToken",
             evaluator_version as "evaluatorVersion", model_revision as "modelRevision"
-            from v2_claim_written_job($1)`,
+            from v2_worker_claim($1)`,
           [input.leaseSeconds],
         );
         return result.rows.length === 0 ? null : lease.parse(result.rows[0]);
@@ -64,7 +64,7 @@ export function createV2WrittenQueueService(options: Readonly<{ pool: Pool; enab
       const id = uuid.parse(attemptId);
       try {
         const result = await options.pool.query<{ id: string }>(
-          "select v2_complete_written_job($1, $2, $3::integer[]) as id",
+          "select v2_worker_complete($1, $2, $3::integer[]) as id",
           [id, input.leaseToken, input.scores],
         );
         if (result.rows[0]?.id !== id) throw new Error("Invalid completion receipt.");
@@ -79,7 +79,7 @@ export function createV2WrittenQueueService(options: Readonly<{ pool: Pool; enab
       const id = uuid.parse(attemptId);
       try {
         const result = await options.pool.query<{ state: string }>(
-          "select v2_fail_written_job($1, $2, $3) as state",
+          "select v2_worker_fail($1, $2, $3) as state",
           [id, input.leaseToken, input.retryable],
         );
         return {

@@ -113,14 +113,25 @@ type AttemptRow = { id: string; awarded_points: number | null; max_points: numbe
 /** Candidate service. Default-off, requires trusted access verifier using the SAME
  * transaction, and must not be installed in the live application before gates. */
 export function createV2SubmissionService(
-  options: Readonly<{ pool: Pool; enabled?: boolean; verifyAccess: AccessVerifier }>,
+  options: Readonly<{
+    pool: Pool;
+    enabled?: boolean;
+    verifyAccess: AccessVerifier;
+    writtenModelRevision?: string;
+  }>,
 ) {
+  const modelRevision = z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/)
+    .optional()
+    .parse(options.writtenModelRevision);
   return {
     async submit(actorId: string, sessionId: string, raw: unknown) {
       if (options.enabled !== true) throw new AssessmentError(404, "Assessment unavailable.");
       const input = submissionSchema.parse(raw);
-      const client = await options.pool.connect();
+      let client: PoolClient | undefined;
       try {
+        client = await options.pool.connect();
         await client.query("begin isolation level serializable");
         const session = await client.query<{ assessment_version_id: string }>(
           "select assessment_version_id from v2_assessment_sessions where id = $1 and user_id = $2 and expires_at > clock_timestamp() for update",
@@ -168,6 +179,19 @@ export function createV2SubmissionService(
         );
         const row = stored.rows[0];
         if (!row) throw new Error("Attempt unavailable");
+        if (row.awarded_points === null) {
+          if (definition.type !== "written" || !modelRevision) {
+            throw new AssessmentError(503, "Written evaluation is unavailable.");
+          }
+          // An existing job preserves its original model pin on exact replay.
+          // Queue creation and attempt creation commit or roll back together.
+          const queued = await client.query<{ id: string }>(
+            `select v2_enqueue_written_job($1, coalesce(
+              (select model_revision from v2_written_grade_jobs where attempt_id = $1), $2)) as id`,
+            [attemptId, modelRevision],
+          );
+          if (queued.rows[0]?.id !== attemptId) throw new Error("Written queue unavailable");
+        }
         const receipt = receiptSchema.parse({
           attemptId: row.id,
           status: row.awarded_points === null ? "pending" : "settled",
@@ -177,7 +201,7 @@ export function createV2SubmissionService(
         await client.query("commit");
         return receipt;
       } catch (error) {
-        await client.query("rollback").catch(() => undefined);
+        if (client) await client.query("rollback").catch(() => undefined);
         if (error instanceof AssessmentError) throw error;
         // No Zod private payload diagnostics, PostgreSQL details or learner text escape.
         const code =
@@ -191,7 +215,7 @@ export function createV2SubmissionService(
         if (code === "42501") throw new AssessmentError(404, "Assessment unavailable.");
         throw new AssessmentError(503, "Assessment temporarily unavailable.");
       } finally {
-        client.release();
+        client?.release();
       }
     },
   };
@@ -219,6 +243,7 @@ export function registerV2SubmissionRoutes(
   app.post("/v1/assessments/v2/sessions/:sessionId/submissions", async (request, reply) => {
     requireTrustedRequestOrigin(request, options.config);
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
+    if (!request.headers.origin) throw new AssessmentError(403, "Trusted origin required.");
     const { sessionId } = z.object({ sessionId: uuid }).parse(request.params);
     const input = submissionSchema.parse(request.body);
     reply.header("cache-control", "private, no-store");

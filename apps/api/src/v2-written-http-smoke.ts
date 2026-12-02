@@ -64,6 +64,7 @@ try {
     pool,
     enabled: true,
     verifyAccess: verifyV2PilotAccess,
+    writtenModelRevision: "synthetic-model",
   });
   const session = await sessions.start(row.actor_id, row.module_id, row.locale);
   assert.equal(session.sessionId, row.session_id);
@@ -97,17 +98,48 @@ try {
   assert.equal(numerical.awardedPoints, 25);
 
   stage = "written response and queue";
-  const pending = await submissions.submit(row.actor_id, row.session_id, {
+  const writtenRequest = {
     itemId: written.itemId,
     idempotencyKey: randomUUID(),
     response: { type: "written", value: "Synthetic answer" },
+  };
+  const unavailable = createV2SubmissionService({
+    pool,
+    enabled: true,
+    verifyAccess: verifyV2PilotAccess,
   });
+  await assert.rejects(unavailable.submit(row.actor_id, row.session_id, writtenRequest), {
+    statusCode: 503,
+  });
+  assert.equal((await sessions.read(row.actor_id, row.session_id)).pendingAttempts, 0);
+  const pending = await submissions.submit(row.actor_id, row.session_id, writtenRequest);
+  assert.deepEqual(await submissions.submit(row.actor_id, row.session_id, writtenRequest), pending);
   assert.equal(pending.status, "pending");
   assert.equal(pending.awardedPoints, null);
   const snapshot = await sessions.read(row.actor_id, row.session_id);
   assert.equal(snapshot.earned, 35);
   assert.equal(snapshot.pendingAttempts, 1);
-  await pool.query("select v2_enqueue_written_job($1, $2)", [pending.attemptId, "synthetic-model"]);
+  const queued = await pool.query(
+    "select model_revision, state from v2_written_grade_jobs where attempt_id = $1",
+    [pending.attemptId],
+  );
+  assert.deepEqual(queued.rows, [{ model_revision: "synthetic-model", state: "queued" }]);
+  const rotated = createV2SubmissionService({
+    pool,
+    enabled: true,
+    verifyAccess: verifyV2PilotAccess,
+    writtenModelRevision: "synthetic-next-model",
+  });
+  assert.deepEqual(await rotated.submit(row.actor_id, row.session_id, writtenRequest), pending);
+  assert.deepEqual(
+    (
+      await pool.query(
+        "select model_revision, state from v2_written_grade_jobs where attempt_id = $1",
+        [pending.attemptId],
+      )
+    ).rows,
+    queued.rows,
+  );
 
   stage = "worker HTTP claim and completion";
   registerV2WrittenQueueRoutes(app, {
@@ -150,6 +182,9 @@ try {
     criteria: { accuracy: 4, reasoning: 4, completeness: 4, practical_relevance: 4, clarity: 4 },
   });
   assert.equal(receipt.awardedPoints, 20);
+  const replay = await submissions.submit(row.actor_id, row.session_id, writtenRequest);
+  assert.equal(replay.status, "settled");
+  assert.equal(replay.awardedPoints, 20);
   assert.deepEqual(await reader.list(row.reviewer_id), []);
   stage = "learner final score and legacy isolation";
   const settled = await sessions.read(row.actor_id, row.session_id);
