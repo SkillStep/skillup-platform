@@ -14,7 +14,8 @@ export function launchPaymentServicePlans(config: ApiConfig): readonly LaunchPay
         code: config.PAYMENT_SERVICE_MONTHLY_PLAN_CODE ?? "monthly",
         interval: "monthly",
         fullAmountMinor: 99_000,
-        stepAmountMinor: 99_000,
+        // Digisphere step-charge (Elite Value / partial wallet debit) for monthly.
+        stepAmountMinor: 60_000,
         // Digisphere Skill up product catalog uses a 24h trial window.
         trialHours: 24,
         currency: "PKR",
@@ -38,12 +39,20 @@ export function paymentServicePlanMatches(
   expected: ExternalPaymentPlan,
   actual: ExternalPaymentPlan | undefined,
 ): boolean {
+  // Accept Digisphere step amounts that are positive and at most the full launch price.
+  // Exact step equality is too brittle when Digisphere enables/adjusts step charging.
+  const stepOk = Boolean(
+    actual &&
+      Number.isSafeInteger(actual.stepAmountMinor) &&
+      actual.stepAmountMinor > 0 &&
+      actual.stepAmountMinor <= expected.fullAmountMinor,
+  );
   return Boolean(
     actual &&
       actual.code === expected.code &&
       actual.interval === expected.interval &&
       actual.fullAmountMinor === expected.fullAmountMinor &&
-      actual.stepAmountMinor === expected.stepAmountMinor &&
+      stepOk &&
       (actual.trialHours ?? 0) === (expected.trialHours ?? 0) &&
       actual.currency === "PKR",
   );
