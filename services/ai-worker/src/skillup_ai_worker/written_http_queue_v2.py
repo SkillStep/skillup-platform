@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import UUID
 
 from .written_queue_v2 import WrittenLease
@@ -33,7 +33,7 @@ class SyntheticWrittenHttpQueue:
             raise ValueError("Unsafe synthetic written queue configuration.")
         self._base_url = base_url.rstrip("/")
         self._credential = credential
-        self._opener = build_opener(_NoRedirect())
+        self._opener = build_opener(ProxyHandler({}), _NoRedirect())
 
     def _request(self, path: str, payload: dict):
         request = Request(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -8,6 +8,9 @@ import { promisify } from "node:util";
 import Fastify from "fastify";
 import { Pool } from "pg";
 
+import { createV2SessionService } from "./v2-assessment-session.js";
+import { createV2SubmissionService } from "./v2-assessment-submission.js";
+import { verifyV2PilotAccess } from "./v2-pilot-access.js";
 import { createV2WrittenQueueService, registerV2WrittenQueueRoutes } from "./v2-written-queue.js";
 import { createV2WrittenReviewReadService } from "./v2-written-review-read.js";
 import { createV2WrittenReviewService } from "./v2-written-review.js";
@@ -27,21 +30,81 @@ const credential = randomBytes(32).toString("hex");
 const root = new URL("../../../", import.meta.url);
 const run = promisify(execFile);
 
+let stage = "fixture setup";
 try {
   const before = await pool.query("select count(*)::int as total from points_ledger");
   const sql = await readFile(new URL("tools/sql/v2-written-http-fixture.sql", root), "utf8");
   await pool.query(sql);
-  const target = await pool.query<{ attempt_id: string; reviewer_id: string }>(
-    `select j.attempt_id, g.reviewer_id from v2_written_grade_jobs j
-      join v2_assessment_attempts a on a.id = j.attempt_id
-      join v2_module_assessment_versions v on v.id = a.assessment_version_id
+  const target = await pool.query<{
+    session_id: string;
+    actor_id: string;
+    reviewer_id: string;
+    module_id: string;
+    locale: "en" | "ur";
+  }>(
+    `select s.id as session_id, s.user_id as actor_id, g.reviewer_id, mv.module_id, mv.locale
+      from v2_assessment_sessions s
+      join v2_module_assessment_versions v on v.id = s.assessment_version_id
+      join learning_module_versions mv on mv.id = v.module_version_id
       join v2_written_reviewer_grants g on g.assessment_version_id = v.id
-      where v.version = 9902 and j.state = 'queued'`,
+      where v.version = 9902`,
   );
   assert.equal(target.rows.length, 1);
   const row = target.rows[0];
-  if (!row) throw new Error("Missing synthetic queue fixture.");
+  if (!row) throw new Error("Missing synthetic learner fixture.");
 
+  stage = "learner start and resume";
+  const sessions = createV2SessionService({ pool, enabled: true });
+  const submissions = createV2SubmissionService({
+    pool,
+    enabled: true,
+    verifyAccess: verifyV2PilotAccess,
+  });
+  const session = await sessions.start(row.actor_id, row.module_id, row.locale);
+  assert.equal(session.sessionId, row.session_id);
+  assert.equal(session.items.length, 12);
+  assert.equal(session.maximum, 150);
+  assert.equal(session.earned, 0);
+  assert.doesNotMatch(
+    JSON.stringify(session),
+    /Synthetic internal source|correctOptionKeys|synthetic-rubric/,
+  );
+  await assert.rejects(sessions.read(row.reviewer_id, row.session_id), { statusCode: 404 });
+
+  stage = "learner choice and numeric submission";
+  const choice = session.items[0];
+  const written = session.items[10];
+  const numeric = session.items[11];
+  if (!choice || !written || !numeric) throw new Error("Missing synthetic items.");
+  const choiceRequest = {
+    itemId: choice.itemId,
+    idempotencyKey: randomUUID(),
+    response: { type: "choice", selected: ["a"] },
+  };
+  const first = await submissions.submit(row.actor_id, row.session_id, choiceRequest);
+  assert.equal(first.awardedPoints, 10);
+  assert.deepEqual(await submissions.submit(row.actor_id, row.session_id, choiceRequest), first);
+  const numerical = await submissions.submit(row.actor_id, row.session_id, {
+    itemId: numeric.itemId,
+    idempotencyKey: randomUUID(),
+    response: { type: "numeric", value: "20.05", unit: "PKR" },
+  });
+  assert.equal(numerical.awardedPoints, 25);
+
+  stage = "written response and queue";
+  const pending = await submissions.submit(row.actor_id, row.session_id, {
+    itemId: written.itemId,
+    idempotencyKey: randomUUID(),
+    response: { type: "written", value: "Synthetic answer" },
+  });
+  assert.equal(pending.status, "pending");
+  assert.equal(pending.awardedPoints, null);
+  const snapshot = await sessions.read(row.actor_id, row.session_id);
+  assert.equal(snapshot.earned, 35);
+  assert.equal(snapshot.pendingAttempts, 1);
+  await pool.query("select v2_enqueue_written_job($1, $2)", [pending.attemptId, "synthetic-model"]);
+
+  stage = "worker HTTP claim and completion";
   registerV2WrittenQueueRoutes(app, {
     enabled: true,
     environment: "test",
@@ -59,6 +122,7 @@ try {
       V2_SYNTHETIC_QUEUE_CREDENTIAL: credential,
     },
   });
+  stage = "advisory evidence";
   const evidence = await pool.query(
     `select j.state, c.proposed_points, c.requires_review,
       exists(select 1 from v2_assessment_settlements z where z.attempt_id = j.attempt_id)
@@ -66,26 +130,34 @@ try {
       from v2_written_grade_jobs j
       join v2_written_grade_candidates c on c.attempt_id = j.attempt_id
       where j.attempt_id = $1`,
-    [row.attempt_id],
+    [pending.attemptId],
   );
   assert.deepEqual(evidence.rows, [
     { state: "review", proposed_points: 15, requires_review: true, settled: false },
   ]);
+  stage = "review detail and settlement";
   const reader = createV2WrittenReviewReadService({ pool, enabled: true });
-  const detail = await reader.read(row.reviewer_id, row.attempt_id);
+  const detail = await reader.read(row.reviewer_id, pending.attemptId);
   assert.equal(detail.response, "Synthetic answer");
   const reviewer = createV2WrittenReviewService({ pool, enabled: true });
-  const receipt = await reviewer.settle(row.reviewer_id, row.attempt_id, {
+  const receipt = await reviewer.settle(row.reviewer_id, pending.attemptId, {
     evaluatorVersion: detail.evaluatorVersion,
     criteria: { accuracy: 4, reasoning: 4, completeness: 4, practical_relevance: 4, clarity: 4 },
   });
   assert.equal(receipt.awardedPoints, 20);
   assert.deepEqual(await reader.list(row.reviewer_id), []);
+  stage = "learner final score and legacy isolation";
+  const settled = await sessions.read(row.actor_id, row.session_id);
+  assert.equal(settled.earned, 55);
+  assert.equal(settled.pendingAttempts, 0);
+  assert.equal(settled.complete, false);
   const after = await pool.query("select count(*)::int as total from points_ledger");
   assert.deepEqual(after.rows, before.rows);
-  console.log("V2 loopback worker, PostgreSQL advisory evidence and human settlement passed.");
-} catch {
-  throw new Error("Synthetic V2 worker-to-review smoke failed; no private payload logged.");
+  console.log("V2 learner, loopback worker and independent human settlement smoke passed.");
+} catch (error) {
+  const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
+  const diagnostic = typeof code === "string" && /^[A-Z0-9]{5}$/.test(code) ? code : "unknown";
+  throw new Error(`Synthetic V2 smoke failed at ${stage} (${diagnostic}); no payload logged.`);
 } finally {
   await app.close();
   await pool.end();
