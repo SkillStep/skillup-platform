@@ -41,6 +41,10 @@ Written submissions without a server-pinned model revision fail closed and roll 
 
 ## Editorial evidence and operations
 
-The candidate now requires two separate immutable, digest-bound approval attestations (subject and accessibility) from distinct active users before a release record can be inserted. Exact replay is allowed; replacing the reviewer or evidence digest is rejected. Evidence digests reference restricted, independently reviewed materials; they do not prove that review actually occurred. The existing trusted editorial RBAC and authenticated workflow must be integrated before activation. A failed review requires revision and a new assessment version.
+The candidate now requires two separate immutable, digest-bound approval attestations (subject and accessibility) from distinct active users before a release record can be inserted. Exact replay is allowed; replacing the reviewer or evidence digest is rejected. Evidence digests reference restricted, independently reviewed materials; they do not prove that review actually occurred. The database now checks active existing content_reviewer and publisher assignments before approval and release. Authenticated editorial route integration, accessibility reviewer qualification and actual independent review remain activation gates. A failed review requires revision and a new assessment version.
 
 A restricted aggregate snapshot reports release/cohort/session counts, completed and passed sessions, pending and manual-fallback jobs, oldest pending age, and orphan written attempts. No identifiers, raw content, or per-person grades are returned. No monitoring threshold or external notification is enabled until operations approves the SLA. No production grant is installed.
+
+## Calibration evidence intake
+
+An offline aggregate-only evaluator accepts a private JSON evidence pack through stdin. It validates exact keys, revision pins, unique case identifiers, two independent human scores with bounded agreement, review flags and score ranges. Missing predictions count as misses. The report includes a SHA-256 digest of the supplied pack and aggregate metrics only. It does not call a provider or authorize deployment; an independently approved, representative gold set and verified model output provenance are still required.

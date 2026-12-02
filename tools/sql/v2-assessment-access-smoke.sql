@@ -29,6 +29,13 @@ begin
   insert into users default values returning id into reviewer_a;
   insert into users default values returning id into reviewer_b;
   insert into users default values returning id into publisher;
+  -- Only disposable synthetic identities receive admin role fixtures.
+  insert into admin_principals(user_id, status) values
+    (reviewer_a, 'active'), (reviewer_b, 'active'), (publisher, 'active');
+  insert into admin_role_assignments(user_id, role, reason) values
+    (reviewer_a, 'content_reviewer', 'Synthetic V2 review fixture'),
+    (reviewer_b, 'content_reviewer', 'Synthetic V2 review fixture'),
+    (publisher, 'publisher', 'Synthetic V2 publishing fixture');
   insert into v2_module_assessment_versions(module_version_id, version, policy_version, max_points, content_digest)
     values (module_version_fixture, 9901, 'synthetic-only', 150, repeat('b',64)) returning id into candidate;
   for i in 0..11 loop
@@ -50,6 +57,10 @@ begin
       (candidate, repeat('b',64), reviewer_a, reviewer_b, publisher, now(), null);
     raise exception 'Missing independent approval accepted';
   exception when check_violation then null; end;
+  begin
+    perform v2_record_editorial_approval(candidate, 'subject', stranger, repeat('b',64), repeat('d',64));
+    raise exception 'Non-editorial user approved content';
+  exception when insufficient_privilege then null; end;
   perform v2_record_editorial_approval(candidate, 'subject', reviewer_a, repeat('b',64), repeat('d',64));
   perform v2_record_editorial_approval(candidate, 'subject', reviewer_a, repeat('b',64), repeat('d',64));
   begin
@@ -65,6 +76,11 @@ begin
     update v2_assessment_editorial_approvals set evidence_digest = repeat('a',64)
       where assessment_version_id = candidate and review_kind = 'subject';
     raise exception 'Editorial evidence rewritten';
+  exception when check_violation then null; end;
+  begin
+    insert into v2_assessment_pilot_releases values
+      (candidate, repeat('b',64), reviewer_a, reviewer_b, stranger, now(), null);
+    raise exception 'Non-publisher released content';
   exception when check_violation then null; end;
   insert into v2_assessment_pilot_releases values
     (candidate, repeat('b',64), reviewer_a, reviewer_b, publisher, now(), null);

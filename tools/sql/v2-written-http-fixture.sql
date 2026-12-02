@@ -42,6 +42,13 @@ begin
   insert into users default values returning id into reviewer_a;
   insert into users default values returning id into reviewer_b;
   insert into users default values returning id into publisher;
+  -- Only disposable synthetic identities receive admin role fixtures.
+  insert into admin_principals(user_id, status) values
+    (reviewer_a, 'active'), (reviewer_b, 'active'), (publisher, 'active');
+  insert into admin_role_assignments(user_id, role, reason) values
+    (reviewer_a, 'content_reviewer', 'Synthetic V2 review fixture'),
+    (reviewer_b, 'content_reviewer', 'Synthetic V2 review fixture'),
+    (publisher, 'publisher', 'Synthetic V2 publishing fixture');
   insert into v2_module_assessment_versions(module_version_id, version, policy_version, max_points, content_digest)
     values (module_version_fixture, 9902, 'synthetic-only', 150, repeat('b',64)) returning id into candidate;
   for i in 0..11 loop

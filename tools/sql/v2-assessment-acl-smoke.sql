@@ -27,7 +27,7 @@ begin
     'v2_reviewer_pending_jobs(uuid)', 'v2_read_written_review(uuid,uuid)',
     'v2_worker_claim(integer)', 'v2_worker_complete(uuid,uuid,integer[])',
     'v2_worker_fail(uuid,uuid,boolean)', 'v2_record_editorial_approval(uuid,text,uuid,text,text)',
-    'v2_pilot_operational_snapshot()'
+    'v2_pilot_operational_snapshot()', 'v2_has_editorial_role(uuid,text)'
   ] loop
     if has_function_privilege(current_user, 'public.' || signature, 'EXECUTE') then
       raise exception 'Unexpected untrusted function privilege: %', signature;
