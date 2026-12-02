@@ -43,13 +43,14 @@ class ReviewReadError extends Error {
 }
 
 function safeError(error: unknown): never {
-  const code =
-    typeof error === "object" && error !== null && "code" in error ? error.code : null;
+  const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
   if (code === "42501") throw new ReviewReadError(404, "Review unavailable.");
   throw new ReviewReadError(503, "Review temporarily unavailable.");
 }
 
-export function createV2WrittenReviewReadService(options: Readonly<{ pool: Pool; enabled?: boolean }>) {
+export function createV2WrittenReviewReadService(
+  options: Readonly<{ pool: Pool; enabled?: boolean }>,
+) {
   return {
     async list(reviewerId: string) {
       if (options.enabled !== true) throw new ReviewReadError(404, "Review unavailable.");

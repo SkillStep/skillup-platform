@@ -65,7 +65,10 @@ try {
   const grading = await readFile(new URL("v2-written-grading-candidate.sql", candidate), "utf8");
   const queue = await readFile(new URL("v2-written-queue-candidate.sql", candidate), "utf8");
   const review = await readFile(new URL("v2-written-review-candidate.sql", candidate), "utf8");
-  const reviewRead = await readFile(new URL("v2-written-review-read-candidate.sql", candidate), "utf8");
+  const reviewRead = await readFile(
+    new URL("v2-written-review-read-candidate.sql", candidate),
+    "utf8",
+  );
   await writeFile(
     join(migrationsFolder, tag + ".sql"),
     [ddl, submission, access, session, grading, queue, review, reviewRead].join(
