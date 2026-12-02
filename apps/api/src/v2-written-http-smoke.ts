@@ -85,7 +85,7 @@ try {
   // Real route handlers and PostgreSQL services; test-only authentication maps
   // random opaque session tokens to the three synthetic identities.
   const config = readApiConfig();
-  const identities = new Map([
+  const identities = new Map<string, string>([
     [randomUUID(), row.actor_id],
     [randomUUID(), row.reviewer_id],
     [randomUUID(), row.publisher_id],
