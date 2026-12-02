@@ -100,6 +100,7 @@ jobs:
             cat tools/sql/v2-assessment-submission-candidate.sql
             cat tools/sql/v2-assessment-submission-smoke.sql
             cat tools/sql/v2-assessment-access-candidate.sql
+            cat tools/sql/v2-assessment-session-candidate.sql
             cat tools/sql/v2-assessment-access-smoke.sql
             printf 'ROLLBACK;\n'
           } | docker compose -f infra/compose.yaml exec -T postgres \

@@ -12,6 +12,10 @@ declare
   entitlement_id uuid;
   i integer;
   item uuid;
+  canonical_module uuid;
+  module_locale text;
+  session_id_value uuid;
+  snapshot jsonb;
 begin
   select id into strict module_id from learning_module_versions
     where state = 'published' and reviewed_at is not null and published_at <= now() limit 1;
@@ -42,11 +46,41 @@ begin
     returning id into entitlement_id;
   if not v2_has_pilot_access(stranger, candidate) then raise exception 'Entitled pilot denied'; end if;
   if v2_has_pilot_access(actor, candidate) then raise exception 'Missing cohort grant accepted'; end if;
+  select mv.module_id, mv.locale into strict canonical_module, module_locale
+    from learning_module_versions mv where mv.id = module_id;
+  session_id_value := v2_start_or_resume_pilot(stranger, canonical_module, module_locale);
+  if session_id_value is distinct from v2_start_or_resume_pilot(stranger, canonical_module, module_locale) then
+    raise exception 'Resume created duplicate session';
+  end if;
+  snapshot := v2_read_pilot_session(stranger, session_id_value);
+  if snapshot->>'assessmentVersionId' <> candidate::text
+    or jsonb_array_length(snapshot->'items') <> 12
+    or (snapshot->>'maximum')::integer <> 150 or (snapshot->>'earned')::integer <> 0
+    or snapshot::text like '%private_evaluation%' then
+    raise exception 'Unexpected learner session projection';
+  end if;
+  begin
+    perform v2_read_pilot_session(actor, session_id_value);
+    raise exception 'Foreign session exposed';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform v2_start_or_resume_pilot(actor, canonical_module, module_locale);
+    raise exception 'Unauthorized session created';
+  exception when insufficient_privilege then null; end;
   update entitlements set status = 'expired', ends_at = now() - interval '1 minute' where id = entitlement_id;
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Expired access'; end if;
   update entitlements set status = 'active', ends_at = now() + interval '1 hour' where id = entitlement_id;
   update v2_assessment_pilot_releases set withdrawn_at = now() where assessment_version_id = candidate;
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Withdrawn access'; end if;
+  begin
+    perform v2_read_pilot_session(stranger, session_id_value);
+    raise exception 'Withdrawn session exposed';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform v2_start_or_resume_pilot(stranger, canonical_module, module_locale);
+    raise exception 'Withdrawn session resumed';
+  exception when insufficient_privilege then null; end;
+  raise notice 'V2 session start/resume synthetic smoke passed';
   raise notice 'V2 pilot access candidate smoke passed';
 end;
 $$;
