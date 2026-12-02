@@ -7,7 +7,7 @@ declare
   reviewer_b uuid;
   publisher uuid;
   candidate uuid;
-  module_id uuid;
+  module_version_fixture uuid;
   plan_version uuid;
   entitlement_id uuid;
   i integer;
@@ -17,7 +17,7 @@ declare
   session_id_value uuid;
   snapshot jsonb;
 begin
-  select id into strict module_id from learning_module_versions
+  select id into strict module_version_fixture from learning_module_versions
     where state = 'published' and reviewed_at is not null and published_at <= now() limit 1;
   select id into strict actor from users limit 1;
   insert into users default values returning id into stranger;
@@ -25,7 +25,7 @@ begin
   insert into users default values returning id into reviewer_b;
   insert into users default values returning id into publisher;
   insert into v2_module_assessment_versions(module_version_id, version, policy_version, max_points, content_digest)
-    values (module_id, 9901, 'synthetic-only', 150, repeat('b',64)) returning id into candidate;
+    values (module_version_fixture, 9901, 'synthetic-only', 150, repeat('b',64)) returning id into candidate;
   for i in 0..11 loop
     insert into v2_assessment_items(assessment_version_id, ordinal, response_type, max_points, public_payload)
       values (candidate, i, case when i < 10 then 'choice' else 'written' end,
@@ -47,7 +47,7 @@ begin
   if not v2_has_pilot_access(stranger, candidate) then raise exception 'Entitled pilot denied'; end if;
   if v2_has_pilot_access(actor, candidate) then raise exception 'Missing cohort grant accepted'; end if;
   select mv.module_id, mv.locale into strict canonical_module, module_locale
-    from learning_module_versions mv where mv.id = module_id;
+    from learning_module_versions mv where mv.id = module_version_fixture;
   session_id_value := v2_start_or_resume_pilot(stranger, canonical_module, module_locale);
   if session_id_value is distinct from v2_start_or_resume_pilot(stranger, canonical_module, module_locale) then
     raise exception 'Resume created duplicate session';
