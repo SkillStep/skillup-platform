@@ -8,7 +8,7 @@
 - **Yearly Premium:** PKR 4,999 displayed checkout price (`499900` paisas).
 - The MVP offers monthly and yearly plans only.
 - The payment-service product catalog must use the configured monthly/yearly plan codes and the exact prices above.
-- Catalog defaults keep `stepAmountMinor` equal to `fullAmountMinor`. Digisphere may still apply runtime step charging (partial wallet debit ≤ full plan price); SkillUp webhook reconciliation accepts those partial subscription amounts.
+- Monthly Digisphere catalog uses step charge PKR 600 (`60000` paisas) against full PKR 990; yearly keeps step equal to full. SkillUp accepts Digisphere step amounts ≤ full launch price and runtime partial subscription amounts.
 - Launch billing uses `trialHours: 24` to match Digisphere Skill up product catalog (24h trial window after wallet link).
 - No token packs, lifetime plans, family plans, school plans or costume marketplace are included in the first payment pilot.
 

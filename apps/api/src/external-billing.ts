@@ -598,9 +598,8 @@ export function createExternalBillingService(
       let planVersionId: string | null = null;
       if (access.mode !== "none" && access.endsAt && subscription) {
         const localCode = assertSubscriptionLaunchContract(options.config, subscription);
-        if (subscription.status === "trialing") {
-          await ensurePlanReady(localCode);
-        }
+        // Do not call ensurePlanReady here: Digisphere listPlans mismatches/rate limits
+        // were blocking webhook entitlement activation for already-valid subscriptions.
         const plan = await connection.query<{ plan_version_id: string }>(
           `select plan_version_id
              from active_commercial_plan_catalog

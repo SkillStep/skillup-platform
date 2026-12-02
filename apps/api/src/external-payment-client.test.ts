@@ -174,7 +174,7 @@ describe("external payment-service client", () => {
         code: "monthly",
         interval: "monthly",
         fullAmountMinor: 99_000,
-        stepAmountMinor: 99_000,
+        stepAmountMinor: 60_000,
         trialHours: 0,
         currency: "PKR",
       }),
