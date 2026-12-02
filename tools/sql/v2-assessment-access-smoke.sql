@@ -114,6 +114,20 @@ begin
     perform v2_settle_written_review(written_attempt, stranger, 'synthetic-only', array[5,5,5,5,5]);
     raise exception 'Self-review accepted';
   exception when insufficient_privilege then null; end;
+  if (select count(*) from v2_reviewer_pending_jobs(reviewer_a)) <> 1
+    or exists (select 1 from v2_reviewer_pending_jobs(stranger)) then
+    raise exception 'Reviewer queue authorization failed';
+  end if;
+  snapshot := v2_read_written_review(reviewer_a, written_attempt);
+  if snapshot->>'attemptId' <> written_attempt::text
+    or snapshot->>'response' <> 'Synthetic answer'
+    or snapshot ? 'userId' then
+    raise exception 'Reviewer detail projection failed';
+  end if;
+  begin
+    perform v2_read_written_review(stranger, written_attempt);
+    raise exception 'Self-review detail exposed';
+  exception when insufficient_privilege then null; end;
   perform v2_settle_written_review(written_attempt, reviewer_a, 'synthetic-only', array[4,4,4,4,4]);
   perform v2_settle_written_review(written_attempt, reviewer_a, 'synthetic-only', array[4,4,4,4,4]);
   if not exists (select 1 from v2_written_human_reviews h
@@ -131,6 +145,13 @@ begin
   begin
     perform v2_settle_written_review(written_attempt, reviewer_a, 'synthetic-only', array[4,4,4,4,4]);
     raise exception 'Revoked reviewer accepted';
+  exception when insufficient_privilege then null; end;
+  if exists (select 1 from v2_reviewer_pending_jobs(reviewer_a)) then
+    raise exception 'Revoked reviewer queue exposed';
+  end if;
+  begin
+    perform v2_read_written_review(reviewer_a, written_attempt);
+    raise exception 'Revoked reviewer detail exposed';
   exception when insufficient_privilege then null; end;
   raise notice 'V2 explicit human review and settlement smoke passed';
   select id into strict item from v2_assessment_items

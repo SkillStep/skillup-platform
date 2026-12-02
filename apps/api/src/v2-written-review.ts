@@ -118,7 +118,11 @@ export function registerV2WrittenReviewRoutes(
     reply.header("cache-control", "private, no-store");
     if (!request.headers.origin) throw new ReviewError(403, "Trusted origin required.");
     requireTrustedRequestOrigin(request, options.config);
-    const reviewer = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const reviewer = await requireAuthenticatedLearner(
+      request,
+      options.config,
+      options.authService,
+    );
     const { attemptId } = z.object({ attemptId: uuid }).parse(request.params);
     const input = inputSchema.parse(request.body);
     return receiptSchema.parse(await options.service.settle(reviewer.id, attemptId, input));
