@@ -466,3 +466,5 @@ export function evaluateChallenge(
     evaluatedAt,
   });
 }
+
+export { exactChoiceScore, numericMatches } from "./module-scoring-v2.js";
