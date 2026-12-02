@@ -1,0 +1,72 @@
+# Compose for the Codistan (old) staging server at /opt/skillup.
+# PostgreSQL runs in Docker here. Do not merge into main.
+
+name: skillup-staging
+
+services:
+  postgres:
+    image: postgres:18.4-bookworm
+    container_name: skillup-postgres-staging-container
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - skillup_staging_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+  api:
+    image: ${API_RELEASE_ARTIFACT_REF:-ghcr.io/skillstep/skillup-platform-api:staging}
+    container_name: skillup-api-staging-container
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      RELEASE_ARTIFACT_REF: ${API_RELEASE_ARTIFACT_REF:-local}
+      RELEASE_IMAGE_DIGEST: ${API_RELEASE_IMAGE_DIGEST:-local}
+    extra_hosts:
+      - "payments.codistan.org:172.17.0.1"
+    ports:
+      - "4020:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    image: ${WEB_RELEASE_ARTIFACT_REF:-ghcr.io/skillstep/skillup-platform-web:staging}
+    container_name: skillup-web-staging-container
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      RELEASE_ARTIFACT_REF: ${WEB_RELEASE_ARTIFACT_REF:-local}
+      RELEASE_IMAGE_DIGEST: ${WEB_RELEASE_IMAGE_DIGEST:-local}
+    ports:
+      - "3020:3000"
+    depends_on:
+      - api
+
+  ai-worker:
+    image: ${AI_RELEASE_ARTIFACT_REF:-ghcr.io/skillstep/skillup-platform-ai-worker:staging}
+    container_name: skillup-ai-worker-staging-container
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      RELEASE_ARTIFACT_REF: ${AI_RELEASE_ARTIFACT_REF:-local}
+      RELEASE_IMAGE_DIGEST: ${AI_RELEASE_IMAGE_DIGEST:-local}
+    volumes:
+      - skillup_ai_worker_data:/var/lib/skillup-ai
+    depends_on:
+      - api
+
+volumes:
+  skillup_staging_postgres_data:
+  skillup_ai_worker_data:
