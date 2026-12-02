@@ -28,7 +28,10 @@ function invalid(): never {
 function fields(value: unknown, keys: readonly string[]): Data {
   if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
   const result = value as Data;
-  if (Object.keys(result).length !== keys.length || keys.some((key) => !Object.hasOwn(result, key))) {
+  if (
+    Object.keys(result).length !== keys.length ||
+    keys.some((key) => !Object.hasOwn(result, key))
+  ) {
     return invalid();
   }
   return result;

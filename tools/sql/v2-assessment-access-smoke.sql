@@ -160,6 +160,14 @@ begin
     '{"type":"written","value":"Synthetic revoked answer"}');
   perform v2_enqueue_written_job(revoked_attempt, 'synthetic-model');
   select * into strict revoked_job from v2_claim_written_job(30);
+  if v2_fail_written_job(revoked_attempt, revoked_job.lease_token, true) <> 'queued' then
+    raise exception 'Retryable job was not queued';
+  end if;
+  select * into strict revoked_job from v2_claim_written_job(30);
+  if v2_fail_written_job(revoked_attempt, revoked_job.lease_token, true) <> 'queued' then
+    raise exception 'Second retry was not queued';
+  end if;
+  select * into strict revoked_job from v2_claim_written_job(30);
   update entitlements set status = 'expired', ends_at = now() - interval '1 minute' where id = entitlement_id;
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Expired access'; end if;
   begin
@@ -168,6 +176,21 @@ begin
   exception when insufficient_privilege then null; end;
   raise notice 'V2 written grading queue lease and revocation smoke passed';
   update entitlements set status = 'active', ends_at = now() + interval '1 hour' where id = entitlement_id;
+  if v2_fail_written_job(revoked_attempt, revoked_job.lease_token, true) <> 'exhausted' then
+    raise exception 'Retry budget exceeded';
+  end if;
+  if exists (select 1 from v2_claim_written_job(30)) then
+    raise exception 'Exhausted job reclaimed';
+  end if;
+  insert into v2_written_reviewer_grants(assessment_version_id, reviewer_id, granted_by, expires_at)
+    values (candidate, reviewer_b, publisher, now() + interval '1 hour');
+  perform v2_settle_written_review(revoked_attempt, reviewer_b, 'synthetic-only', array[2,2,2,2,2]);
+  if not exists (select 1 from v2_written_human_reviews h
+    where h.attempt_id = revoked_attempt and h.review_mode = 'manual_fallback'
+      and h.awarded_points = 10) then
+    raise exception 'Manual fallback failed';
+  end if;
+  raise notice 'V2 bounded retries and manual fallback smoke passed';
   update v2_assessment_pilot_releases set withdrawn_at = now() where assessment_version_id = candidate;
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Withdrawn access'; end if;
   begin

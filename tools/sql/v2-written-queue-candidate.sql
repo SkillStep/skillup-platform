@@ -110,3 +110,30 @@ $$;
 revoke all on function v2_enqueue_written_job(uuid, text) from public;
 revoke all on function v2_claim_written_job(integer) from public;
 revoke all on function v2_complete_written_job(uuid, uuid, integer[]) from public;
+
+-- Only the current lease holder may fail a job. No error body or learner text stored.
+create function v2_fail_written_job(target_attempt uuid, token uuid, retryable boolean)
+returns text language plpgsql security invoker set search_path = public, pg_temp as $$
+declare
+  job v2_written_grade_jobs%rowtype;
+  allowed boolean;
+  next_state text;
+begin
+  select v2_has_pilot_access(s.user_id, a.assessment_version_id) into allowed
+    from v2_assessment_attempts a join v2_assessment_sessions s on s.id = a.session_id
+    where a.id = target_attempt for update of a;
+  if allowed is distinct from true then
+    raise exception 'Written job unavailable' using errcode = '42501';
+  end if;
+  select * into job from v2_written_grade_jobs where attempt_id = target_attempt for update;
+  if not found or job.state <> 'leased' or token is null or retryable is null
+    or job.lease_token <> token or job.lease_until <= clock_timestamp() then
+    raise exception 'Written lease unavailable' using errcode = '42501';
+  end if;
+  next_state := case when retryable and job.claim_count < 3 then 'queued' else 'exhausted' end;
+  update v2_written_grade_jobs set state = next_state, lease_token = null, lease_until = null
+    where attempt_id = target_attempt;
+  return next_state;
+end;
+$$;
+revoke all on function v2_fail_written_job(uuid, uuid, boolean) from public;
