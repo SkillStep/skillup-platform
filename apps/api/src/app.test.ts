@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApi } from "./app.js";
 import type { AuthService } from "./auth.js";
 import type { ApiConfig } from "./config.js";
+import { registerV2SubmissionRoutes } from "./v2-assessment-submission.js";
 
 const applications: ReturnType<typeof buildApi>[] = [];
 
@@ -434,6 +435,85 @@ describe("passwordless account routes", () => {
       ageBand: "18_24",
       learningGoal: "Prepare for my first job interview",
       onboardingStatus: "in_progress",
+    });
+  });
+});
+
+describe("V2 assessment HTTP boundary", () => {
+  const url = "/v1/assessments/v2/sessions/" + learner.id + "/submissions";
+  const payload = {
+    itemId: learner.id,
+    idempotencyKey: learner.id,
+    response: { type: "choice", selected: ["a"] },
+  };
+  const headers = {
+    origin: "https://skillup.example",
+    cookie: "skillup_session=test-session-token",
+  };
+
+  function setup(enabled: boolean) {
+    const app = createTestApi();
+    const submit = vi.fn(async () => ({
+      attemptId: learner.id,
+      status: "settled" as const,
+      awardedPoints: 10,
+      maxPoints: 10 as const,
+    }));
+    registerV2SubmissionRoutes(app, {
+      enabled,
+      config: testConfig,
+      authService: createAuthService(),
+      service: { submit },
+    });
+    return { app, submit };
+  }
+
+  it("does not register the route by default or when disabled", async () => {
+    const { app, submit } = setup(false);
+    const result = await app.inject({ method: "POST", url, headers, payload });
+    expect(result.statusCode).toBe(404);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("rejects unauthenticated requests and untrusted origins before submission", async () => {
+    const { app, submit } = setup(true);
+    const anonymous = await app.inject({ method: "POST", url, payload });
+    expect(anonymous.statusCode).toBe(401);
+    const foreign = await app.inject({
+      method: "POST",
+      url,
+      headers: { ...headers, origin: "https://foreign.example" },
+      payload,
+    });
+    expect(foreign.statusCode).toBe(403);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("rejects client-supplied identity, points and evaluator fields", async () => {
+    const { app, submit } = setup(true);
+    for (const extra of [{ userId: learner.id }, { awardedPoints: 25 }, { evaluator: {} }]) {
+      const result = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: { ...payload, ...extra },
+      });
+      expect(result.statusCode).toBe(400);
+    }
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("uses the authenticated identity and returns only a non-cacheable receipt", async () => {
+    const { app, submit } = setup(true);
+    const result = await app.inject({ method: "POST", url, headers, payload });
+    expect(result.statusCode).toBe(200);
+    expect(result.headers["cache-control"]).toContain("no-store");
+    expect(submit).toHaveBeenCalledWith(learner.id, learner.id, payload);
+    expect(result.json()).toEqual({
+      attemptId: learner.id,
+      status: "settled",
+      awardedPoints: 10,
+      maxPoints: 10,
     });
   });
 });
