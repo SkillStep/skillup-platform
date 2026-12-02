@@ -87,9 +87,11 @@ jobs:
           done
 
           echo "=== API container env ==="
-          docker compose -f docker-compose.staging.yml exec -T api printenv \
-            RELEASE_SHA FEATURE_PAYMENT_SERVICE_ENABLED PAYMENT_SERVICE_BASE_URL \
-            PAYMENT_SERVICE_MONTHLY_PLAN_CODE PAYMENT_SERVICE_YEARLY_PLAN_CODE 2>/dev/null || true
+          # IMPORTANT: redirect stdin so docker exec does not consume the rest of `bash -s` script.
+          docker compose -f docker-compose.staging.yml exec -T api \
+            printenv RELEASE_SHA FEATURE_PAYMENT_SERVICE_ENABLED PAYMENT_SERVICE_BASE_URL \
+            PAYMENT_SERVICE_MONTHLY_PLAN_CODE PAYMENT_SERVICE_YEARLY_PLAN_CODE \
+            </dev/null 2>/dev/null || true
 
           echo "=== Digisphere reachability from host ==="
           PAYMENT_BASE="$(grep -m1 '^PAYMENT_SERVICE_BASE_URL=' .env | cut -d= -f2- | tr -d '\"')"
