@@ -381,7 +381,7 @@ jobs:
                 'PREMIUM_JAZZCASH_V11_CHECKOUT': 'true',
                 'PREMIUM_CHECKOUT_BYPASS': 'false',
                 'PAYMENT_SERVICE_BASE_URL': 'https://payments.staging.codistan.org',
-                'PAYMENT_SERVICE_API_KEY': 'pk_Skill_up_44c23888bc7004dd2c68b811ff25a3f9',
+                'PAYMENT_SERVICE_API_KEY': 'pk_Skill_up_5e3368fedf3836ba4890b20e5b56b748',
                 'PAYMENT_SERVICE_WEBHOOK_SECRET': '886ddf728f96611820726c55bb8cc59f129d8e62df9b8b62',
                 'PAYMENT_SERVICE_APP_RETURN_URL': 'https://skillupshop.codistan.org/en/account?billingReturn=1',
                 'PAYMENT_SERVICE_MONTHLY_PLAN_CODE': 'monthly',
