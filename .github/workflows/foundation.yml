@@ -118,6 +118,8 @@ jobs:
           trap 'docker compose -f infra/compose.yaml exec -T postgres dropdb -U "$POSTGRES_USER" --if-exists skillup_v2_ci' EXIT
           DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
             pnpm --filter @skillup/database exec node --import tsx src/cli/v2-migration-smoke.ts
+          DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
+            pnpm --filter @skillup/database exec node --import tsx ../../tools/v2-private-import-smoke.mjs
 
       - name: Validate repository foundation
         run: pnpm foundation:check

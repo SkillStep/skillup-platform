@@ -162,6 +162,26 @@ export async function rehearseV2DraftImport(client, directory, mappings) {
         );
       }
     }
+    const evidence = await client.query(
+      `select count(distinct a.id)::int as modules, count(i.id)::int as items,
+        count(e.item_id)::int as evaluators,
+        count(i.id) filter (where a.state <> 'draft' or i.public_payload ? 'privateEvaluation'
+          or i.public_payload ? 'correctOptionKeys')::int as violations
+        from v2_module_assessment_versions a
+        join v2_assessment_items i on i.assessment_version_id = a.id
+        left join v2_assessment_item_evaluators e on e.item_id = i.id
+        where a.id = any($1::uuid[])`,
+      [plan.map((draft) => draft.assessmentId)],
+    );
+    const counts = evidence.rows[0];
+    if (
+      counts?.modules !== 2 ||
+      counts.items !== 24 ||
+      counts.evaluators !== 24 ||
+      counts.violations !== 0
+    ) {
+      fail();
+    }
     return { modules: plan.length, items: 24, publicationAllowed: false, rolledBack: true };
   } catch {
     fail();
