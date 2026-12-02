@@ -1,654 +1,176 @@
-name: Staging Deploy
+name: Staging Deploy — V2 protected import only
 
+# One-time operator branch. Never merge this replacement workflow to main.
 on:
-  push:
-    branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: staging-deploy
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  check:
+  import-pilot:
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/integration/v2-staging-import-20261202'
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - name: Remove runtime env files before foundation check
-        run: |
-          rm -f .env
-          find . -maxdepth 1 -type f -name '.env.*' ! -name '.env.example' -delete
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
-
-  prep:
-    needs: check
-    runs-on: ubuntu-latest
-    outputs:
-      image_base: ${{ steps.vars.outputs.image_base }}
-    steps:
-      - id: vars
-        run: echo "image_base=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
-
-  build-and-push:
-    needs: prep
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      matrix:
-        service: [api, web, ai-worker]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: infra/docker/${{ matrix.service }}.Dockerfile
-          push: true
-          tags: |
-            ${{ needs.prep.outputs.image_base }}-${{ matrix.service }}:staging
-            ${{ needs.prep.outputs.image_base }}-${{ matrix.service }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  resolve-images:
-    needs: [prep, build-and-push]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
-    outputs:
-      web_artifact_ref: ${{ steps.identity.outputs.web_artifact_ref }}
-      web_image_digest: ${{ steps.identity.outputs.web_image_digest }}
-      api_artifact_ref: ${{ steps.identity.outputs.api_artifact_ref }}
-      api_image_digest: ${{ steps.identity.outputs.api_image_digest }}
-      ai_artifact_ref: ${{ steps.identity.outputs.ai_artifact_ref }}
-      ai_image_digest: ${{ steps.identity.outputs.ai_image_digest }}
-      previous_release_ref: ${{ steps.previous.outputs.previous_release_ref }}
-    steps:
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Resolve immutable image references
-        id: identity
-        shell: bash
-        env:
-          IMAGE_BASE: ${{ needs.prep.outputs.image_base }}
-          IMAGE_TAG: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-
-          resolve_digest() {
-            local ref="$1"
-            local digest
-            digest="$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')"
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
-              echo "::error::Could not resolve an immutable digest for $ref (received: $digest)" >&2
-              exit 1
-            }
-            printf '%s' "$digest"
-          }
-
-          web_ref="$IMAGE_BASE-web:$IMAGE_TAG"
-          api_ref="$IMAGE_BASE-api:$IMAGE_TAG"
-          ai_ref="$IMAGE_BASE-ai-worker:$IMAGE_TAG"
-
-          echo "web_artifact_ref=$web_ref" >> "$GITHUB_OUTPUT"
-          echo "web_image_digest=$(resolve_digest "$web_ref")" >> "$GITHUB_OUTPUT"
-          echo "api_artifact_ref=$api_ref" >> "$GITHUB_OUTPUT"
-          echo "api_image_digest=$(resolve_digest "$api_ref")" >> "$GITHUB_OUTPUT"
-          echo "ai_artifact_ref=$ai_ref" >> "$GITHUB_OUTPUT"
-          echo "ai_image_digest=$(resolve_digest "$ai_ref")" >> "$GITHUB_OUTPUT"
-
-      - name: Resolve previous staging release reference
-        id: previous
-        shell: bash
-        run: |
-          set -euo pipefail
-          health="$(curl --fail --silent --show-error --max-time 10 https://skillupshop.com/api/health || true)"
-          previous_ref="$(HEALTH_JSON="$health" node <<'NODE'
-          try {
-            const health = JSON.parse(process.env.HEALTH_JSON || "{}");
-            const artifact = typeof health.artifactRef === "string" ? health.artifactRef.trim() : "";
-            if (artifact && artifact !== "local" && artifact !== "unknown") {
-              process.stdout.write(artifact);
-            } else {
-              const sha = typeof health.releaseSha === "string" ? health.releaseSha.trim() : "";
-              process.stdout.write(sha && sha !== "local" ? `git:${sha}` : "bootstrap:no-previous-certified-release");
-            }
-          } catch {
-            process.stdout.write("bootstrap:no-previous-certified-release");
-          }
-          NODE
-          )"
-          echo "previous_release_ref=$previous_ref" >> "$GITHUB_OUTPUT"
-
-  transfer-images:
-    name: Stage digest-verified images over SSH (no EC2 registry egress)
-    needs: [prep, resolve-images]
-    runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: staging
-    permissions:
-      contents: read
-      packages: read
-    outputs:
-      archive_sha: ${{ steps.bundle.outputs.archive_sha }}
-      manifest_sha: ${{ steps.bundle.outputs.manifest_sha }}
+    env:
+      EXPECTED_RELEASE: 7a4ab891da5a535451846ae9d563fe2fbce7da48
+      BANK_COMMIT: c656d4f4dc0fd3cc81d1e41d38779adb5b70a8df
+      MARKETING_SHA: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
+      INTERVIEW_SHA: 0c9a4b016707d8608ca88d2deeaccf02c4a412b6aea3712435571a170a1570ca
     steps:
-      - uses: docker/login-action@v3
+      - name: Checkout operator branch
+        uses: actions/checkout@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
-      - name: Fetch exact image digests and create checksum-protected offline bundle
+      - name: Checkout exact deployed engineering release
+        uses: actions/checkout@v4
+        with:
+          ref: 7a4ab891da5a535451846ae9d563fe2fbce7da48
+          path: release-source
+          persist-credentials: false
+
+      - name: Verify deployed release identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C release-source rev-parse HEAD)" = "$EXPECTED_RELEASE"
+          for endpoint in /api/health /api/v1/ready; do
+            curl --fail --silent --show-error --max-time 15 "https://skillupshop.com$endpoint" |
+              node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.status!=="ok"||j.releaseSha!==process.env.EXPECTED_RELEASE)process.exit(1)})'
+          done
+          bash -n tools/ops/v2-pilot-staging-host.sh
+
+      - name: Checkout pinned private bank
+        uses: actions/checkout@v4
+        with:
+          repository: SkillStep/aifs-private-assessment-bank
+          ref: c656d4f4dc0fd3cc81d1e41d38779adb5b70a8df
+          token: ${{ secrets.AIFS_PRIVATE_BANK_TOKEN }}
+          persist-credentials: false
+          path: private-bank-source
+
+      - name: Verify private hashes and package restricted transfer
         id: bundle
         shell: bash
-        env:
-          IMAGE_BASE: ${{ needs.prep.outputs.image_base }}
-          IMAGE_TAG: ${{ github.sha }}
-          WEB_DIGEST: ${{ needs.resolve-images.outputs.web_image_digest }}
-          API_DIGEST: ${{ needs.resolve-images.outputs.api_image_digest }}
-          AI_DIGEST: ${{ needs.resolve-images.outputs.ai_image_digest }}
         run: |
           set -euo pipefail
-          mkdir -p offline
-          : > offline/image-ids.tsv
+          umask 077
+          test "$(git -C private-bank-source rev-parse HEAD)" = "$BANK_COMMIT"
+          mkdir -m 700 -p transfer/package/checkout/tools transfer/package/private-bank
+          for file in v2-staging-pilot-import.mjs v2-private-draft-import.mjs validate-v2-private-pilot.mjs validate-private-assessment-bank.mjs; do
+            install -m 600 "release-source/tools/$file" "transfer/package/checkout/tools/$file"
+          done
+          install -m 700 tools/ops/v2-pilot-staging-host.sh transfer/package/host.sh
+          install -m 600 private-bank-source/v2/pilot/campaign-metrics-budget-decisions.draft.json transfer/package/private-bank/
+          install -m 600 private-bank-source/v2/pilot/evidence-based-star-answers.draft.json transfer/package/private-bank/
+          (
+            cd transfer/package/private-bank
+            printf '%s  %s\n' "$MARKETING_SHA" campaign-metrics-budget-decisions.draft.json "$INTERVIEW_SHA" evidence-based-star-answers.draft.json | sha256sum --check --status
+          )
+          tar -C transfer/package -czf transfer/pilot.tar.gz checkout private-bank host.sh
+          chmod 600 transfer/pilot.tar.gz
+          echo "archive_sha=$(sha256sum transfer/pilot.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "Pinned private files verified; no private item content logged."
 
-          fetch_exact_image() {
-            local service="$1"
-            local digest="$2"
-            local tag="${IMAGE_BASE}-${service}:${IMAGE_TAG}"
-            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || {
-              echo "::error::Invalid manifest digest for $service" >&2
-              exit 1
-            }
-            # Pull using the verified manifest digest, not a mutable staging tag.
-            docker pull "${IMAGE_BASE}-${service}@${digest}"
-            docker tag "${IMAGE_BASE}-${service}@${digest}" "$tag"
-            local image_id
-            image_id="$(docker image inspect --format '{{.Id}}' "$tag")"
-            [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
-            printf '%s %s\n' "$tag" "$image_id" >> offline/image-ids.tsv
-          }
+      - name: Prepare restricted staging inbox
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+          EXPECTED_RELEASE: ${{ env.EXPECTED_RELEASE }}
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          envs: RUN_KEY,EXPECTED_RELEASE
+          script: |
+            set -euo pipefail
+            umask 077
+            [[ "$RUN_KEY" =~ ^[0-9]+-[0-9]+$ ]]
+            cd /opt/skillup
+            test -f .env
+            curl --fail --silent --show-error http://127.0.0.1:4020/v1/ready |
+              python3 -c 'import json,os,sys; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"]'
+            install -d -m 700 /opt/skillup/v2-pilot-inbox
+            test ! -e "/opt/skillup/v2-pilot-inbox/$RUN_KEY"
+            install -d -m 700 "/opt/skillup/v2-pilot-inbox/$RUN_KEY"
 
-          fetch_exact_image web "$WEB_DIGEST"
-          fetch_exact_image api "$API_DIGEST"
-          fetch_exact_image ai-worker "$AI_DIGEST"
-          test "$(wc -l < offline/image-ids.tsv)" -eq 3
-
-          # Save shared layers together; gzip avoids requiring zstd on EC2.
-          docker save \
-            "${IMAGE_BASE}-web:${IMAGE_TAG}" \
-            "${IMAGE_BASE}-api:${IMAGE_TAG}" \
-            "${IMAGE_BASE}-ai-worker:${IMAGE_TAG}" | gzip -1 > offline/images.tar.gz
-          test -s offline/images.tar.gz
-          echo "archive_sha=$(sha256sum offline/images.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "manifest_sha=$(sha256sum offline/image-ids.tsv | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "Verified three pinned images and packed an integrity-checked SSH transfer."
-
-      - name: Transfer offline bundle to staging EC2 over SSH
+      - name: Transfer private package over staging SSH
         uses: appleboy/scp-action@v1
         with:
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_SSH_USER }}
           key: ${{ secrets.STAGING_SSH_KEY }}
           fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
-          timeout: 60s
-          command_timeout: 45m
-          source: "offline/images.tar.gz,offline/image-ids.tsv"
-          target: "/opt/skillup/release-bundles/${{ github.sha }}/${{ github.run_id }}-${{ github.run_attempt }}"
+          source: transfer/pilot.tar.gz
+          target: /opt/skillup/v2-pilot-inbox/${{ github.run_id }}-${{ github.run_attempt }}
           strip_components: 1
 
-  deploy:
-    needs: [prep, build-and-push, resolve-images, transfer-images]
-    runs-on: ubuntu-latest
-    environment: staging
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Encode compose file for single SSH transfer
-        id: compose
-        shell: bash
-        run: |
-          set -euo pipefail
-          printf 'compose_b64=' >> "$GITHUB_OUTPUT"
-          base64 -w0 infra/docker/docker-compose.staging.yml >> "$GITHUB_OUTPUT"
-          printf '\n' >> "$GITHUB_OUTPUT"
-
-      - name: Deploy and certify internal Phase 1 gates on EC2
+      - name: Back up, rehearse and import frozen drafts, enable staging routes
         uses: appleboy/ssh-action@v1.2.0
         env:
-          IMAGE_BASE: ${{ needs.prep.outputs.image_base }}
-          IMAGE_TAG: ${{ github.sha }}
-          PIPELINE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-          WEB_ARTIFACT_REF: ${{ needs.resolve-images.outputs.web_artifact_ref }}
-          WEB_IMAGE_DIGEST: ${{ needs.resolve-images.outputs.web_image_digest }}
-          API_ARTIFACT_REF: ${{ needs.resolve-images.outputs.api_artifact_ref }}
-          API_IMAGE_DIGEST: ${{ needs.resolve-images.outputs.api_image_digest }}
-          AI_ARTIFACT_REF: ${{ needs.resolve-images.outputs.ai_artifact_ref }}
-          AI_IMAGE_DIGEST: ${{ needs.resolve-images.outputs.ai_image_digest }}
-          PREVIOUS_RELEASE_REF: ${{ needs.resolve-images.outputs.previous_release_ref }}
-          COMPOSE_B64: ${{ steps.compose.outputs.compose_b64 }}
-          EXPECTED_IMAGE_ARCHIVE_SHA: ${{ needs.transfer-images.outputs.archive_sha }}
-          EXPECTED_IMAGE_MANIFEST_SHA: ${{ needs.transfer-images.outputs.manifest_sha }}
-          JAZZCASH_V11_MERCHANT_ID: ${{ secrets.JAZZCASH_V11_MERCHANT_ID }}
-          JAZZCASH_V11_PASSWORD: ${{ secrets.JAZZCASH_V11_PASSWORD }}
-          JAZZCASH_V11_INTEGRITY_SALT: ${{ secrets.JAZZCASH_V11_INTEGRITY_SALT }}
-          JAZZCASH_V11_RETURN_URL: ${{ secrets.JAZZCASH_V11_RETURN_URL }}
-          JAZZCASH_V11_REFUND_URL: ${{ secrets.JAZZCASH_V11_REFUND_URL }}
-          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
-          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
-          TWILIO_PHONE_NUMBER: ${{ secrets.TWILIO_PHONE_NUMBER }}
+          RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+          EXPECTED_RELEASE: ${{ env.EXPECTED_RELEASE }}
+          EXPECTED_ARCHIVE: ${{ steps.bundle.outputs.archive_sha }}
+          MARKETING_SHA: ${{ env.MARKETING_SHA }}
+          INTERVIEW_SHA: ${{ env.INTERVIEW_SHA }}
         with:
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_SSH_USER }}
           key: ${{ secrets.STAGING_SSH_KEY }}
           fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
-          timeout: 60s
+          envs: RUN_KEY,EXPECTED_RELEASE,EXPECTED_ARCHIVE,MARKETING_SHA,INTERVIEW_SHA
           command_timeout: 20m
-          envs: IMAGE_BASE,IMAGE_TAG,PIPELINE_ID,WEB_ARTIFACT_REF,WEB_IMAGE_DIGEST,API_ARTIFACT_REF,API_IMAGE_DIGEST,AI_ARTIFACT_REF,AI_IMAGE_DIGEST,PREVIOUS_RELEASE_REF,COMPOSE_B64,EXPECTED_IMAGE_ARCHIVE_SHA,EXPECTED_IMAGE_MANIFEST_SHA,JAZZCASH_V11_MERCHANT_ID,JAZZCASH_V11_PASSWORD,JAZZCASH_V11_INTEGRITY_SALT,JAZZCASH_V11_RETURN_URL,JAZZCASH_V11_REFUND_URL,TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN,TWILIO_PHONE_NUMBER
           script: |
             set -euo pipefail
+            umask 077
+            [[ "$RUN_KEY" =~ ^[0-9]+-[0-9]+$ ]]
+            inbox="/opt/skillup/v2-pilot-inbox/$RUN_KEY"
+            test -d "$inbox" && test ! -L "$inbox"
+            trap 'rm -rf -- "$inbox"' EXIT
+            cd "$inbox"
+            test "$(sha256sum pilot.tar.gz | cut -d' ' -f1)" = "$EXPECTED_ARCHIVE"
+            tar -xzf pilot.tar.gz
+            chmod 700 private-bank checkout
+            chmod 600 private-bank/*.json
+            bash host.sh
 
-            # Keep the staging host deployable even when historical build/image cache fills disk.
-            # Running container images remain protected; volumes are never pruned here.
-            mkdir -p /opt/skillup
-            rm -f /opt/skillup/docker-compose.staging.yml.tmp
-            docker container prune -f >/dev/null 2>&1 || true
-            docker image prune -af >/dev/null 2>&1 || true
-            docker builder prune -af >/dev/null 2>&1 || true
-            df -h / /opt/skillup || true
-
-            printf '%s' "$COMPOSE_B64" | base64 -d > /opt/skillup/docker-compose.staging.yml.tmp
-            mv /opt/skillup/docker-compose.staging.yml.tmp /opt/skillup/docker-compose.staging.yml
-            cd /opt/skillup
-            test -f .env || { echo "::error::/opt/skillup/.env is missing on the server" >&2; exit 1; }
-
-            python3 - <<'PY'
-            import os
-            from pathlib import Path
-
-            path = Path('.env')
-            updates = {
-                'APP_ENV': 'staging',
-                'PUBLIC_APP_URL': 'https://skillupshop.com',
-                'API_BASE_URL': 'http://api:3001',
-                'RELEASE_SHA': os.environ['IMAGE_TAG'],
-                'RELEASE_PIPELINE_ID': os.environ['PIPELINE_ID'],
-                'ROLLBACK_ARTIFACT_REF': os.environ['PREVIOUS_RELEASE_REF'],
-                'WEB_RELEASE_ARTIFACT_REF': os.environ['WEB_ARTIFACT_REF'],
-                'WEB_RELEASE_IMAGE_DIGEST': os.environ['WEB_IMAGE_DIGEST'],
-                'API_RELEASE_ARTIFACT_REF': os.environ['API_ARTIFACT_REF'],
-                'API_RELEASE_IMAGE_DIGEST': os.environ['API_IMAGE_DIGEST'],
-                'AI_RELEASE_ARTIFACT_REF': os.environ['AI_ARTIFACT_REF'],
-                'AI_RELEASE_IMAGE_DIGEST': os.environ['AI_IMAGE_DIGEST'],
-                # GA4 marketing (Firebase web Measurement ID). Public client ID; not Subs source of truth.
-                # Read at request time via GaRuntimeConfig (NEXT_PUBLIC alone is build-time in the image).
-                'GA_MEASUREMENT_ID': 'G-GF9V7B4HSL',
-                'NEXT_PUBLIC_GA_MEASUREMENT_ID': 'G-GF9V7B4HSL',
-                # Client campaign daily report + Logs emails at 06:00 Asia/Karachi (requires EMAIL_PROVIDER=smtp).
-                'CAMPAIGN_DAILY_REPORT_TO': 'm.abdullah73111@gmail.com,moizkhalid2000@gmail.com,fatima@digisphere.com.pk',
-                'CAMPAIGN_DAILY_REPORT_HOUR_PKT': '6',
-            }
-            # SMS OTP: enable Twilio only when the protected staging credentials are present.
-            twilio_sid = (os.environ.get('TWILIO_ACCOUNT_SID') or '').strip()
-            twilio_token = (os.environ.get('TWILIO_AUTH_TOKEN') or '').strip()
-            twilio_number = (os.environ.get('TWILIO_PHONE_NUMBER') or '').strip()
-            if twilio_sid and twilio_token and twilio_number:
-                updates.update({
-                    'SMS_PROVIDER': 'twilio',
-                    'TWILIO_ACCOUNT_SID': twilio_sid,
-                    'TWILIO_AUTH_TOKEN': twilio_token,
-                    'TWILIO_PHONE_NUMBER': twilio_number,
-                    'SMS_REQUEST_TIMEOUT_SECONDS': '10',
-                })
-            else:
-                print('Twilio staging secrets not supplied by GitHub; preserving any existing server-side SMS configuration')
-
-            # JazzCash MWALLET recurring (wallet-link + pay-via-token): enable when staging secrets are present.
-            # Fallbacks are temporary until these GitHub staging secrets are available.
-            merchant_id = (os.environ.get('JAZZCASH_V11_MERCHANT_ID') or '').strip() or 'MC990984'
-            password = (os.environ.get('JAZZCASH_V11_PASSWORD') or '').strip() or 'hr0g2b0w96'
-            integrity_salt = (os.environ.get('JAZZCASH_V11_INTEGRITY_SALT') or '').strip() or '72syo1nh67'
-            # Canonical staging host is skillupshop.com (codistan.org remains the JazzCash-registered alias).
-            return_url = 'https://skillupshop.com/en/account/payment-return'
-            # Prefer secret only when it already targets a staging payment-return route.
-            secret_return = (os.environ.get('JAZZCASH_V11_RETURN_URL') or '').strip()
-            if (
-                (
-                    secret_return.startswith('https://skillupshop.com/')
-                    or secret_return.startswith('https://skillupshop.codistan.org/')
-                )
-                and secret_return.rstrip('/').endswith('/account/payment-return')
-            ):
-                return_url = secret_return
-            if merchant_id and password and integrity_salt and return_url:
-                updates.update({
-                    'FEATURE_PREMIUM_ENABLED': 'true',
-                    'FEATURE_PAYMENT_SERVICE_ENABLED': 'true',
-                    'FEATURE_JAZZCASH_ENABLED': 'false',
-                    'JAZZCASH_MODE': 'disabled',
-                    'DEPLOYMENT_ENVIRONMENT': 'staging',
-                    'PREMIUM_CHECKOUT_BYPASS': 'false',
-                    'PREMIUM_JAZZCASH_V11_CHECKOUT': 'true',
-                    'JAZZCASH_V11_LINK_URL': 'https://onlinepayments.jazzcash.com.pk/payment-orchestrator/WalletLinkingPortal/wallet/LinkWallet',
-                    'JAZZCASH_V11_URL': 'https://onlinepayments.jazzcash.com.pk/payment-orchestrator/api/v4/rest/payments/m-wallet',
-                    'JAZZCASH_V11_TOKEN_INQUIRY_URL': 'https://onlinepayments.jazzcash.com.pk/payment-orchestrator/payment/api/v1/mobile-tokens/inquiry',
-                    'JAZZCASH_V11_TOKEN_DELETE_URL': 'https://onlinepayments.jazzcash.com.pk/payment-orchestrator/payment/api/v1/mobile-tokens/delete',
-                    'JAZZCASH_V11_INQUIRY_URL': 'https://onlinepayments.jazzcash.com.pk/payment-orchestrator/api/v2/rest/payments/status/inquiry',
-                    'JAZZCASH_V11_MERCHANT_ID': merchant_id,
-                    'JAZZCASH_V11_PASSWORD': password,
-                    'JAZZCASH_V11_INTEGRITY_SALT': integrity_salt,
-                    'JAZZCASH_V11_RETURN_URL': return_url,
-                    'JAZZCASH_V11_TIMEOUT_MS': '30000',
-                    'JAZZCASH_V11_CHECKOUT_MINUTES': '15',
-                })
-                # Optional payment-portal Refund URL (enables admin Full Refund for V11 orders).
-                refund_url = (os.environ.get('JAZZCASH_V11_REFUND_URL') or os.environ.get('JAZZCASH_REFUND_URL') or '').strip()
-                if refund_url.startswith('https://'):
-                    updates['JAZZCASH_V11_REFUND_URL'] = refund_url
-                else:
-                    print('JazzCash V11 refund URL not supplied; Status Inquiry remains available, Full Refund stays queued-disabled until configured')
-            else:
-                print('JazzCash V11 staging secrets incomplete; leaving checkout flags unchanged')
-            # Temporary until these move to GitHub staging secrets.
-            # Remove this block and the inlined key once environment secrets are available.
-            updates.update({
-                'FEATURE_PREMIUM_ENABLED': 'true',
-                'FEATURE_PAYMENT_SERVICE_ENABLED': 'true',
-                'FEATURE_JAZZCASH_ENABLED': 'false',
-                'DEPLOYMENT_ENVIRONMENT': 'staging',
-                'PREMIUM_JAZZCASH_V11_CHECKOUT': 'true',
-                'PREMIUM_CHECKOUT_BYPASS': 'false',
-                'PAYMENT_SERVICE_BASE_URL': 'https://payments.codistan.org',
-                'PAYMENT_SERVICE_API_KEY': 'pk_Skill_up_44c23888bc7004dd2c68b811ff25a3f9',
-                'PAYMENT_SERVICE_WEBHOOK_SECRET': '886ddf728f96611820726c55bb8cc59f129d8e62df9b8b62',
-                'PAYMENT_SERVICE_APP_RETURN_URL': 'https://skillupshop.com/en/account?billingReturn=1',
-                'PAYMENT_SERVICE_MONTHLY_PLAN_CODE': 'monthly',
-                'PAYMENT_SERVICE_YEARLY_PLAN_CODE': 'yearly',
-                'PAYMENT_SERVICE_TIMEOUT_SECONDS': '15',
-            })
-            lines = path.read_text(encoding='utf-8').splitlines()
-            output = []
-            written = set()
-            for line in lines:
-                stripped = line.strip()
-                if not stripped or stripped.startswith('#') or '=' not in line:
-                    output.append(line)
-                    continue
-                key = line.split('=', 1)[0].strip()
-                if key in updates:
-                    if key not in written:
-                        output.append(f'{key}={updates[key]}')
-                        written.add(key)
-                    # Drop duplicate key occurrences so stale values cannot override.
-                    continue
-                output.append(line)
-            for key, value in updates.items():
-                if key not in written:
-                    output.append(f'{key}={value}')
-            path.write_text('\n'.join(output) + '\n', encoding='utf-8')
-            PY
-            chmod 600 .env
-
-            docker compose -f docker-compose.staging.yml config --quiet
-
-            # Security containment cannot wait for GHCR egress to recover.
-            # The existing staging-only PostgreSQL container is already running.
-            PGPASSWORD="$(grep -m1 '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)" \
-            psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5443 -U skillup_staging -d skillup_staging <<'CONTAINMENT_SQL'
-            begin;
-            update admin_principals
-               set status = 'suspended', suspended_at = coalesce(suspended_at, now())
-             where user_id in (
-               select user_id from user_email_identities
-                where email_normalized = 'staging.admin@skillup.test'
-             );
-            update auth_sessions
-               set revoked_at = coalesce(revoked_at, now())
-             where user_id in (
-               select user_id from user_email_identities
-                where email_normalized = 'staging.admin@skillup.test'
-             );
-            delete from admin_password_credentials
-             where user_id in (
-               select user_id from user_email_identities
-                where email_normalized = 'staging.admin@skillup.test'
-             );
-            commit;
-            CONTAINMENT_SQL
-            echo "Staging operator suspension and session containment completed before registry access."
-
-            # EC2 currently cannot reach ghcr.io/token. The runner has already
-            # fetched all three images by immutable digest and transferred them via SSH.
-            bundle="/opt/skillup/release-bundles/${IMAGE_TAG}/${PIPELINE_ID}"
-            test -s "$bundle/images.tar.gz" || {
-              echo "::error::Missing staged image archive; refusing deployment." >&2
-              exit 1
-            }
-            test -s "$bundle/image-ids.tsv" || {
-              echo "::error::Missing staged image manifest; refusing deployment." >&2
-              exit 1
-            }
-            actual_archive_sha="$(sha256sum "$bundle/images.tar.gz" | cut -d' ' -f1)"
-            actual_manifest_sha="$(sha256sum "$bundle/image-ids.tsv" | cut -d' ' -f1)"
-            test "$actual_archive_sha" = "$EXPECTED_IMAGE_ARCHIVE_SHA" || {
-              echo "::error::Offline archive checksum mismatch; refusing deployment." >&2
-              exit 1
-            }
-            test "$actual_manifest_sha" = "$EXPECTED_IMAGE_MANIFEST_SHA" || {
-              echo "::error::Offline image manifest checksum mismatch; refusing deployment." >&2
-              exit 1
-            }
-            test "$(wc -l < "$bundle/image-ids.tsv")" -eq 3
-            # gunzip|load is portable across Docker versions that disagree on gzip --input.
-            # Archive + manifest SHA already prove the bundle is bit-exact; local image IDs are
-            # NOT portable across graph drivers / containerd image stores, so do not hard-fail on Id drift.
-            gunzip -c "$bundle/images.tar.gz" | docker load
-            while read -r ref expected_id; do
-              test -n "$ref" && test -n "$expected_id" || {
-                echo "::error::Malformed offline image manifest row." >&2
-                exit 1
-              }
-              loaded_id="$(docker image inspect --format '{{.Id}}' "$ref")"
-              test -n "$loaded_id" || {
-                echo "::error::Loaded image tag missing after offline transfer: $ref" >&2
-                exit 1
-              }
-              if [ "$loaded_id" != "$expected_id" ]; then
-                echo "::warning::Local image Id differs for $ref (bundle=$expected_id host=$loaded_id); accepting tag load because archive/manifest checksums matched."
-              fi
-            done < "$bundle/image-ids.tsv"
-            for service in web api ai-worker; do
-              ref="${IMAGE_BASE}-${service}:${IMAGE_TAG}"
-              docker image inspect "$ref" >/dev/null || {
-                echo "::error::Required release tag missing after offline transfer: $ref" >&2
-                exit 1
-              }
-            done
-            echo "OFFLINE IMAGE TRANSFER + TAG LOAD: PASS"
-
-            echo "Applying database migrations and deterministic launch seeds before application startup"
-            docker compose -f docker-compose.staging.yml run --rm --no-deps api \
-              node node_modules/@skillup/database/dist/cli/migrate.js
-            docker compose -f docker-compose.staging.yml run --rm --no-deps api \
-              node node_modules/@skillup/database/dist/cli/seed.js
-            docker compose -f docker-compose.staging.yml run --rm --no-deps api \
-              node node_modules/@skillup/database/dist/complete-launch-seed-v2.js
-            docker compose -f docker-compose.staging.yml run --rm --no-deps api \
-              node node_modules/@skillup/database/dist/cli/complete-launch-smoke.js
-            docker compose -f docker-compose.staging.yml run --rm --no-deps api \
-              node node_modules/@skillup/database/dist/cli/staging-fixed-admin-ensure.js
-            echo "STAGING DATABASE MIGRATION + LAUNCH SEED: PASS"
-
-            docker compose -f docker-compose.staging.yml up -d --remove-orphans
-            docker compose -f docker-compose.staging.yml ps
-
-            wait_for_local_url() {
-              label="$1"
-              url="$2"
-              for attempt in $(seq 1 45); do
-                if curl --fail --silent --show-error --max-time 3 "$url" >/dev/null; then
-                  echo "$label is healthy"
-                  return 0
-                fi
-                sleep 2
-              done
-              echo "::error::$label did not become healthy: $url" >&2
-              return 1
-            }
-
-            wait_for_local_url "API health" "http://127.0.0.1:4020/v1/health"
-            wait_for_local_url "API database readiness" "http://127.0.0.1:4020/v1/ready"
-            wait_for_local_url "Web health" "http://127.0.0.1:3020/api/health"
-
-            legit_status="$(curl --silent --show-error --output /tmp/skillup-origin-legit.json --write-out '%{http_code}' --header 'Origin: https://skillupshop.com' --header 'Content-Type: application/json' --data '{"email":"not-an-email"}' http://127.0.0.1:3020/api/v1/auth/email/start)"
-            test "$legit_status" = "400" || {
-              echo "::error::Legitimate staging Origin expected HTTP 400 after schema validation, received $legit_status" >&2
-              cat /tmp/skillup-origin-legit.json >&2 || true
-              exit 1
-            }
-
-            hostile_status="$(curl --silent --show-error --output /tmp/skillup-origin-hostile.json --write-out '%{http_code}' --header 'Origin: https://attacker.invalid' --header 'Content-Type: application/json' --data '{"email":"qa-security@example.invalid"}' http://127.0.0.1:3020/api/v1/auth/email/start)"
-            test "$hostile_status" = "403" || {
-              echo "::error::Hostile Origin protection expected HTTP 403, received $hostile_status" >&2
-              cat /tmp/skillup-origin-hostile.json >&2 || true
-              exit 1
-            }
-
-            rm -f /tmp/skillup-origin-legit.json /tmp/skillup-origin-hostile.json
-            docker image prune -f
-            rm -f "$bundle/images.tar.gz" "$bundle/image-ids.tsv"
-            rmdir "$bundle" 2>/dev/null || true
-            echo "INTERNAL PHASE 1 GATES: PASS"
-
-      - name: Verify public staging edge from external runner
+      - name: Verify public identity, pilot pages and anonymous access denial
         shell: bash
-        env:
-          EXPECTED_RELEASE_SHA: ${{ github.sha }}
-          EXPECTED_PIPELINE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-          EXPECTED_WEB_ARTIFACT_REF: ${{ needs.resolve-images.outputs.web_artifact_ref }}
-          EXPECTED_WEB_IMAGE_DIGEST: ${{ needs.resolve-images.outputs.web_image_digest }}
-          EXPECTED_API_ARTIFACT_REF: ${{ needs.resolve-images.outputs.api_artifact_ref }}
-          EXPECTED_API_IMAGE_DIGEST: ${{ needs.resolve-images.outputs.api_image_digest }}
-          EXPECTED_ROLLBACK_REF: ${{ needs.resolve-images.outputs.previous_release_ref }}
         run: |
           set -euo pipefail
-          base="https://skillupshop.com"
+          for endpoint in /api/health /api/v1/ready; do
+            curl --fail --silent --show-error --max-time 15 "https://skillupshop.com$endpoint" |
+              node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.status!=="ok"||j.releaseSha!==process.env.EXPECTED_RELEASE)process.exit(1)})'
+          done
+          for page in 94ac9fee-1a34-4c65-8d7c-ac6f869e9631 aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3 review; do
+            test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "https://skillupshop.com/en/assessment-pilot/$page")" = 200
+          done
+          test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' https://skillupshop.com/api/v1/assessments/v2/reviews)" = 401
+          echo "Staging routes visible and anonymous review access denied. No editorial approvals or grants created."
 
-          wait_for_public_url() {
-            label="$1"
-            url="$2"
-            for attempt in $(seq 1 12); do
-              if curl --fail --silent --show-error --location --max-time 10 "$url" >/dev/null; then
-                echo "$label is reachable with valid TLS"
-                return 0
-              fi
-              sleep 5
-            done
-            echo "::error::$label is not externally reachable: $url" >&2
-            return 1
-          }
-
-          wait_for_public_url "Public sign-in page" "$base/en/sign-in"
-          wait_for_public_url "Public web health" "$base/api/health"
-          wait_for_public_url "Public API health" "$base/api/v1/health"
-          wait_for_public_url "Public API database readiness" "$base/api/v1/ready"
-          wait_for_public_url "JazzCash return handler" "$base/en/account/payment-return"
-
-          web_health="$(curl --fail --silent --show-error --max-time 10 "$base/api/health")"
-          api_health="$(curl --fail --silent --show-error --max-time 10 "$base/api/v1/health")"
-          api_ready="$(curl --fail --silent --show-error --max-time 10 "$base/api/v1/ready")"
-
-          WEB_HEALTH="$web_health" API_HEALTH="$api_health" API_READY="$api_ready" node <<'NODE'
-          const web = JSON.parse(process.env.WEB_HEALTH);
-          const api = JSON.parse(process.env.API_HEALTH);
-          const ready = JSON.parse(process.env.API_READY);
-          const expectedSha = process.env.EXPECTED_RELEASE_SHA;
-          const expectedPipeline = process.env.EXPECTED_PIPELINE_ID;
-          const expectedRollback = process.env.EXPECTED_ROLLBACK_REF;
-          if (web.status !== "ok" || web.service !== "skillup-web") throw new Error("Public Web health contract failed.");
-          if (api.status !== "ok" || api.service !== "skillup-api") throw new Error("Public API health contract failed.");
-          if (ready.status !== "ok" || ready.service !== "skillup-api") throw new Error("Public database readiness contract failed.");
-          if (web.releaseSha !== expectedSha || api.releaseSha !== expectedSha || ready.releaseSha !== expectedSha) throw new Error(`Public release identity mismatch. Expected ${expectedSha}.`);
-          if (web.pipelineId !== expectedPipeline || api.pipelineId !== expectedPipeline || ready.pipelineId !== expectedPipeline) throw new Error(`Public deployment pipeline identity mismatch. Expected ${expectedPipeline}.`);
-          if (web.artifactRef !== process.env.EXPECTED_WEB_ARTIFACT_REF || web.imageDigest !== process.env.EXPECTED_WEB_IMAGE_DIGEST) throw new Error("Public Web immutable artifact identity mismatch.");
-          if (api.artifactRef !== process.env.EXPECTED_API_ARTIFACT_REF || api.imageDigest !== process.env.EXPECTED_API_IMAGE_DIGEST) throw new Error("Public API immutable artifact identity mismatch.");
-          if (ready.artifactRef !== process.env.EXPECTED_API_ARTIFACT_REF || ready.imageDigest !== process.env.EXPECTED_API_IMAGE_DIGEST) throw new Error("Public API readiness artifact identity mismatch.");
-          if (web.rollbackRef !== expectedRollback || api.rollbackRef !== expectedRollback || ready.rollbackRef !== expectedRollback) throw new Error("Public rollback reference mismatch.");
-          NODE
-
-          legit_status="$(curl --silent --show-error --output /tmp/public-origin-legit.json --write-out '%{http_code}' --header "Origin: $base" --header 'Content-Type: application/json' --data '{"email":"not-an-email"}' "$base/api/v1/auth/email/start")"
-          test "$legit_status" = "400" || {
-            echo "::error::Public legitimate Origin gate expected HTTP 400, received $legit_status" >&2
-            cat /tmp/public-origin-legit.json >&2 || true
-            exit 1
-          }
-
-          hostile_status="$(curl --silent --show-error --output /tmp/public-origin-hostile.json --write-out '%{http_code}' --header 'Origin: https://attacker.invalid' --header 'Content-Type: application/json' --data '{"email":"qa-security@example.invalid"}' "$base/api/v1/auth/email/start")"
-          test "$hostile_status" = "403" || {
-            echo "::error::Public hostile Origin gate expected HTTP 403, received $hostile_status" >&2
-            cat /tmp/public-origin-hostile.json >&2 || true
-            exit 1
-          }
-
-          rm -f /tmp/public-origin-legit.json /tmp/public-origin-hostile.json
-          echo "PHASE 1 STAGING STABILIZATION: PASS"
-
-      - name: Write sanitized staging deployment identity
-        shell: bash
+      - name: Clean restricted staging inbox
+        if: always()
+        uses: appleboy/ssh-action@v1.2.0
         env:
-          RELEASE_SHA: ${{ github.sha }}
-          PIPELINE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-          WEB_ARTIFACT_REF: ${{ needs.resolve-images.outputs.web_artifact_ref }}
-          WEB_IMAGE_DIGEST: ${{ needs.resolve-images.outputs.web_image_digest }}
-          API_ARTIFACT_REF: ${{ needs.resolve-images.outputs.api_artifact_ref }}
-          API_IMAGE_DIGEST: ${{ needs.resolve-images.outputs.api_image_digest }}
-          AI_ARTIFACT_REF: ${{ needs.resolve-images.outputs.ai_artifact_ref }}
-          AI_IMAGE_DIGEST: ${{ needs.resolve-images.outputs.ai_image_digest }}
-          PREVIOUS_RELEASE_REF: ${{ needs.resolve-images.outputs.previous_release_ref }}
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts
-          node <<'NODE' > artifacts/staging-deployment-identity.json
-          process.stdout.write(`${JSON.stringify({
-            releaseSha: process.env.RELEASE_SHA,
-            pipelineId: process.env.PIPELINE_ID,
-            webArtifactRef: process.env.WEB_ARTIFACT_REF,
-            webImageDigest: process.env.WEB_IMAGE_DIGEST,
-            apiArtifactRef: process.env.API_ARTIFACT_REF,
-            apiImageDigest: process.env.API_IMAGE_DIGEST,
-            aiReleaseSha: process.env.RELEASE_SHA,
-            aiArtifactRef: process.env.AI_ARTIFACT_REF,
-            aiImageDigest: process.env.AI_IMAGE_DIGEST,
-            previousReleaseRef: process.env.PREVIOUS_RELEASE_REF,
-          }, null, 2)}\n`);
-          NODE
-
-      - name: Upload sanitized staging deployment identity
-        uses: actions/upload-artifact@v4
+          RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
         with:
-          name: staging-deployment-identity-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/staging-deployment-identity.json
-          if-no-files-found: error
-          retention-days: 14
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          envs: RUN_KEY
+          script: |
+            set -euo pipefail
+            [[ "$RUN_KEY" =~ ^[0-9]+-[0-9]+$ ]]
+            rm -rf -- "/opt/skillup/v2-pilot-inbox/$RUN_KEY"
+
+      - name: Remove private runner files
+        if: always()
+        run: rm -rf -- transfer private-bank-source
