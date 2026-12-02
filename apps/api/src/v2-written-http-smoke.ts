@@ -8,13 +8,21 @@ import { promisify } from "node:util";
 import Fastify from "fastify";
 import { Pool } from "pg";
 
-import { createV2SessionService } from "./v2-assessment-session.js";
-import { createV2SubmissionService } from "./v2-assessment-submission.js";
+import type { AuthService } from "./auth.js";
+import { readApiConfig } from "./config.js";
+import { createV2SessionService, registerV2SessionRoutes } from "./v2-assessment-session.js";
+import {
+  createV2SubmissionService,
+  registerV2SubmissionRoutes,
+} from "./v2-assessment-submission.js";
 import { verifyV2PilotAccess } from "./v2-pilot-access.js";
-import { createV2PilotAdminService } from "./v2-pilot-admin.js";
+import { createV2PilotAdminService, registerV2PilotAdminRoutes } from "./v2-pilot-admin.js";
 import { createV2WrittenQueueService, registerV2WrittenQueueRoutes } from "./v2-written-queue.js";
-import { createV2WrittenReviewReadService } from "./v2-written-review-read.js";
-import { createV2WrittenReviewService } from "./v2-written-review.js";
+import {
+  createV2WrittenReviewReadService,
+  registerV2WrittenReviewReadRoutes,
+} from "./v2-written-review-read.js";
+import { createV2WrittenReviewService, registerV2WrittenReviewRoutes } from "./v2-written-review.js";
 
 const url = new URL(process.env["DATABASE_URL"] ?? "");
 if (
@@ -71,6 +79,75 @@ try {
     verifyAccess: verifyV2PilotAccess,
     writtenModelRevision: "synthetic-model",
   });
+  // Real route handlers and PostgreSQL services; test-only authentication maps
+  // random opaque session tokens to the three synthetic identities.
+  const config = readApiConfig();
+  const identities = new Map([
+    [randomUUID(), row.actor_id],
+    [randomUUID(), row.reviewer_id],
+    [randomUUID(), row.publisher_id],
+  ]);
+  const authService = {
+    resolveSession: async (token: string) => {
+      const id = identities.get(token);
+      return id ? { id } : null;
+    },
+  } as AuthService;
+  function headers(actor: string) {
+    const token = [...identities].find(([, id]) => id === actor)?.[0];
+    if (!token) throw new Error("Missing synthetic identity.");
+    return {
+      origin: new URL(config.PUBLIC_APP_URL).origin,
+      cookie: `${config.SESSION_COOKIE_NAME}=${token}`,
+    };
+  }
+  const registration = { enabled: true, config, authService };
+  const reader = createV2WrittenReviewReadService({ pool, enabled: true });
+  const reviewer = createV2WrittenReviewService({ pool, enabled: true });
+  const administration = createV2PilotAdminService({
+    pool,
+    enabled: true,
+    releaseSha: "synthetic-only",
+  });
+  registerV2SessionRoutes(app, { ...registration, service: sessions });
+  registerV2SubmissionRoutes(app, { ...registration, service: submissions });
+  registerV2WrittenReviewReadRoutes(app, { ...registration, service: reader });
+  registerV2WrittenReviewRoutes(app, { ...registration, service: reviewer });
+  registerV2PilotAdminRoutes(app, { ...registration, service: administration });
+  registerV2WrittenQueueRoutes(app, {
+    enabled: true,
+    environment: "test",
+    sharedSecret: credential,
+    service: createV2WrittenQueueService({ pool, enabled: true }),
+  });
+  const startUrl = `/v1/assessments/v2/modules/${row.module_id}/sessions`;
+  const sessionUrl = `/v1/assessments/v2/sessions/${row.session_id}`;
+  const learnerHeaders = headers(row.actor_id);
+  const reviewerHeaders = headers(row.reviewer_id);
+  const anonymous = await app.inject({ method: "GET", url: sessionUrl });
+  assert.equal(anonymous.statusCode, 401);
+  const foreign = await app.inject({
+    method: "GET",
+    url: sessionUrl,
+    headers: reviewerHeaders,
+  });
+  assert.equal(foreign.statusCode, 404);
+  const starts = await Promise.all(
+    [1, 2].map(() =>
+      app.inject({
+        method: "POST",
+        url: startUrl,
+        headers: learnerHeaders,
+        payload: { locale: row.locale },
+      }),
+    ),
+  );
+  for (const response of starts) {
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers["cache-control"], "private, no-store");
+    assert.equal(response.json().sessionId, row.session_id);
+  }
+  assert.deepEqual(starts[0]?.json(), starts[1]?.json());
   const session = await sessions.start(row.actor_id, row.module_id, row.locale);
   assert.equal(session.sessionId, row.session_id);
   assert.equal(session.items.length, 12);
@@ -92,9 +169,26 @@ try {
     idempotencyKey: randomUUID(),
     response: { type: "choice", selected: ["a"] },
   };
+  const concurrent = await Promise.all(
+    [1, 2].map(() =>
+      app.inject({
+        method: "POST",
+        url: `${sessionUrl}/submissions`,
+        headers: learnerHeaders,
+        payload: choiceRequest,
+      }),
+    ),
+  );
+  assert.ok(concurrent.some((response) => response.statusCode === 200));
+  assert.ok(concurrent.every((response) => [200, 409].includes(response.statusCode)));
   const first = await submissions.submit(row.actor_id, row.session_id, choiceRequest);
   assert.equal(first.awardedPoints, 10);
-  assert.deepEqual(await submissions.submit(row.actor_id, row.session_id, choiceRequest), first);
+  for (const response of concurrent.filter((entry) => entry.statusCode === 200)) {
+    assert.deepEqual(response.json(), first);
+  }
+  const afterChoice = await sessions.read(row.actor_id, row.session_id);
+  assert.equal(afterChoice.items[0]?.attemptsUsed, 1);
+  assert.equal(afterChoice.earned, 10);
   const numerical = await submissions.submit(row.actor_id, row.session_id, {
     itemId: numeric.itemId,
     idempotencyKey: randomUUID(),
@@ -153,12 +247,6 @@ try {
   assert.equal(pendingMetrics.rows[0]?.snapshot["orphanWrittenAttempts"], 0);
 
   stage = "worker HTTP claim and completion";
-  registerV2WrittenQueueRoutes(app, {
-    enabled: true,
-    environment: "test",
-    sharedSecret: credential,
-    service: createV2WrittenQueueService({ pool, enabled: true }),
-  });
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
   await run("python3", ["-m", "skillup_ai_worker.written_http_smoke_v2"], {
     cwd: fileURLToPath(root),
@@ -184,15 +272,34 @@ try {
     { state: "review", proposed_points: 15, requires_review: true, settled: false },
   ]);
   stage = "review detail and settlement";
-  const reader = createV2WrittenReviewReadService({ pool, enabled: true });
-  const detail = await reader.read(row.reviewer_id, pending.attemptId);
-  assert.equal(detail.response, "Synthetic answer");
-  const reviewer = createV2WrittenReviewService({ pool, enabled: true });
-  const receipt = await reviewer.settle(row.reviewer_id, pending.attemptId, {
-    evaluatorVersion: detail.evaluatorVersion,
-    criteria: { accuracy: 4, reasoning: 4, completeness: 4, practical_relevance: 4, clarity: 4 },
+  const reviewUrl = `/v1/assessments/v2/reviews/${pending.attemptId}`;
+  const forbiddenReview = await app.inject({
+    method: "GET",
+    url: reviewUrl,
+    headers: learnerHeaders,
   });
-  assert.equal(receipt.awardedPoints, 20);
+  assert.equal(forbiddenReview.statusCode, 404);
+  const reviewResponse = await app.inject({
+    method: "GET",
+    url: reviewUrl,
+    headers: reviewerHeaders,
+  });
+  assert.equal(reviewResponse.statusCode, 200);
+  assert.equal(reviewResponse.headers["cache-control"], "private, no-store");
+  const detail = await reader.read(row.reviewer_id, pending.attemptId);
+  assert.deepEqual(reviewResponse.json(), detail);
+  assert.equal(detail.response, "Synthetic answer");
+  const settlement = await app.inject({
+    method: "POST",
+    url: `${reviewUrl}/settlement`,
+    headers: reviewerHeaders,
+    payload: {
+      evaluatorVersion: detail.evaluatorVersion,
+      criteria: { accuracy: 4, reasoning: 4, completeness: 4, practical_relevance: 4, clarity: 4 },
+    },
+  });
+  assert.equal(settlement.statusCode, 200);
+  assert.equal(settlement.json().awardedPoints, 20);
   const replay = await submissions.submit(row.actor_id, row.session_id, writtenRequest);
   assert.equal(replay.status, "settled");
   assert.equal(replay.awardedPoints, 20);
@@ -245,11 +352,6 @@ try {
     orphanWrittenAttempts: 0,
   });
   stage = "audited pilot administration and access revocation";
-  const administration = createV2PilotAdminService({
-    pool,
-    enabled: true,
-    releaseSha: "synthetic-only",
-  });
   const deniedCorrelation = randomUUID();
   await assert.rejects(
     administration.apply(row.actor_id, row.version_id, { action: "withdraw" }, deniedCorrelation),
@@ -268,13 +370,22 @@ try {
     correlation,
   );
   await assert.rejects(sessions.read(row.actor_id, row.session_id), { statusCode: 404 });
+  const revoked = await app.inject({
+    method: "GET",
+    url: sessionUrl,
+    headers: learnerHeaders,
+  });
+  assert.equal(revoked.statusCode, 404);
+  assert.doesNotMatch(revoked.body, /Synthetic answer|correctOptionKeys/);
   const audit = await pool.query(
     "select action, result from privileged_audit_events where correlation_id = $1",
     [correlation],
   );
   assert.deepEqual(audit.rows, [{ action: "v2.pilot.revoke_learner", result: "succeeded" }]);
   stage = "emergency withdrawal";
-  const security = await pool.query<{ id: string }>("insert into users default values returning id");
+  const security = await pool.query<{ id: string }>(
+    "insert into users default values returning id",
+  );
   const securityId = security.rows[0]?.id;
   if (!securityId) throw new Error("Missing synthetic security administrator.");
   await pool.query("insert into admin_principals(user_id, status) values ($1, 'active')", [

@@ -4,9 +4,9 @@ Status: engineering candidate only. No migration registration, production route 
 
 ## Observed evidence
 
-- Integration PR #329; verified head dfeaaec69a85acc945a0b985a96e206637fe9757.
-- Quality CI 46869510977 and Repeatable Seed 46869511013: fully passed, including synthetic learner/worker/reviewer, Chromium and production container checks.
-- Subsequent candidate adds atomic enqueue and restricted worker facade; exact new head must pass again.
+- Integration PR #329; verified green head d35e30a4d77f89da288d8e2329abef40f31a2220.
+- Quality CI 46873588294 and Repeatable Seed 46873588277: fully passed, including synthetic learner/worker/reviewer, Chromium and production container checks.
+- Subsequent emergency administration candidate 3dcd71e passed isolated SQL/HTTP worker integration and seed, then stopped at formatting (46875629275). New exact SHA must pass again.
 - No real curriculum approval, live provider calibration or staging certification has been established.
 
 ## Release sequence
@@ -52,3 +52,9 @@ An offline aggregate-only evaluator accepts a private JSON evidence pack through
 ## Pilot administration candidate
 
 Test-only administration commands cover subject/accessibility attestation, publication using existing approval rows, time-bounded learner/reviewer grants, irreversible revocation and withdrawal. Actor identity comes from the authenticated session; active roles and the original publisher are verified in a serializable transaction. Successful changes and privileged audit evidence are atomic. A 30-day grant ceiling is provisional. No real role, grant, publication, or route is enabled. The candidate now records denied actions separately after rollback and permits an active security_admin to withdraw a release using a bounded reason code, without publishing or granting access. Successful emergency withdrawal and its audit record are atomic. Production activation, emergency authority and grant renewal policy require independent review. The temporary migration rehearsal verifies all fourteen relations, fourteen core procedures and zero auto-created approvals, releases or access grants.
+
+## Authenticated integration evidence
+
+The disposable database smoke now composes the actual V2 HTTP handlers and services, using only synthetic session identities. It tests anonymous/foreign access denial, simultaneous session resume, concurrent identical submissions with authoritative replay (serialization conflicts are permitted, double credit is not), reviewer-only detail and settlement, and access denial after revocation. This is not a deployed staging certification. The live authentication store, proxy and cohort policy remain separate staging checks.
+
+Stop further feature expansion until the exact candidate CI is green and the independent release prerequisites are satisfied.

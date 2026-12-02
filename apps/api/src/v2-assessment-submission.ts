@@ -241,12 +241,12 @@ export function registerV2SubmissionRoutes(
 ): void {
   if (options.enabled !== true) return;
   app.post("/v1/assessments/v2/sessions/:sessionId/submissions", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
     requireTrustedRequestOrigin(request, options.config);
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
     if (!request.headers.origin) throw new AssessmentError(403, "Trusted origin required.");
     const { sessionId } = z.object({ sessionId: uuid }).parse(request.params);
     const input = submissionSchema.parse(request.body);
-    reply.header("cache-control", "private, no-store");
     return receiptSchema.parse(await options.service.submit(learner.id, sessionId, input));
   });
 }

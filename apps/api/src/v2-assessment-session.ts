@@ -156,18 +156,18 @@ export function registerV2SessionRoutes(
 ): void {
   if (options.enabled !== true) return;
   app.post("/v1/assessments/v2/modules/:moduleId/sessions", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
     requireTrustedRequestOrigin(request, options.config);
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
     if (!request.headers.origin) throw new SessionError(403, "Trusted origin required.");
     const { moduleId } = z.object({ moduleId: uuid }).parse(request.params);
     const body = z.object({ locale }).strict().parse(request.body);
-    reply.header("cache-control", "private, no-store");
     return options.service.start(learner.id, moduleId, body.locale);
   });
   app.get("/v1/assessments/v2/sessions/:sessionId", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
     const { sessionId } = z.object({ sessionId: uuid }).parse(request.params);
-    reply.header("cache-control", "private, no-store");
     return options.service.read(learner.id, sessionId);
   });
 }
