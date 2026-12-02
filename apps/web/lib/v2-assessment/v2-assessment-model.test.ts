@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  type AssessmentItem,
-  canSubmit,
-  nextItemIndex,
-  toggleChoice,
-} from "./v2-assessment-model";
+import { type AssessmentItem, canSubmit, nextItemIndex, toggleChoice } from "./v2-assessment-model";
 
 const choice: AssessmentItem = {
   itemId: "synthetic",
