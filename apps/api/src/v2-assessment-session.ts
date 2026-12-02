@@ -91,6 +91,8 @@ export function projectV2Session(raw: unknown) {
           return { ...common, type: definition.type, unit: definition.unit };
         case "written":
           return { ...common, type: definition.type, maxLength: definition.maxLength };
+        default:
+          throw new Error("Unsupported assessment item");
       }
     }),
   };
