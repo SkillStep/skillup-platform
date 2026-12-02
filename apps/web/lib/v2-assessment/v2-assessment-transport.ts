@@ -144,9 +144,9 @@ function validateReceipt(raw: unknown): void {
   const data = object(raw, ["attemptId", "status", "awardedPoints", "maxPoints"]);
   id(data["attemptId"]);
   const max = integer(data["maxPoints"], 10, 25);
-  if (max !== 10 && max !== 25) return invalid();
+  if (max !== 10 && max !== 25) invalid();
   if (data["status"] === "pending" && data["awardedPoints"] === null) return;
-  if (data["status"] !== "settled") return invalid();
+  if (data["status"] !== "settled") invalid();
   integer(data["awardedPoints"], 0, max);
 }
 
