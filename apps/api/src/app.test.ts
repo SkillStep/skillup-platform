@@ -4,6 +4,7 @@ import { buildApi } from "./app.js";
 import type { AuthService } from "./auth.js";
 import type { ApiConfig } from "./config.js";
 import { registerV2SubmissionRoutes } from "./v2-assessment-submission.js";
+import { registerV2WrittenReviewRoutes } from "./v2-written-review.js";
 
 const applications: ReturnType<typeof buildApi>[] = [];
 
@@ -514,6 +515,84 @@ describe("V2 assessment HTTP boundary", () => {
       status: "settled",
       awardedPoints: 10,
       maxPoints: 10,
+    });
+  });
+});
+
+describe("V2 written reviewer HTTP boundary", () => {
+  const url = `/v1/assessments/v2/reviews/${learner.id}/settlement`;
+  const payload = {
+    evaluatorVersion: "synthetic-only",
+    criteria: {
+      accuracy: 3,
+      reasoning: 3,
+      completeness: 3,
+      practical_relevance: 3,
+      clarity: 3,
+    },
+  };
+  const headers = {
+    origin: "https://skillup.example",
+    cookie: "skillup_session=test-session-token",
+  };
+
+  function setup(enabled: boolean) {
+    const app = createTestApi();
+    const settle = vi.fn(async () => ({
+      attemptId: learner.id,
+      awardedPoints: 15,
+      maxPoints: 25 as const,
+      status: "settled" as const,
+    }));
+    registerV2WrittenReviewRoutes(app, {
+      enabled,
+      config: testConfig,
+      authService: createAuthService(),
+      service: { settle },
+    });
+    return { app, settle };
+  }
+
+  it("keeps the review endpoint disabled by default", async () => {
+    const { app, settle } = setup(false);
+    const result = await app.inject({ method: "POST", url, headers, payload });
+    expect(result.statusCode).toBe(404);
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it("rejects missing identity, origin and forged scoring authority", async () => {
+    const { app, settle } = setup(true);
+    for (const badHeaders of [
+      { origin: headers.origin },
+      { cookie: headers.cookie },
+      { ...headers, origin: "https://foreign.example" },
+    ]) {
+      const result = await app.inject({ method: "POST", url, headers: badHeaders, payload });
+      expect([401, 403]).toContain(result.statusCode);
+    }
+    for (const extra of [{ reviewerId: learner.id }, { awardedPoints: 25 }]) {
+      const result = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: { ...payload, ...extra },
+      });
+      expect(result.statusCode).toBe(400);
+    }
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it("uses authenticated reviewer identity and returns only settlement receipt", async () => {
+    const { app, settle } = setup(true);
+    const result = await app.inject({ method: "POST", url, headers, payload });
+    expect(result.statusCode).toBe(200);
+    expect(result.headers["cache-control"]).toContain("no-store");
+    expect(settle).toHaveBeenCalledWith(learner.id, learner.id, payload);
+    expect(result.json()).toEqual({
+      attemptId: learner.id,
+      awardedPoints: 15,
+      maxPoints: 25,
+      status: "settled",
     });
   });
 });
