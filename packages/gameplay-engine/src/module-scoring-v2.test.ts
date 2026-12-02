@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { aggregateModuleCredits, exactChoiceScore, numericMatches, rubricPoints } from "./module-scoring-v2.js";
+import {
+  aggregateModuleCredits,
+  exactChoiceScore,
+  numericMatches,
+  rubricPoints,
+} from "./module-scoring-v2.js";
 
 describe("V2 scoring, isolated from live V1", () => {
   it("scores unordered exact multi-select and rejects forged or duplicate options", () => {
@@ -17,7 +22,13 @@ describe("V2 scoring, isolated from live V1", () => {
     expect(() => numericMatches({ value: "1e2", unit: "PKR" }, rule)).toThrow();
   });
   it("computes rubric score server-side and rejects malformed criteria", () => {
-    const scores = { accuracy: 5, reasoning: 4, completeness: 3, practical_relevance: 4, clarity: 2 };
+    const scores = {
+      accuracy: 5,
+      reasoning: 4,
+      completeness: 3,
+      practical_relevance: 4,
+      clarity: 2,
+    };
     expect(rubricPoints(scores)).toBe(18);
     expect(() => rubricPoints({ ...scores, clarity: 6 })).toThrow();
     expect(() => rubricPoints({ ...scores, clarity: 2.5 })).toThrow();
@@ -35,19 +46,30 @@ describe("V2 scoring, isolated from live V1", () => {
   });
   it("keeps pending evaluation separate from zero and rejects duplicate attempts", () => {
     const items = [{ itemVersionId: "x", maxPoints: 25 }] as const;
-    const attempt = { id: "a", itemVersionId: "x", ordinal: 1, status: "pending", points: null } as const;
+    const attempt = {
+      id: "a",
+      itemVersionId: "x",
+      ordinal: 1,
+      status: "pending",
+      points: null,
+    } as const;
     expect(aggregateModuleCredits(items, [attempt]).passed).toBeNull();
     expect(aggregateModuleCredits(items, [attempt]).pendingCount).toBe(1);
     expect(() => aggregateModuleCredits(items, [attempt, attempt])).toThrow();
   });
   it("honors 104 versus 105 points for a frozen 150-point assessment", () => {
     const items = Array.from({ length: 12 }, (_, i) => ({
-      itemVersionId: String(i), maxPoints: (i < 10 ? 10 : 25) as 10 | 25,
+      itemVersionId: String(i),
+      maxPoints: (i < 10 ? 10 : 25) as 10 | 25,
     }));
-    const attempts = (last: number) => items.map((item, index) => ({
-      id: "attempt-" + index, itemVersionId: item.itemVersionId, ordinal: 1,
-      status: "settled" as const, points: index < 8 ? 10 : index < 10 ? 0 : index === 10 ? 20 : last,
-    }));
+    const attempts = (last: number) =>
+      items.map((item, index) => ({
+        id: "attempt-" + index,
+        itemVersionId: item.itemVersionId,
+        ordinal: 1,
+        status: "settled" as const,
+        points: index < 8 ? 10 : index < 10 ? 0 : index === 10 ? 20 : last,
+      }));
     expect(aggregateModuleCredits(items, attempts(4)).passed).toBe(false);
     expect(aggregateModuleCredits(items, attempts(5)).passed).toBe(true);
   });
