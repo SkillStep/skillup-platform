@@ -95,7 +95,9 @@ try {
   );
   await assert.rejects(rehearseV2DraftImport(client, root, mismatched), /import rejected/);
   assert.deepEqual(await counts(), baseline);
-  console.log("V2 private import rehearsal passed: 24 synthetic items, repeat and rollback verified.");
+  console.log(
+    "V2 private import rehearsal passed: 24 synthetic items, repeat and rollback verified.",
+  );
 } finally {
   client.release();
   await db.close();

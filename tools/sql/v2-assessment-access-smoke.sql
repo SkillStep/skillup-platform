@@ -16,6 +16,11 @@ declare
   module_locale text;
   session_id_value uuid;
   snapshot jsonb;
+  written_attempt uuid;
+  job record;
+  stale_token uuid;
+  revoked_attempt uuid;
+  revoked_job record;
 begin
   select id into strict module_version_fixture from learning_module_versions
     where state = 'published' and reviewed_at is not null and published_at <= now() limit 1;
@@ -67,8 +72,49 @@ begin
     perform v2_start_or_resume_pilot(actor, canonical_module, module_locale);
     raise exception 'Unauthorized session created';
   exception when insufficient_privilege then null; end;
+  select id into strict item from v2_assessment_items
+    where assessment_version_id = candidate and ordinal = 10;
+  written_attempt := v2_record_submission(stranger, session_id_value, item, gen_random_uuid(),
+    '{"type":"written","value":"Synthetic answer"}');
+  perform v2_enqueue_written_job(written_attempt, 'synthetic-model');
+  perform v2_enqueue_written_job(written_attempt, 'synthetic-model');
+  begin
+    perform v2_enqueue_written_job(written_attempt, 'different-model');
+    raise exception 'Conflicting model accepted';
+  exception when unique_violation then null; end;
+  select * into strict job from v2_claim_written_job(30);
+  if job.attempt_id <> written_attempt then raise exception 'Wrong job leased'; end if;
+  if exists (select 1 from v2_claim_written_job(30)) then raise exception 'Duplicate lease'; end if;
+  stale_token := job.lease_token;
+  update v2_written_grade_jobs set lease_until = clock_timestamp() - interval '1 second'
+    where attempt_id = written_attempt;
+  select * into strict job from v2_claim_written_job(30);
+  if job.lease_token = stale_token then raise exception 'Lease token reused'; end if;
+  begin
+    perform v2_complete_written_job(written_attempt, stale_token, array[1,2,3,4,5]);
+    raise exception 'Stale worker accepted';
+  exception when insufficient_privilege then null; end;
+  perform v2_complete_written_job(written_attempt, job.lease_token, array[1,2,3,4,5]);
+  if not exists (select 1 from v2_written_grade_jobs where attempt_id = written_attempt
+      and state = 'review' and claim_count = 2)
+    or not exists (select 1 from v2_written_grade_candidates where attempt_id = written_attempt
+      and requires_review and proposed_points = 15)
+    or exists (select 1 from v2_assessment_settlements where attempt_id = written_attempt) then
+    raise exception 'Advisory worker completion failed';
+  end if;
+  select id into strict item from v2_assessment_items
+    where assessment_version_id = candidate and ordinal = 11;
+  revoked_attempt := v2_record_submission(stranger, session_id_value, item, gen_random_uuid(),
+    '{"type":"written","value":"Synthetic revoked answer"}');
+  perform v2_enqueue_written_job(revoked_attempt, 'synthetic-model');
+  select * into strict revoked_job from v2_claim_written_job(30);
   update entitlements set status = 'expired', ends_at = now() - interval '1 minute' where id = entitlement_id;
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Expired access'; end if;
+  begin
+    perform v2_complete_written_job(revoked_attempt, revoked_job.lease_token, array[1,2,3,4,5]);
+    raise exception 'Revoked worker completion accepted';
+  exception when insufficient_privilege then null; end;
+  raise notice 'V2 written grading queue lease and revocation smoke passed';
   update entitlements set status = 'active', ends_at = now() + interval '1 hour' where id = entitlement_id;
   update v2_assessment_pilot_releases set withdrawn_at = now() where assessment_version_id = candidate;
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Withdrawn access'; end if;
