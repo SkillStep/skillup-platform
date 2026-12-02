@@ -8,6 +8,14 @@ on:
         required: true
         type: string
         default: "03125434745"
+      target_environment:
+        description: Host environment (staging=skillupshop.com/main deploy, codistan-staging=Codistan staging)
+        required: true
+        type: choice
+        options:
+          - staging
+          - codistan-staging
+        default: staging
 
 permissions:
   contents: read
@@ -17,7 +25,7 @@ jobs:
     name: Purge learner rows for phone
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: staging
+    environment: ${{ inputs.target_environment }}
     steps:
       - name: Find and delete SkillUp DB rows for phone
         env:
@@ -25,6 +33,7 @@ jobs:
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
           STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
           PHONE_LOCAL: ${{ inputs.phone_local }}
+          TARGET_ENV: ${{ inputs.target_environment }}
         shell: bash
         run: |
           set -euo pipefail
@@ -32,6 +41,7 @@ jobs:
           test -n "${STAGING_SSH_USER:-}"
           test -n "${STAGING_SSH_KEY:-}"
           test -n "${PHONE_LOCAL:-}"
+          echo "Purging phone=${PHONE_LOCAL} on target_environment=${TARGET_ENV} host=${STAGING_HOST}"
 
           key_file="$RUNNER_TEMP/staging-purge-key"
           known_hosts_file="$RUNNER_TEMP/staging-purge-known-hosts"
@@ -63,15 +73,38 @@ jobs:
           last10="${digits: -10}"
           e164="+92${last10}"
 
-          # Staging Postgres is published on loopback 5443 (compose service may not be named "postgres").
-          export PGHOST=127.0.0.1
-          export PGPORT=5443
           export PGUSER="${POSTGRES_USER:-skillup_staging}"
           export PGDATABASE="${POSTGRES_DB:-skillup_staging}"
           export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}"
 
+          # Prefer dockerized Codistan postgres; else host ports used by main/EC2 staging.
           psql_exec() {
-            psql -X -v ON_ERROR_STOP=1 "$@" </dev/null
+            if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'skillup-postgres-staging-container'; then
+              echo "Using docker postgres container skillup-postgres-staging-container"
+              if [ "${1:-}" = "-f" ]; then
+                docker exec -i \
+                  -e PGPASSWORD="$PGPASSWORD" \
+                  skillup-postgres-staging-container \
+                  psql -X -v ON_ERROR_STOP=1 -U "$PGUSER" -d "$PGDATABASE" <"$2"
+              else
+                docker exec -i \
+                  -e PGPASSWORD="$PGPASSWORD" \
+                  skillup-postgres-staging-container \
+                  psql -X -v ON_ERROR_STOP=1 -U "$PGUSER" -d "$PGDATABASE" "$@" </dev/null
+              fi
+            else
+              export PGHOST=127.0.0.1
+              if (echo >/dev/tcp/127.0.0.1/5443) >/dev/null 2>&1; then
+                export PGPORT=5443
+              elif (echo >/dev/tcp/127.0.0.1/5433) >/dev/null 2>&1; then
+                export PGPORT=5433
+              else
+                echo "No postgres listener on 5443/5433 and no skillup-postgres-staging-container" >&2
+                exit 1
+              fi
+              echo "Using host postgres PGPORT=$PGPORT"
+              psql -X -v ON_ERROR_STOP=1 "$@" </dev/null
+            fi
           }
 
           echo "=== target phone ==="
