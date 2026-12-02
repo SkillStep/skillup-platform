@@ -11,7 +11,27 @@ const base = readApiConfig({
   DATABASE_URL: "postgresql://test:test-only@127.0.0.1:5432/skillup_test",
   SESSION_SECRET: "test-only-session-secret-at-least-32-bytes",
 });
-const authService = { resolveSession: async () => null } as AuthService;
+const unexpected = async () => {
+  throw new Error("Unexpected auth call in route registration test.");
+};
+const authService: AuthService = {
+  startSignIn: unexpected,
+  verifySignIn: unexpected,
+  startEmailSignIn: unexpected,
+  verifyEmailSignIn: unexpected,
+  listIdentities: unexpected,
+  startIdentityLink: unexpected,
+  verifyIdentityLink: unexpected,
+  removeIdentity: unexpected,
+  resolveSession: async () => null,
+  revokeSession: unexpected,
+  resolveOrCreatePhoneLearnerForCheckout: unexpected,
+  signInAdminPassword: unexpected,
+  signInLearnerPassword: unexpected,
+  registerLearnerPassword: unexpected,
+  mergePhoneCheckoutAccountIfNeeded: unexpected,
+  updateProfile: unexpected,
+};
 const pool = {} as never;
 const learnerRoute = "/v1/assessments/v2/modules/:moduleId/sessions";
 const adminRoute = "/v1/admin/assessments/v2/:versionId/commands";
