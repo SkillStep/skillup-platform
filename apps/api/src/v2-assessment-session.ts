@@ -134,7 +134,9 @@ export function createV2SessionService(options: Readonly<{ pool: Pool; enabled?:
       });
     },
     read(actorId: string, sessionId: string) {
-      return transaction((client) => readSession(client, uuid.parse(actorId), uuid.parse(sessionId)));
+      return transaction((client) =>
+        readSession(client, uuid.parse(actorId), uuid.parse(sessionId)),
+      );
     },
   };
 }
