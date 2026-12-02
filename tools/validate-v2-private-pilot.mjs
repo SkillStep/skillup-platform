@@ -102,7 +102,9 @@ function validateItem(item, objectives, ids, prompts) {
     requireValid(
       object(rule.rationales) &&
         Object.keys(rule.rationales).length === 4 &&
-        [...keys].every((key) => Object.hasOwn(rule.rationales, key) && text(rule.rationales[key], 10)),
+        [...keys].every(
+          (key) => Object.hasOwn(rule.rationales, key) && text(rule.rationales[key], 10),
+        ),
       "all choices need rationales",
     );
     return;
@@ -140,7 +142,9 @@ function validateItem(item, objectives, ids, prompts) {
           return (
             Array.isArray(anchors) &&
             anchors.length === 3 &&
-            anchors.every((anchor, index) => text(anchor, 8) && anchor.startsWith(["0:", "3:", "5:"][index]))
+            anchors.every(
+              (anchor, index) => text(anchor, 8) && anchor.startsWith(["0:", "3:", "5:"][index]),
+            )
           );
         }) &&
         text(rule.reference, 20),
@@ -182,7 +186,9 @@ export function validateV2PrivatePilot(directory) {
     requireValid(
       Array.isArray(bank.objectives) &&
         bank.objectives.length > 0 &&
-        bank.objectives.every((objective) => object(objective) && text(objective.id) && text(objective.outcome)),
+        bank.objectives.every(
+          (objective) => object(objective) && text(objective.id) && text(objective.outcome),
+        ),
       "missing objectives",
     );
     const objectives = new Set(bank.objectives.map((objective) => objective.id));
@@ -207,7 +213,12 @@ export function validateV2PrivatePilot(directory) {
     );
     summaries.push({ course, module, itemCount: 12, maxPoints: 150, privateFileSha256: digest });
   }
-  return { status: "draft_structure_only", publicationAllowed: false, items: ids.size, modules: summaries };
+  return {
+    status: "draft_structure_only",
+    publicationAllowed: false,
+    items: ids.size,
+    modules: summaries,
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
