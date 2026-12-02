@@ -205,10 +205,12 @@ jobs:
            );
           ALTER TABLE entitlement_events ENABLE TRIGGER entitlement_events_append_only;
 
+          ALTER TABLE payment_financial_effects DISABLE TRIGGER payment_financial_effects_append_only;
           DELETE FROM payment_financial_effects
            WHERE order_id IN (
              SELECT id FROM payment_orders WHERE user_id IN (SELECT id FROM tmp_purge_users)
            );
+          ALTER TABLE payment_financial_effects ENABLE TRIGGER payment_financial_effects_append_only;
           ALTER TABLE payment_events DISABLE TRIGGER payment_events_append_only;
           DELETE FROM payment_events
            WHERE order_id IN (
