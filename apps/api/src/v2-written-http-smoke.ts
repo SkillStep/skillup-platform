@@ -141,6 +141,12 @@ try {
     queued.rows,
   );
 
+  const pendingMetrics = await pool.query<{ snapshot: Record<string, number> }>(
+    "select v2_pilot_operational_snapshot() as snapshot",
+  );
+  assert.equal(pendingMetrics.rows[0]?.snapshot["pendingWritten"], 1);
+  assert.equal(pendingMetrics.rows[0]?.snapshot["orphanWrittenAttempts"], 0);
+
   stage = "worker HTTP claim and completion";
   registerV2WrittenQueueRoutes(app, {
     enabled: true,
@@ -219,6 +225,20 @@ try {
   assert.equal(best.earned, 145);
   assert.equal(best.passed, true);
   assert.equal(best.items[0]?.attemptsUsed, 2);
+  const finalMetrics = await pool.query<{ snapshot: Record<string, number> }>(
+    "select v2_pilot_operational_snapshot() as snapshot",
+  );
+  assert.deepEqual(finalMetrics.rows[0]?.snapshot, {
+    activeReleases: 1,
+    activeCohortGrants: 1,
+    sessions: 1,
+    completedSessions: 1,
+    passedSessions: 1,
+    pendingWritten: 0,
+    manualFallback: 0,
+    oldestPendingSeconds: 0,
+    orphanWrittenAttempts: 0,
+  });
   const after = await pool.query(legacyCounts);
   assert.deepEqual(after.rows, before.rows);
   console.log("V2 learner, loopback worker and independent human settlement smoke passed.");

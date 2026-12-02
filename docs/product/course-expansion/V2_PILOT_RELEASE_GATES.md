@@ -38,3 +38,9 @@ All provisional policy choices (60-minute sessions, paid entitlement plus explic
 The restricted facade is candidate DDL only. Rehearsal grants EXECUTE to a transaction-scoped NOLOGIN test role with no access to learner answers, rubric tables, settlements or reviewer operations. Production must verify function ownership by a dedicated least-privilege non-superuser NOLOGIN role, safe schema ownership, effective role memberships, credential rotation, and the deployment network boundary before granting EXECUTE. The CI superuser is not an acceptable production owner. Runtime role grants are not installed by this candidate.
 
 Written submissions without a server-pinned model revision fail closed and roll back. Once configured, the submission and queue insert are atomic; exact retries preserve the original model pin. No real provider is connected.
+
+## Editorial evidence and operations
+
+The candidate now requires two separate immutable, digest-bound approval attestations (subject and accessibility) from distinct active users before a release record can be inserted. Exact replay is allowed; replacing the reviewer or evidence digest is rejected. Evidence digests reference restricted, independently reviewed materials; they do not prove that review actually occurred. The existing trusted editorial RBAC and authenticated workflow must be integrated before activation. A failed review requires revision and a new assessment version.
+
+A restricted aggregate snapshot reports release/cohort/session counts, completed and passed sessions, pending and manual-fallback jobs, oldest pending age, and orphan written attempts. No identifiers, raw content, or per-person grades are returned. No monitoring threshold or external notification is enabled until operations approves the SLA. No production grant is installed.

@@ -136,3 +136,32 @@ for each row execute function v2_require_reviewer_issuer();
 create trigger v2_reviewer_grant_revocation_guard before update on v2_written_reviewer_grants
 for each row execute function v2_protect_grant_revocation();
 revoke all on function v2_require_reviewer_issuer() from public;
+
+-- Internal operational aggregate only: no learner identity, answer, rubric, model
+-- transcript or item-level score. No production role is granted access here.
+create function v2_pilot_operational_snapshot()
+returns jsonb language sql stable security invoker set search_path = public, pg_temp as $$
+  select jsonb_build_object(
+    'activeReleases', (select count(*) from v2_assessment_pilot_releases
+      where withdrawn_at is null and published_at <= statement_timestamp()),
+    'activeCohortGrants', (select count(*) from v2_assessment_pilot_grants g
+      where v2_has_pilot_access(g.user_id, g.assessment_version_id)),
+    'sessions', (select count(*) from v2_assessment_sessions),
+    'completedSessions', (select count(*) from v2_assessment_session_scores where complete),
+    'passedSessions', (select count(*) from v2_assessment_session_scores where passed),
+    'pendingWritten', (select count(*) from v2_written_grade_jobs j
+      where not exists (select 1 from v2_assessment_settlements s where s.attempt_id = j.attempt_id)),
+    'manualFallback', (select count(*) from v2_written_grade_jobs j where j.state = 'exhausted'
+      and not exists (select 1 from v2_assessment_settlements s where s.attempt_id = j.attempt_id)),
+    'oldestPendingSeconds', (select coalesce(greatest(0,
+      floor(extract(epoch from statement_timestamp() - min(j.created_at))))::bigint, 0)
+      from v2_written_grade_jobs j
+      where not exists (select 1 from v2_assessment_settlements s where s.attempt_id = j.attempt_id)),
+    'orphanWrittenAttempts', (select count(*) from v2_assessment_attempts a
+      join v2_assessment_items i on i.id = a.item_id
+      where i.response_type = 'written'
+      and not exists (select 1 from v2_written_grade_jobs j where j.attempt_id = a.id)
+      and not exists (select 1 from v2_assessment_settlements s where s.attempt_id = a.id))
+  );
+$$;
+revoke all on function v2_pilot_operational_snapshot() from public;

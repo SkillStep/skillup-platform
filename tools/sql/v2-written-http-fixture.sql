@@ -74,6 +74,8 @@ begin
   end loop;
   update v2_module_assessment_versions set state = 'frozen' where id = candidate;
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Unreleased access'; end if;
+  perform v2_record_editorial_approval(candidate, 'subject', reviewer_a, repeat('b',64), repeat('d',64));
+  perform v2_record_editorial_approval(candidate, 'accessibility', reviewer_b, repeat('b',64), repeat('e',64));
   insert into v2_assessment_pilot_releases values
     (candidate, repeat('b',64), reviewer_a, reviewer_b, publisher, now(), null);
   insert into v2_assessment_pilot_grants(assessment_version_id, user_id, expires_at)

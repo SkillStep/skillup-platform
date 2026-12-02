@@ -45,6 +45,27 @@ begin
       (candidate, repeat('c',64), reviewer_a, reviewer_b, publisher, now(), null);
     raise exception 'Mismatched approval digest accepted';
   exception when check_violation then null; end;
+  begin
+    insert into v2_assessment_pilot_releases values
+      (candidate, repeat('b',64), reviewer_a, reviewer_b, publisher, now(), null);
+    raise exception 'Missing independent approval accepted';
+  exception when check_violation then null; end;
+  perform v2_record_editorial_approval(candidate, 'subject', reviewer_a, repeat('b',64), repeat('d',64));
+  perform v2_record_editorial_approval(candidate, 'subject', reviewer_a, repeat('b',64), repeat('d',64));
+  begin
+    perform v2_record_editorial_approval(candidate, 'accessibility', reviewer_a, repeat('b',64), repeat('e',64));
+    raise exception 'Same reviewer approved both gates';
+  exception when unique_violation then null; end;
+  begin
+    perform v2_record_editorial_approval(candidate, 'subject', reviewer_a, repeat('b',64), repeat('f',64));
+    raise exception 'Conflicting evidence accepted';
+  exception when unique_violation then null; end;
+  perform v2_record_editorial_approval(candidate, 'accessibility', reviewer_b, repeat('b',64), repeat('e',64));
+  begin
+    update v2_assessment_editorial_approvals set evidence_digest = repeat('a',64)
+      where assessment_version_id = candidate and review_kind = 'subject';
+    raise exception 'Editorial evidence rewritten';
+  exception when check_violation then null; end;
   insert into v2_assessment_pilot_releases values
     (candidate, repeat('b',64), reviewer_a, reviewer_b, publisher, now(), null);
   begin
