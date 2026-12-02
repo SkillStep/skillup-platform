@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+import { chromium, expect } from "@playwright/test";
+
+if (process.env.APP_ENV !== "test" || process.env.CI !== "true") {
+  throw new Error("Synthetic browser rehearsal requires CI test mode.");
+}
+const root = new URL("../../", import.meta.url);
+const require = createRequire(new URL("package.json", root));
+const tsxRequire = createRequire(require.resolve("tsx"));
+const { build } = tsxRequire("esbuild");
+const web = fileURLToPath(new URL("apps/web/", root));
+const id = "e8007c13-8e30-432e-91b4-bb82ab3ae993";
+const bundle = await build({
+  stdin: {
+    contents: `import { createRoot } from "react-dom/client";
+      import { V2AssessmentEntry } from "./lib/v2-assessment/v2-assessment-entry";
+      import { V2ReviewerDashboard } from "./lib/v2-assessment/v2-review-dashboard";
+      createRoot(document.getElementById("root")).render(
+        location.pathname === "/review" ? <V2ReviewerDashboard /> :
+          <V2AssessmentEntry moduleId="${id}" locale="en" />
+      );`,
+    resolveDir: web,
+    loader: "tsx",
+  },
+  bundle: true,
+  write: false,
+  platform: "browser",
+  jsx: "automatic",
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+const html =
+  '<!doctype html><html lang="en"><meta charset="utf-8">' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+  '<title>Synthetic V2 browser smoke</title><div id="root"></div><script src="/bundle.js"></script>';
+const server = createServer((request, response) => {
+  response.setHeader("cache-control", "no-store");
+  if (request.url === "/bundle.js") {
+    response.setHeader("content-type", "application/javascript");
+    response.end(bundle.outputFiles[0].contents);
+  } else if (request.url === "/" || request.url === "/review") {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(html);
+  } else {
+    response.writeHead(404).end();
+  }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+let browser;
+
+function sessionFixture() {
+  return {
+    sessionId: id,
+    assessmentVersionId: id,
+    expiresAt: new Date(Date.now() + 3600000).toISOString(),
+    maximum: 150,
+    earned: 0,
+    complete: false,
+    passed: null,
+    pendingAttempts: 0,
+    items: Array.from({ length: 12 }, (_, ordinal) => ({
+      itemId: `e8007c13-8e30-432e-91b4-${String(ordinal).padStart(12, "0")}`,
+      ordinal,
+      prompt: `Synthetic scenario ${ordinal + 1}`,
+      points: ordinal < 10 ? 10 : 25,
+      attemptsUsed: 0,
+      bestPoints: null,
+      pending: false,
+      ...(ordinal < 10
+        ? {
+            type: "choice",
+            options: ["a", "b", "c", "d"].map((key) => ({ id: key, label: "Option " + key })),
+            selectionLimit: 1,
+          }
+        : ordinal === 10
+          ? { type: "written", maxLength: 500 }
+          : { type: "numeric", unit: "PKR" }),
+    })),
+  };
+}
+
+async function learner(page) {
+  const snapshot = sessionFixture();
+  const requests = [];
+  await page.route("**/api/v1/assessments/v2/**", async (route) => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.endsWith("/submissions")) {
+      requests.push(request.postDataJSON());
+      if (requests.length === 1) {
+        await route.fulfill({ status: 503 });
+        return;
+      }
+      snapshot.items[0].attemptsUsed = 1;
+      snapshot.items[0].bestPoints = 10;
+      snapshot.earned = 10;
+      await route.fulfill({
+        json: { attemptId: id, status: "settled", awardedPoints: 10, maxPoints: 10 },
+      });
+      return;
+    }
+    await route.fulfill({ json: snapshot });
+  });
+  await page.goto(origin);
+  await page.getByRole("button", { name: "Start or resume assessment" }).click();
+  await expect(page.getByRole("heading", { name: "Module assessment" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Submit response" })).toBeDisabled();
+  await page.getByRole("radio", { name: "Option a" }).check();
+  await page.getByRole("button", { name: "Submit response" }).click();
+  await expect(page.getByRole("button", { name: "Retry submission" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+  await page.getByRole("button", { name: "Retry submission" }).click();
+  await expect(page.getByText("Score: 10 / 150")).toBeVisible();
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(requests.length, 2);
+  for (let i = 0; i < 10; i++) {
+    await page.getByRole("button", { name: "Next" }).click();
+  }
+  await expect(page.getByRole("textbox", { name: /Written response/ })).toBeVisible();
+  await page.getByRole("textbox", { name: /Written response/ }).fill("Synthetic answer");
+  await expect(page.getByRole("button", { name: "Submit response" })).toBeEnabled();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("textbox", { name: "Answer (PKR)" }).fill("invalid");
+  await expect(page.getByRole("button", { name: "Submit response" })).toBeDisabled();
+  await page.getByRole("textbox", { name: "Answer (PKR)" }).fill("20.05");
+  await expect(page.getByRole("button", { name: "Submit response" })).toBeEnabled();
+}
+
+async function reviewer(page) {
+  const job = { attemptId: id, evaluatorVersion: "synthetic-only", reviewMode: "advisory_review" };
+  const criteria = ["accuracy", "reasoning", "completeness", "practical_relevance", "clarity"];
+  const detail = {
+    ...job,
+    prompt: "Synthetic workplace review scenario.",
+    response: "Synthetic learner response.",
+    reference: "Synthetic reference.",
+    anchors: Object.fromEntries(criteria.map((key) => [key, ["0: none", "3: partial", "5: full"]])),
+  };
+  let requests = 0;
+  await page.route("**/api/v1/assessments/v2/reviews**", async (route) => {
+    const request = route.request();
+    if (request.url().endsWith("/settlement")) {
+      requests++;
+      assert.deepEqual(request.postDataJSON(), {
+        evaluatorVersion: "synthetic-only",
+        criteria: Object.fromEntries(criteria.map((key) => [key, 4])),
+      });
+      await route.fulfill({
+        json: { attemptId: id, awardedPoints: 20, maxPoints: 25, status: "settled" },
+      });
+    } else {
+      await route.fulfill({ json: request.url().endsWith(id) ? detail : [job] });
+    }
+  });
+  await page.goto(origin + "/review");
+  await page.getByRole("button", { name: "Reload review queue" }).click();
+  await page.getByRole("button", { name: /Advisory review/ }).click();
+  await expect(page.getByText(detail.response)).toBeVisible();
+  const submit = page.getByRole("button", { name: "Confirm final settlement" });
+  await expect(submit).toBeDisabled();
+  for (const key of criteria) {
+    await page.getByLabel(key.replaceAll("_", " "), { exact: true }).selectOption("4");
+  }
+  await expect(submit).toBeDisabled();
+  await page.getByRole("checkbox", { name: /independently reviewed/ }).check();
+  await submit.click();
+  await expect(page.getByRole("status")).toHaveText("Review recorded: 20/25 points.");
+  await expect(page.getByText(detail.response)).toHaveCount(0);
+  assert.equal(requests, 1);
+}
+
+try {
+  browser = await chromium.launch({ headless: true });
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+  ]) {
+    const context = await browser.newContext({ viewport });
+    try {
+      const page = await context.newPage();
+      await learner(page);
+      await page.unrouteAll({ behavior: "wait" });
+      await reviewer(page);
+      assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+    } finally {
+      await context.close();
+    }
+  }
+  console.log("V2 synthetic Chromium learner and reviewer flows passed on desktop and mobile.");
+} finally {
+  await browser?.close();
+  await new Promise((resolve) => server.close(resolve));
+}

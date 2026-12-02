@@ -267,6 +267,7 @@ jobs:
           # intercepted only inside these isolated browser tests. No OTP or
           # live learner accounts, so screenshots are safe CI evidence.
           pnpm --filter @skillup/staging-certification exec playwright install --with-deps chromium
+          node qa/staging-certification/v2-browser-smoke.mjs
           STAGING_WEB_URL=http://127.0.0.1:3000 \
           pnpm --filter @skillup/staging-certification exec playwright test \
             --project=certificates-qa-desktop \
