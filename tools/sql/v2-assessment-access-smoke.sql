@@ -102,6 +102,37 @@ begin
     or exists (select 1 from v2_assessment_settlements where attempt_id = written_attempt) then
     raise exception 'Advisory worker completion failed';
   end if;
+  -- Human grading is separately granted; AI proposal is not a settlement.
+  begin
+    perform v2_settle_written_review(written_attempt, reviewer_a, 'synthetic-only', array[4,4,4,4,4]);
+    raise exception 'Ungrant reviewer accepted';
+  exception when insufficient_privilege then null; end;
+  insert into v2_written_reviewer_grants(assessment_version_id, reviewer_id, granted_by, expires_at)
+    values (candidate, reviewer_a, publisher, now() + interval '1 hour'),
+      (candidate, stranger, publisher, now() + interval '1 hour');
+  begin
+    perform v2_settle_written_review(written_attempt, stranger, 'synthetic-only', array[5,5,5,5,5]);
+    raise exception 'Self-review accepted';
+  exception when insufficient_privilege then null; end;
+  perform v2_settle_written_review(written_attempt, reviewer_a, 'synthetic-only', array[4,4,4,4,4]);
+  perform v2_settle_written_review(written_attempt, reviewer_a, 'synthetic-only', array[4,4,4,4,4]);
+  if not exists (select 1 from v2_written_human_reviews h
+      join v2_assessment_settlements z on z.attempt_id = h.attempt_id
+      where h.attempt_id = written_attempt and h.reviewer_id = reviewer_a
+        and h.review_mode = 'advisory_review' and h.awarded_points = 20 and z.awarded_points = 20) then
+    raise exception 'Human settlement evidence missing';
+  end if;
+  begin
+    perform v2_settle_written_review(written_attempt, reviewer_a, 'synthetic-only', array[5,4,4,4,4]);
+    raise exception 'Conflicting human settlement accepted';
+  exception when unique_violation then null; end;
+  update v2_written_reviewer_grants set revoked_at = now()
+    where assessment_version_id = candidate and reviewer_id = reviewer_a;
+  begin
+    perform v2_settle_written_review(written_attempt, reviewer_a, 'synthetic-only', array[4,4,4,4,4]);
+    raise exception 'Revoked reviewer accepted';
+  exception when insufficient_privilege then null; end;
+  raise notice 'V2 explicit human review and settlement smoke passed';
   select id into strict item from v2_assessment_items
     where assessment_version_id = candidate and ordinal = 11;
   revoked_attempt := v2_record_submission(stranger, session_id_value, item, gen_random_uuid(),

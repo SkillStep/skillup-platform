@@ -104,6 +104,7 @@ jobs:
             cat tools/sql/v2-written-grading-candidate.sql
             cat tools/sql/v2-written-grading-smoke.sql
             cat tools/sql/v2-written-queue-candidate.sql
+            cat tools/sql/v2-written-review-candidate.sql
             cat tools/sql/v2-assessment-access-smoke.sql
             printf 'ROLLBACK;\n'
           } | docker compose -f infra/compose.yaml exec -T postgres \
