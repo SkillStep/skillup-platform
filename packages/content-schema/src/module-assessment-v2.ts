@@ -86,6 +86,40 @@ export const ModuleAssessmentV2Schema = z
       prompts.add(prompt);
       if (
         new Set(item.objectiveIds).size !== item.objectiveIds.length ||
+        item.objectiveIds.some((id) => !objectives.has(id))
+      ) {
+        issue("Unknown or repeated item objective");
+      }
+      if (item.type === "choice") {
+        categories[item.category]++;
+        if (
+          new Set(item.options.map((option) => option.id)).size !== 4 ||
+          new Set(item.options.map((option) => option.label.toLowerCase().replace(/\s+/g, " ")))
+            .size !== 4
+        ) {
+          issue("Choice options must be distinct");
+        }
+        if (
+          item.category === "multi_select" ? item.selectionLimit < 2 : item.selectionLimit !== 1
+        ) {
+          issue("Invalid selection limit for question category");
+        }
+      } else {
+        practical++;
+      }
+    }
+    if (
+      categories.decision < 4 ||
+      categories.evidence < 2 ||
+      categories.multi_select < 2 ||
+      categories.diagnosis < 2 ||
+      practical < 2
+    ) {
+      issue(
+        "Module requires at least 4 decision, 2 evidence, 2 multi-select, 2 diagnosis and 2 practical items",
+      );
+    }
+  });
 
 export type ModuleAssessmentV2 = z.infer<typeof ModuleAssessmentV2Schema>;
 export type ModuleAssessmentItemV2 = z.infer<typeof ModuleAssessmentItemV2Schema>;
