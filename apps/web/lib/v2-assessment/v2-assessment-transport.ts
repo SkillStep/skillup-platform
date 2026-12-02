@@ -80,7 +80,12 @@ function item(value: unknown): AssessmentItem {
       return { id: text(fields["id"], 128), label: text(fields["label"], 10000) };
     });
     if (new Set(parsed.map((option) => option.id)).size !== 4) return invalid();
-    return { ...base, type, options: parsed, selectionLimit: integer(data["selectionLimit"], 1, 4) };
+    return {
+      ...base,
+      type,
+      options: parsed,
+      selectionLimit: integer(data["selectionLimit"], 1, 4),
+    };
   }
   if (type === "numeric") return { ...base, type, unit: text(data["unit"], 32, 0) };
   if (type === "written") {
