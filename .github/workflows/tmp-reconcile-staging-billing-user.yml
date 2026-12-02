@@ -1,0 +1,182 @@
+name: Temporary Reconcile Staging Billing User
+
+on:
+  workflow_dispatch:
+    inputs:
+      user_id:
+        description: SkillUp user UUID to reconcile against Digisphere status
+        required: true
+        type: string
+        default: "7666431b-4b0b-413a-9194-8d88fbce82d7"
+
+permissions:
+  contents: read
+
+jobs:
+  reconcile:
+    name: Pull Digisphere status + reconcile entitlements
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: staging
+    steps:
+      - name: Inspect plan mapping and force billing/status reconcile
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          TARGET_USER_ID: ${{ inputs.user_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${STAGING_HOST:-}"
+          test -n "${STAGING_SSH_USER:-}"
+          test -n "${STAGING_SSH_KEY:-}"
+          test -n "${TARGET_USER_ID:-}"
+
+          key_file="$RUNNER_TEMP/staging-reconcile-key"
+          known_hosts_file="$RUNNER_TEMP/staging-reconcile-known-hosts"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$STAGING_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          ssh \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$known_hosts_file" \
+            -o StrictHostKeyChecking=yes \
+            "$STAGING_SSH_USER@$STAGING_HOST" \
+            "TARGET_USER_ID=$(printf '%q' "$TARGET_USER_ID") bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          set -a
+          # shellcheck disable=SC1091
+          source .env
+          set +a
+
+          export PGHOST=127.0.0.1
+          export PGPORT=5443
+          export PGUSER="${POSTGRES_USER:-skillup_staging}"
+          export PGDATABASE="${POSTGRES_DB:-skillup_staging}"
+          export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}"
+
+          psql_exec() {
+            psql -X -v ON_ERROR_STOP=1 "$@" </dev/null
+          }
+
+          echo "=== release / payment plan env ==="
+          echo "RELEASE_SHA=${RELEASE_SHA:-unknown}"
+          for key in \
+            FEATURE_PAYMENT_SERVICE_ENABLED \
+            PAYMENT_SERVICE_BASE_URL \
+            PAYMENT_SERVICE_MONTHLY_PLAN_CODE \
+            PAYMENT_SERVICE_YEARLY_PLAN_CODE \
+            SESSION_COOKIE_NAME
+          do
+            if grep -q "^${key}=" .env; then
+              echo "${key}=$(grep -m1 "^${key}=" .env | cut -d= -f2-)"
+            else
+              echo "${key}=[missing/default]"
+            fi
+          done
+
+          echo "=== user + phone ==="
+          psql_exec -c "SELECT u.id::text, u.status, u.created_at, ph.phone_normalized, ph.phone_display
+            FROM users u
+            LEFT JOIN user_phone_identities ph ON ph.user_id = u.id
+            WHERE u.id = '${TARGET_USER_ID}'::uuid;"
+
+          echo "=== before: subscription_state / entitlements / webhooks ==="
+          psql_exec -c "SELECT user_id::text, entitlement_id::text, provider_subscription_id,
+              subscription_status, plan_code, last_event_created_at, synchronized_at
+            FROM payment_service_subscription_state
+            WHERE user_id = '${TARGET_USER_ID}'::uuid;"
+          psql_exec -c "SELECT id::text, status, starts_at, ends_at, plan_version_id::text, created_at
+            FROM entitlements
+            WHERE user_id = '${TARGET_USER_ID}'::uuid
+            ORDER BY created_at DESC
+            LIMIT 10;"
+          psql_exec -c "SELECT event_type, processing_status, error_code, event_created_at, processed_at
+            FROM payment_service_webhook_events
+            WHERE user_id = '${TARGET_USER_ID}'::uuid
+            ORDER BY event_created_at DESC
+            LIMIT 20;"
+
+          COOKIE_NAME="${SESSION_COOKIE_NAME:-skillup_session}"
+          SESSION_TOKEN="$(openssl rand -hex 32)"
+          TOKEN_DIGEST="$(
+            SESSION_SECRET="${SESSION_SECRET:?SESSION_SECRET missing}" \
+            SESSION_TOKEN="$SESSION_TOKEN" \
+            python3 - <<'PY'
+          import hashlib, hmac, os
+          secret = os.environ["SESSION_SECRET"]
+          token = os.environ["SESSION_TOKEN"]
+          print(hmac.new(secret.encode(), f"session:{token}".encode(), hashlib.sha256).hexdigest())
+          PY
+          )"
+
+          echo "=== mint ephemeral auth session ==="
+          psql_exec -c "INSERT INTO auth_sessions
+              (user_id, token_digest, expires_at, idle_expires_at, last_seen_at, created_at)
+            VALUES (
+              '${TARGET_USER_ID}'::uuid,
+              '${TOKEN_DIGEST}',
+              now() + interval '15 minutes',
+              now() + interval '15 minutes',
+              now(),
+              now()
+            );"
+
+          echo "=== GET /api/v1/billing/status (authoritative reconcile) ==="
+          http_code="$(
+            curl --silent --show-error --output /tmp/skillup-billing-status.json \
+              --write-out '%{http_code}' \
+              --header "Cookie: ${COOKIE_NAME}=${SESSION_TOKEN}" \
+              --header 'Accept: application/json' \
+              http://127.0.0.1:3020/api/v1/billing/status || true
+          )"
+          echo "http_code=${http_code}"
+          python3 - <<'PY'
+          import json
+          try:
+            with open("/tmp/skillup-billing-status.json", "r", encoding="utf-8") as fh:
+              raw = fh.read()
+            try:
+              print(json.dumps(json.loads(raw), indent=2)[:8000])
+            except Exception:
+              print(raw[:8000])
+          except FileNotFoundError:
+            print("[no response body]")
+          PY
+
+          echo "=== after: subscription_state / entitlements ==="
+          psql_exec -c "SELECT user_id::text, entitlement_id::text, provider_subscription_id,
+              subscription_status, plan_code, last_event_created_at, synchronized_at
+            FROM payment_service_subscription_state
+            WHERE user_id = '${TARGET_USER_ID}'::uuid;"
+          psql_exec -c "SELECT id::text, status, starts_at, ends_at, plan_version_id::text, created_at
+            FROM entitlements
+            WHERE user_id = '${TARGET_USER_ID}'::uuid
+            ORDER BY created_at DESC
+            LIMIT 10;"
+          psql_exec -c "SELECT e.id::text, e.status, c.code AS plan_code
+            FROM entitlements e
+            LEFT JOIN commercial_plan_versions v ON v.id = e.plan_version_id
+            LEFT JOIN commercial_plans c ON c.id = v.plan_id
+            WHERE e.user_id = '${TARGET_USER_ID}'::uuid
+            ORDER BY e.created_at DESC
+            LIMIT 10;"
+
+          echo "=== revoke ephemeral session ==="
+          psql_exec -c "UPDATE auth_sessions
+            SET revoked_at = coalesce(revoked_at, now())
+            WHERE token_digest = '${TOKEN_DIGEST}';"
+
+          if [ "$http_code" != "200" ]; then
+            echo "billing/status failed with HTTP ${http_code}" >&2
+            exit 1
+          fi
+          REMOTE
+
+          rm -f "$key_file" "$known_hosts_file"
