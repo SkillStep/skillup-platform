@@ -35,15 +35,17 @@ export type TransitionDecision =
   | { action: "start"; versionId: string }
   | { action: "deny"; reason: "access" | "ownership" | "version" | "session" | "withdrawn" };
 
-export function decideVersionTransition(input: Readonly<{
-  authenticatedUserId: string;
-  canonicalLevelId: string;
-  locale: "en" | "ur";
-  now: Date;
-  currentAccessAllowed: boolean;
-  selectedPublishedVersion: VersionCandidate | null;
-  pinned: Readonly<{ session: PinnedSession; version: VersionCandidate }> | null;
-}>): TransitionDecision {
+export function decideVersionTransition(
+  input: Readonly<{
+    authenticatedUserId: string;
+    canonicalLevelId: string;
+    locale: "en" | "ur";
+    now: Date;
+    currentAccessAllowed: boolean;
+    selectedPublishedVersion: VersionCandidate | null;
+    pinned: Readonly<{ session: PinnedSession; version: VersionCandidate }> | null;
+  }>,
+): TransitionDecision {
   if (!input.currentAccessAllowed) return { action: "deny", reason: "access" };
   const valid = (version: VersionCandidate) =>
     version.canonicalLevelId === input.canonicalLevelId &&
@@ -88,12 +90,14 @@ export function decideVersionTransition(input: Readonly<{
  * An independently approved mapping may show equivalent prior learning, but cannot create
  * a new completion or certificate by itself. No V1 data mutations occur here.
  */
-export function describeHistoricalCredit(input: Readonly<{
-  oldVersionId: string;
-  newVersionId: string;
-  completed: boolean;
-  equivalentMappingApproved: boolean;
-}>) {
+export function describeHistoricalCredit(
+  input: Readonly<{
+    oldVersionId: string;
+    newVersionId: string;
+    completed: boolean;
+    equivalentMappingApproved: boolean;
+  }>,
+) {
   return {
     historicalCompletion: input.completed,
     displayEquivalentPriorLearning:

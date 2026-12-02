@@ -48,9 +48,10 @@ describe("V2 version transition policy", () => {
       action: "deny",
       reason: "access",
     });
-    expect(
-      decideVersionTransition({ ...input, now: new Date(session.expiresAt) }),
-    ).toEqual({ action: "deny", reason: "session" });
+    expect(decideVersionTransition({ ...input, now: new Date(session.expiresAt) })).toEqual({
+      action: "deny",
+      reason: "session",
+    });
     expect(
       decideVersionTransition({
         ...input,
@@ -64,9 +65,10 @@ describe("V2 version transition policy", () => {
       action: "deny",
       reason: "ownership",
     });
-    expect(
-      decideVersionTransition({ ...input, pinned: { session, version: current } }),
-    ).toEqual({ action: "deny", reason: "version" });
+    expect(decideVersionTransition({ ...input, pinned: { session, version: current } })).toEqual({
+      action: "deny",
+      reason: "version",
+    });
   });
 
   it("never starts a new session on superseded or withdrawn content", () => {
