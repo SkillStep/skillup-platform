@@ -178,9 +178,10 @@ jobs:
           DELETE FROM payment_service_subscription_state
            WHERE user_id IN (SELECT id FROM tmp_purge_users);
 
-          -- Premium reporting / membership (RESTRICT + self-FK)
+          -- Premium reporting / membership (RESTRICT + self-FK).
+          -- Do not null source_order_id: membership_periods_origin_source rejects paid+null order.
           UPDATE membership_periods
-             SET previous_period_id = NULL, source_order_id = NULL
+             SET previous_period_id = NULL
            WHERE user_id IN (SELECT id FROM tmp_purge_users);
           DELETE FROM membership_periods
            WHERE user_id IN (SELECT id FROM tmp_purge_users);
