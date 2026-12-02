@@ -1,17 +1,37 @@
 import type { ApiConfig } from "./config.js";
 import type { ExternalPaymentClient, ExternalPaymentPlan } from "./external-payment-client.js";
 
+export type LocalPaymentPlanCode = "premium-monthly" | "premium-yearly";
+
 export type LaunchPaymentPlan = Readonly<{
-  localCode: "premium-monthly" | "premium-yearly";
+  localCode: LocalPaymentPlanCode;
   external: ExternalPaymentPlan;
 }>;
+
+/**
+ * Digisphere Skill up catalog uses `monthly` / `yearly`. SkillUp commercial catalog
+ * uses `premium-monthly` / `premium-yearly`. Never send commercial codes upstream —
+ * including when PAYMENT_SERVICE_*_PLAN_CODE is mis-set to the commercial code.
+ */
+export function digispherePlanCodeForLocal(
+  config: ApiConfig,
+  localCode: LocalPaymentPlanCode,
+): string {
+  const configured =
+    localCode === "premium-yearly"
+      ? (config.PAYMENT_SERVICE_YEARLY_PLAN_CODE ?? "yearly")
+      : (config.PAYMENT_SERVICE_MONTHLY_PLAN_CODE ?? "monthly");
+  if (configured === "premium-monthly") return "monthly";
+  if (configured === "premium-yearly") return "yearly";
+  return configured;
+}
 
 export function launchPaymentServicePlans(config: ApiConfig): readonly LaunchPaymentPlan[] {
   return [
     {
       localCode: "premium-monthly",
       external: {
-        code: config.PAYMENT_SERVICE_MONTHLY_PLAN_CODE ?? "monthly",
+        code: digispherePlanCodeForLocal(config, "premium-monthly"),
         interval: "monthly",
         fullAmountMinor: 99_000,
         // Digisphere step-charge (Elite Value / partial wallet debit) for monthly.
@@ -24,7 +44,7 @@ export function launchPaymentServicePlans(config: ApiConfig): readonly LaunchPay
     {
       localCode: "premium-yearly",
       external: {
-        code: config.PAYMENT_SERVICE_YEARLY_PLAN_CODE ?? "yearly",
+        code: digispherePlanCodeForLocal(config, "premium-yearly"),
         interval: "yearly",
         fullAmountMinor: 499_900,
         stepAmountMinor: 499_900,

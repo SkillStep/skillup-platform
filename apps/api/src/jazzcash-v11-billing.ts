@@ -12,6 +12,7 @@ import {
   type ExternalWalletLink,
 } from "./external-payment-client.js";
 import { type ApiConfig, isJazzCashV11CheckoutEnabled } from "./config.js";
+import { digispherePlanCodeForLocal } from "./payment-service-plan-catalog.js";
 import { acknowledgeExternalWalletReturn, type ForwardedIpn } from "./jazzcash-ipn-forward.js";
 import {
   createJazzCashV11Client,
@@ -814,13 +815,18 @@ export function registerJazzCashV11BillingRoutes(
     );
 
     if (options.config.FEATURE_PAYMENT_SERVICE_ENABLED) {
-      const paymentPlanCode =
-        body.planCode === "premium-yearly"
-          ? (options.config.PAYMENT_SERVICE_YEARLY_PLAN_CODE ?? "yearly")
-          : (options.config.PAYMENT_SERVICE_MONTHLY_PLAN_CODE ?? "monthly");
+      const paymentPlanCode = digispherePlanCodeForLocal(options.config, body.planCode);
       const appReturnUrl =
         options.config.PAYMENT_SERVICE_APP_RETURN_URL ??
         new URL("/en/account?billingReturn=1", options.config.PUBLIC_APP_URL).toString();
+      request.log.info(
+        {
+          localPlanCode: body.planCode,
+          digispherePlanCode: paymentPlanCode,
+          paymentServiceBaseUrl: options.config.PAYMENT_SERVICE_BASE_URL,
+        },
+        "Mapping SkillUp commercial plan to Digisphere planCode for wallet link",
+      );
       try {
         const client = createExternalPaymentClient(options.config);
         let linked: ExternalWalletLink;
