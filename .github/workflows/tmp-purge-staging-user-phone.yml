@@ -266,9 +266,12 @@ jobs:
           END
           \$\$;
 
-          -- Finally delete users (CASCADE cleans most learner tables)
+          -- Finally delete users (CASCADE cleans most learner tables).
+          -- Bypass append-only triggers on points/streak/badge/analytics ledgers.
+          SET LOCAL session_replication_role = replica;
           DELETE FROM users
            WHERE id IN (SELECT id FROM tmp_purge_users);
+          SET LOCAL session_replication_role = origin;
 
           COMMIT;
           SQL
