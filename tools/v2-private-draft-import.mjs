@@ -116,6 +116,71 @@ export function prepareV2DraftImport(directory, mappings) {
   return plan;
 }
 
+/** Transaction-scoped persistence; caller owns transaction and environment authorization. */
+export async function persistV2Drafts(client, plan, canonicalTargets = null) {
+  for (const draft of plan) {
+    const canonicalId = canonicalTargets?.get(draft.courseSlug) ?? null;
+    const target = await client.query(
+      `select mv.id from learning_module_versions mv
+        join learning_modules m on m.id = mv.module_id
+        join learning_paths p on p.id = m.learning_path_id
+        join skills s on s.id = p.skill_id
+        where mv.id = $1 and s.slug = $2 and mv.locale = 'en'
+          and (($4::uuid is null and m.slug = $3) or m.id = $4)`,
+      [draft.moduleVersionId, draft.courseSlug, draft.moduleSlug, canonicalId],
+    );
+    if (target.rows.length !== 1) fail();
+    // Never overwrite or silently reuse an existing draft or approved version.
+    await client.query(
+      `insert into v2_module_assessment_versions
+        (id, module_version_id, version, policy_version, max_points, state, content_digest)
+        values ($1, $2, $3, 'proposed-v2', 150, 'draft', $4)`,
+      [draft.assessmentId, draft.moduleVersionId, draft.version, draft.contentDigest],
+    );
+    for (const item of draft.items) {
+      await client.query(
+        `insert into v2_assessment_items
+          (id, assessment_version_id, ordinal, response_type, max_points, public_payload)
+          values ($1, $2, $3, $4, $5, $6::jsonb)`,
+        [
+          item.itemId,
+          draft.assessmentId,
+          item.ordinal,
+          item.publicPayload.type,
+          item.publicPayload.points,
+          JSON.stringify(item.publicPayload),
+        ],
+      );
+      await client.query(
+        `insert into v2_assessment_item_evaluators(item_id, evaluator_version, private_evaluation)
+          values ($1, $2, $3::jsonb)`,
+        [item.itemId, draft.evaluatorVersion, JSON.stringify(item.privateEvaluation)],
+      );
+    }
+  }
+  const evidence = await client.query(
+    `select count(distinct a.id)::int as modules, count(i.id)::int as items,
+      count(e.item_id)::int as evaluators,
+      count(i.id) filter (where a.state <> 'draft' or i.public_payload ? 'privateEvaluation'
+        or i.public_payload ? 'correctOptionKeys')::int as violations
+      from v2_module_assessment_versions a
+      join v2_assessment_items i on i.assessment_version_id = a.id
+      left join v2_assessment_item_evaluators e on e.item_id = i.id
+      where a.id = any($1::uuid[])`,
+    [plan.map((draft) => draft.assessmentId)],
+  );
+  const counts = evidence.rows[0];
+  if (
+    counts?.modules !== 2 ||
+    counts.items !== 24 ||
+    counts.evaluators !== 24 ||
+    counts.violations !== 0
+  ) {
+    fail();
+  }
+
+}
+
 /** CI-only rollback rehearsal. No live apply path, freeze, grants or publication. */
 export async function rehearseV2DraftImport(client, directory, mappings) {
   if (process.env.APP_ENV !== "test" || process.env.CI !== "true") fail();
@@ -124,64 +189,7 @@ export async function rehearseV2DraftImport(client, directory, mappings) {
   if (database.rows[0]?.name !== "skillup_v2_ci") fail();
   await client.query("begin isolation level serializable");
   try {
-    for (const draft of plan) {
-      const target = await client.query(
-        `select mv.id from learning_module_versions mv
-          join learning_modules m on m.id = mv.module_id
-          join learning_paths p on p.id = m.learning_path_id
-          join skills s on s.id = p.skill_id
-          where mv.id = $1 and s.slug = $2 and m.slug = $3 and mv.locale = 'en'`,
-        [draft.moduleVersionId, draft.courseSlug, draft.moduleSlug],
-      );
-      if (target.rows.length !== 1) fail();
-      // Never overwrite or silently reuse an existing draft or approved version.
-      await client.query(
-        `insert into v2_module_assessment_versions
-          (id, module_version_id, version, policy_version, max_points, state, content_digest)
-          values ($1, $2, $3, 'proposed-v2', 150, 'draft', $4)`,
-        [draft.assessmentId, draft.moduleVersionId, draft.version, draft.contentDigest],
-      );
-      for (const item of draft.items) {
-        await client.query(
-          `insert into v2_assessment_items
-            (id, assessment_version_id, ordinal, response_type, max_points, public_payload)
-            values ($1, $2, $3, $4, $5, $6::jsonb)`,
-          [
-            item.itemId,
-            draft.assessmentId,
-            item.ordinal,
-            item.publicPayload.type,
-            item.publicPayload.points,
-            JSON.stringify(item.publicPayload),
-          ],
-        );
-        await client.query(
-          `insert into v2_assessment_item_evaluators(item_id, evaluator_version, private_evaluation)
-            values ($1, $2, $3::jsonb)`,
-          [item.itemId, draft.evaluatorVersion, JSON.stringify(item.privateEvaluation)],
-        );
-      }
-    }
-    const evidence = await client.query(
-      `select count(distinct a.id)::int as modules, count(i.id)::int as items,
-        count(e.item_id)::int as evaluators,
-        count(i.id) filter (where a.state <> 'draft' or i.public_payload ? 'privateEvaluation'
-          or i.public_payload ? 'correctOptionKeys')::int as violations
-        from v2_module_assessment_versions a
-        join v2_assessment_items i on i.assessment_version_id = a.id
-        left join v2_assessment_item_evaluators e on e.item_id = i.id
-        where a.id = any($1::uuid[])`,
-      [plan.map((draft) => draft.assessmentId)],
-    );
-    const counts = evidence.rows[0];
-    if (
-      counts?.modules !== 2 ||
-      counts.items !== 24 ||
-      counts.evaluators !== 24 ||
-      counts.violations !== 0
-    ) {
-      fail();
-    }
+    await persistV2Drafts(client, plan);
     return { modules: plan.length, items: 24, publicationAllowed: false, rolledBack: true };
   } catch {
     fail();

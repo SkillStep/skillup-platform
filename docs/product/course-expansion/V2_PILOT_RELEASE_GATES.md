@@ -84,3 +84,17 @@ The release handoff is ready for independent review. No additional discretionary
 The registered additive migration 0036 installs the previously rehearsed V2 relations and functions; no seed, approval, release, grant or role assignment is performed. The CI check compares registered SQL byte-for-byte with the reviewed candidate files and runs the rollback smoke against the migrated database. Both runtime flags default off, and production activation is rejected. Staging may explicitly enable FEATURE_V2_ASSESSMENT_PILOT and separately FEATURE_V2_PILOT_ADMIN. Staging learner route: /en/assessment-pilot/<canonical-module-uuid>; reviewer route: /en/assessment-pilot/review. The API enforces existing session authentication, explicit paid cohort and independent frozen release approvals. The administrative API uses existing roles and atomic audits. No V2 worker or provider is mounted; written jobs enter manual review without a claim. The existing V1 routes, billing, progress and certificates remain unchanged.
 
 Deployment must use the protected Staging Deploy workflow on the exact reviewed green candidate branch. Verify the actual database and backup/restore evidence, and use the real private bank digests and canonical published module mappings; do not grant access or publish content before actual independent approvals. No deployment has been executed by this commit.
+
+### Protected staging import
+
+Live public catalogue inspection confirmed staging SHA 69f0301505be83bff5ee5fc0ba36cc3c1b571201 and the two target modules: Digital Marketing → Measurement and Improvement (94ac9fee-1a34-4c65-8d7c-ac6f869e9631), Interview → Use Evidence in Interview Answers (aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3). Their source draft slugs differ, so resolve the current published module version by canonical ID, course and title. Topic alignment requires actual editorial review.
+
+After both CI workflows pass, manually dispatch the protected Staging Deploy workflow on integration/v2-assessment-20261202. Do not merge to main or deploy production. Verify staging DB identity and recoverable backup independently. With the locked workspace dependencies, set APP_ENV=staging, V2_STAGING_DATABASE_URL, V2_STAGING_EXPECTED_DB_HOST, V2_STAGING_EXPECTED_DATABASE, V2_STAGING_EXPECTED_RELEASE_SHA, AIFS_V2_PRIVATE_PILOT_ROOT, and V2_MARKETING_PRIVATE_SHA256 / V2_INTERVIEW_PRIVATE_SHA256 from the protected preflight manifest. Run from packages/database:
+
+```sh
+pnpm exec node --import tsx ../../tools/v2-staging-pilot-import.mjs --dry-run
+```
+
+After the rollback rehearsal, set V2_STAGING_IMPORT_CONFIRM=IMPORT_DRAFTS_ONLY and rerun with --apply. This creates two frozen assessment candidates, not editorial approvals, publication, or cohort grants. Reject duplicate imported digests. Genuine independent approvals and controlled grants remain necessary before learner UAT. Never use production credentials. No live staging mutation executed yet.
+
+Run 46884473206 passed registered migration, private import rehearsal and manual-grading integration before one formatting diagnostic. This change corrects that diagnostic and adds the protected importer and rollback coverage; fresh CI required.

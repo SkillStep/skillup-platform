@@ -62,7 +62,8 @@ try {
     new URL("../../drizzle/0036_v2_assessment_pilot.sql", import.meta.url),
     "utf8",
   );
-  if (reviewedSql !== registeredSql) throw new Error("Registered migration differs from reviewed SQL");
+  if (reviewedSql !== registeredSql)
+    throw new Error("Registered migration differs from reviewed SQL");
   // The clone already contains the migrated, seeded legacy baseline and the additive schema.
   await migrate(client.db, { migrationsFolder });
   await migrate(client.db, { migrationsFolder });

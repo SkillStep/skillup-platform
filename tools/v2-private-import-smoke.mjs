@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createDatabaseClient } from "../packages/database/src/index.ts";
-import { rehearseV2DraftImport } from "./v2-private-draft-import.mjs";
+import {
+  persistV2Drafts,
+  prepareV2DraftImport,
+  rehearseV2DraftImport,
+} from "./v2-private-draft-import.mjs";
 import { writeSyntheticPilot } from "./v2-private-pilot-fixture.mjs";
 import { validateV2PrivatePilot } from "./validate-v2-private-pilot.mjs";
 
@@ -81,6 +85,37 @@ try {
     });
   }
   const baseline = await counts();
+  const canonicalTargets = new Map();
+  for (const entry of mappings) {
+    const target = await client.query(
+      "select module_id from learning_module_versions where id = $1",
+      [entry.moduleVersionId],
+    );
+    canonicalTargets.set(entry.courseSlug, target.rows[0].module_id);
+  }
+  await client.query("begin isolation level serializable");
+  try {
+    const plan = prepareV2DraftImport(root, mappings);
+    await persistV2Drafts(client, plan, canonicalTargets);
+    for (const draft of plan) {
+      await client.query(
+        "update v2_module_assessment_versions set state = 'frozen' where id = $1",
+        [draft.assessmentId],
+      );
+    }
+    const frozen = await client.query(
+      "select count(*)::int as total from v2_module_assessment_versions where state = 'frozen'",
+    );
+    assert.equal(frozen.rows[0].total, 2);
+    const during = await counts();
+    assert.equal(during.versions, baseline.versions + 2);
+    assert.equal(during.items, baseline.items + 24);
+    assert.equal(during.releases, baseline.releases);
+    assert.equal(during.grants, baseline.grants);
+  } finally {
+    await client.query("rollback");
+  }
+  assert.deepEqual(await counts(), baseline);
   for (let i = 0; i < 2; i++) {
     assert.deepEqual(await rehearseV2DraftImport(client, root, mappings), {
       modules: 2,
