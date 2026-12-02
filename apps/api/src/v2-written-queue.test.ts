@@ -26,7 +26,9 @@ describe("V2 written queue transport service", () => {
       .mockResolvedValueOnce({ rows: [{ state: "exhausted" }] });
     const service = createV2WrittenQueueService({ pool: { query } as never, enabled: true });
     await expect(service.claim(120)).resolves.toEqual(fixture);
-    await expect(service.complete(id, { leaseToken: id, scores: [1, 2, 3, 4, 5] })).resolves.toEqual({
+    await expect(
+      service.complete(id, { leaseToken: id, scores: [1, 2, 3, 4, 5] }),
+    ).resolves.toEqual({
       attemptId: id,
       state: "review",
     });
