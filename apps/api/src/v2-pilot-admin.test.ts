@@ -34,7 +34,12 @@ describe("V2 pilot administration", () => {
   });
 
   it("rolls back denied administrative identity", async () => {
-    const query = vi.fn().mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [] });
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({});
     const release = vi.fn();
     const service = createV2PilotAdminService({
       pool: { connect: async () => ({ query, release }) } as never,
@@ -51,7 +56,12 @@ describe("V2 pilot administration", () => {
   });
 
   it("checks security administrator authority for emergency withdrawal", async () => {
-    const query = vi.fn().mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [] });
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({});
     const release = vi.fn();
     const service = createV2PilotAdminService({
       pool: { connect: async () => ({ query, release }) } as never,
@@ -63,6 +73,9 @@ describe("V2 pilot administration", () => {
     ).rejects.toMatchObject({ statusCode: 404 });
     expect(query.mock.calls[1]?.[1]).toEqual([id, "security_admin"]);
     expect(query.mock.calls[2]).toEqual(["rollback"]);
+    expect(query.mock.calls[3]?.[0]).toContain("'denied'");
+    expect(query).toHaveBeenCalledTimes(4);
+    expect(release).toHaveBeenCalledOnce();
   });
 
   it("rolls back withdrawal if atomic audit persistence fails", async () => {
@@ -73,7 +86,8 @@ describe("V2 pilot administration", () => {
       .mockResolvedValueOnce({ rowCount: 1 })
       .mockResolvedValueOnce({ rowCount: 1 })
       .mockResolvedValueOnce({ rowCount: 1 })
-      .mockRejectedValueOnce(new Error("Synthetic private failure"));
+      .mockRejectedValueOnce(new Error("Synthetic private failure"))
+      .mockResolvedValueOnce({});
     const release = vi.fn();
     const service = createV2PilotAdminService({
       pool: { connect: async () => ({ query, release }) } as never,
