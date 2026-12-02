@@ -73,7 +73,7 @@ function sessionFixture() {
       ...(ordinal < 10
         ? {
             type: "choice",
-            options: ["a", "b", "c", "d"].map((key) => ({ id: key, label: "Option " + key })),
+            options: ["a", "b", "c", "d"].map((key) => ({ id: key, label: `Option ${key}` })),
             selectionLimit: 1,
           }
         : ordinal === 10
@@ -156,14 +156,16 @@ async function reviewer(page) {
       await route.fulfill({ json: request.url().endsWith(id) ? detail : [job] });
     }
   });
-  await page.goto(origin + "/review");
+  await page.goto(`${origin}/review`);
   await page.getByRole("button", { name: "Reload review queue" }).click();
   await page.getByRole("button", { name: /Advisory review/ }).click();
   await expect(page.getByText(detail.response)).toBeVisible();
   const submit = page.getByRole("button", { name: "Confirm final settlement" });
   await expect(submit).toBeDisabled();
   for (const key of criteria) {
-    await page.getByLabel(key.replaceAll("_", " "), { exact: true }).selectOption("4");
+    const field = page.getByRole("combobox", { name: key.replaceAll("_", " "), exact: true });
+    await expect(field).toBeVisible();
+    await field.selectOption("4");
   }
   await expect(submit).toBeDisabled();
   await page.getByRole("checkbox", { name: /independently reviewed/ }).check();

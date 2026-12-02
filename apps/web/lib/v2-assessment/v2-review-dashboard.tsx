@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import {
   type ReviewDetail,
@@ -24,6 +24,7 @@ export function V2ReviewerDashboard() {
   const retry = useRef(false);
   const service = createReviewTransport();
   const total = reviewTotal(scores);
+  const fieldPrefix = useId();
 
   function clearDetail() {
     setDetail(null);
@@ -113,29 +114,28 @@ export function V2ReviewerDashboard() {
             <legend>Independent rubric assessment</legend>
             {reviewCriteria.map((key) => (
               <div key={key}>
-                <label>
-                  {key.replaceAll("_", " ")}
-                  <select
-                    value={scores[key] ?? ""}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setConfirmed(false);
-                      setScores((previous) => {
-                        const next = { ...previous };
-                        if (value === "") delete next[key];
-                        else next[key] = Number(value);
-                        return next;
-                      });
-                    }}
-                  >
-                    <option value="">Choose a score</option>
-                    {[0, 1, 2, 3, 4, 5].map((score) => (
-                      <option key={score} value={score}>
-                        {score}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <label htmlFor={`${fieldPrefix}-${key}`}>{key.replaceAll("_", " ")}</label>
+                <select
+                  id={`${fieldPrefix}-${key}`}
+                  value={scores[key] ?? ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setConfirmed(false);
+                    setScores((previous) => {
+                      const next = { ...previous };
+                      if (value === "") delete next[key];
+                      else next[key] = Number(value);
+                      return next;
+                    });
+                  }}
+                >
+                  <option value="">Choose a score</option>
+                  {[0, 1, 2, 3, 4, 5].map((score) => (
+                    <option key={score} value={score}>
+                      {score}
+                    </option>
+                  ))}
+                </select>
                 <ul>
                   {detail.anchors[key].map((anchor) => (
                     <li key={anchor}>{anchor}</li>
