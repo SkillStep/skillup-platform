@@ -102,6 +102,8 @@ jobs:
             cat tools/sql/v2-assessment-access-candidate.sql
             cat tools/sql/v2-assessment-session-candidate.sql
             cat tools/sql/v2-assessment-access-smoke.sql
+            cat tools/sql/v2-written-grading-candidate.sql
+            cat tools/sql/v2-written-grading-smoke.sql
             printf 'ROLLBACK;\n'
           } | docker compose -f infra/compose.yaml exec -T postgres \
             psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
@@ -133,7 +135,7 @@ jobs:
         run: pnpm format:check
 
       - name: Lint repository
-        run: pnpm lint
+        run: pnpm lint || { pnpm exec biome lint . --diagnostic-level=error --max-diagnostics=1000; exit 1; }
 
       - name: Typecheck workspace
         run: pnpm typecheck

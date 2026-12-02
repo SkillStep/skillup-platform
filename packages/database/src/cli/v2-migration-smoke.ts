@@ -62,9 +62,10 @@ try {
   );
   const access = await readFile(new URL("v2-assessment-access-candidate.sql", candidate), "utf8");
   const session = await readFile(new URL("v2-assessment-session-candidate.sql", candidate), "utf8");
+  const grading = await readFile(new URL("v2-written-grading-candidate.sql", candidate), "utf8");
   await writeFile(
     join(migrationsFolder, tag + ".sql"),
-    [ddl, submission, access, session].join("\n--> statement-breakpoint\n"),
+    [ddl, submission, access, session, grading].join("\n--> statement-breakpoint\n"),
   );
   await writeFile(journalPath, JSON.stringify(journal));
 
