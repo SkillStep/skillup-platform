@@ -32,7 +32,8 @@ describe("V2 scoring, isolated from live V1", () => {
     expect(rubricPoints(scores)).toBe(18);
     expect(() => rubricPoints({ ...scores, clarity: 6 })).toThrow();
     expect(() => rubricPoints({ ...scores, clarity: 2.5 })).toThrow();
-    expect(() => rubricPoints({ ...scores, extra: 1 })).toThrow();
+    const extraScores = { ...scores, extra: 1 };
+    expect(() => rubricPoints(extraScores)).toThrow();
   });
   it("never sums partial retry marks and preserves first/latest/best", () => {
     const items = [{ itemVersionId: "x", maxPoints: 25 }] as const;
@@ -41,7 +42,7 @@ describe("V2 scoring, isolated from live V1", () => {
       { id: "b", itemVersionId: "x", ordinal: 2, status: "settled", points: 18 },
     ]);
     expect(result.earned).toBe(18);
-    expect(result.credits.x).toEqual({ first: 12, latest: 18, best: 18 });
+    expect(result.credits["x"]).toEqual({ first: 12, latest: 18, best: 18 });
     expect(result.passed).toBe(true);
   });
   it("keeps pending evaluation separate from zero and rejects duplicate attempts", () => {
