@@ -198,7 +198,11 @@ export function createV2SubmissionService(
 }
 
 type SubmissionService = {
-  submit(actorId: string, sessionId: string, input: Submission): Promise<z.infer<typeof receiptSchema>>;
+  submit(
+    actorId: string,
+    sessionId: string,
+    input: Submission,
+  ): Promise<z.infer<typeof receiptSchema>>;
 };
 
 /** Explicit opt-in registration; not called by index.ts or buildApi. */

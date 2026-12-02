@@ -60,9 +60,10 @@ try {
     new URL("v2-assessment-submission-candidate.sql", candidate),
     "utf8",
   );
+  const access = await readFile(new URL("v2-assessment-access-candidate.sql", candidate), "utf8");
   await writeFile(
     join(migrationsFolder, tag + ".sql"),
-    ddl + "\n--> statement-breakpoint\n" + submission,
+    [ddl, submission, access].join("\n--> statement-breakpoint\n"),
   );
   await writeFile(journalPath, JSON.stringify(journal));
 
