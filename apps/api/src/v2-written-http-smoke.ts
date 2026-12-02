@@ -22,7 +22,10 @@ import {
   createV2WrittenReviewReadService,
   registerV2WrittenReviewReadRoutes,
 } from "./v2-written-review-read.js";
-import { createV2WrittenReviewService, registerV2WrittenReviewRoutes } from "./v2-written-review.js";
+import {
+  createV2WrittenReviewService,
+  registerV2WrittenReviewRoutes,
+} from "./v2-written-review.js";
 
 const url = new URL(process.env["DATABASE_URL"] ?? "");
 if (
