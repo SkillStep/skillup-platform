@@ -48,3 +48,7 @@ A restricted aggregate snapshot reports release/cohort/session counts, completed
 ## Calibration evidence intake
 
 An offline aggregate-only evaluator accepts a private JSON evidence pack through stdin. It validates exact keys, revision pins, unique case identifiers, two independent human scores with bounded agreement, review flags and score ranges. Missing predictions count as misses. The report includes a SHA-256 digest of the supplied pack and aggregate metrics only. It does not call a provider or authorize deployment; an independently approved, representative gold set and verified model output provenance are still required.
+
+## Pilot administration candidate
+
+Test-only administration commands cover subject/accessibility attestation, publication using existing approval rows, time-bounded learner/reviewer grants, irreversible revocation and withdrawal. Actor identity comes from the authenticated session; active roles and the original publisher are verified in a serializable transaction. Successful changes and privileged audit evidence are atomic. A 30-day grant ceiling is provisional. No real role, grant, publication, or route is enabled. A production administrative workflow, denied-action audit, emergency security-admin withdrawal and renewal policy require independent review before activation.

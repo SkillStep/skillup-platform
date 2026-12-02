@@ -4,6 +4,7 @@ import { buildApi } from "./app.js";
 import type { AuthService } from "./auth.js";
 import type { ApiConfig } from "./config.js";
 import { registerV2SubmissionRoutes } from "./v2-assessment-submission.js";
+import { registerV2PilotAdminRoutes } from "./v2-pilot-admin.js";
 import { registerV2WrittenQueueRoutes } from "./v2-written-queue.js";
 import { registerV2WrittenReviewRoutes } from "./v2-written-review.js";
 
@@ -673,5 +674,68 @@ describe("V2 synthetic worker HTTP boundary", () => {
     });
     expect(response.statusCode).toBe(400);
     expect(service.complete).not.toHaveBeenCalled();
+  });
+});
+
+describe("V2 pilot administration HTTP boundary", () => {
+  const url = `/v1/admin/assessments/v2/${learner.id}/commands`;
+  const headers = {
+    origin: "https://skillup.example",
+    cookie: "skillup_session=test-session-token",
+  };
+  const payload = { action: "withdraw" };
+
+  it("is unregistered by default and rejects unsafe environments", async () => {
+    const app = createTestApi();
+    const apply = vi.fn();
+    registerV2PilotAdminRoutes(app, {
+      config: testConfig,
+      authService: createAuthService(),
+      service: { apply },
+    });
+    expect((await app.inject({ method: "POST", url, headers, payload })).statusCode).toBe(404);
+    expect(() =>
+      registerV2PilotAdminRoutes(app, {
+        enabled: true,
+        config: { ...testConfig, APP_ENV: "production" },
+        authService: createAuthService(),
+        service: { apply },
+      }),
+    ).toThrow("Synthetic pilot administration only.");
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("requires authenticated identity and trusted origin, rejects forged authority", async () => {
+    const app = createTestApi();
+    const apply = vi.fn(async () => ({
+      assessmentVersionId: learner.id,
+      action: "withdraw" as const,
+      recorded: true,
+    }));
+    registerV2PilotAdminRoutes(app, {
+      enabled: true,
+      config: testConfig,
+      authService: createAuthService(),
+      service: { apply },
+    });
+    for (const deniedHeaders of [
+      { origin: headers.origin },
+      { cookie: headers.cookie },
+      { ...headers, origin: "https://foreign.example" },
+    ]) {
+      const result = await app.inject({ method: "POST", url, headers: deniedHeaders, payload });
+      expect([401, 403]).toContain(result.statusCode);
+    }
+    const forged = await app.inject({
+      method: "POST",
+      url,
+      headers,
+      payload: { ...payload, publisherId: learner.id },
+    });
+    expect(forged.statusCode).toBe(400);
+    expect(apply).not.toHaveBeenCalled();
+    const result = await app.inject({ method: "POST", url, headers, payload });
+    expect(result.statusCode).toBe(200);
+    expect(apply).toHaveBeenCalledWith(learner.id, learner.id, payload, expect.any(String));
   });
 });

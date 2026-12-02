@@ -11,6 +11,7 @@ import { Pool } from "pg";
 import { createV2SessionService } from "./v2-assessment-session.js";
 import { createV2SubmissionService } from "./v2-assessment-submission.js";
 import { verifyV2PilotAccess } from "./v2-pilot-access.js";
+import { createV2PilotAdminService } from "./v2-pilot-admin.js";
 import { createV2WrittenQueueService, registerV2WrittenQueueRoutes } from "./v2-written-queue.js";
 import { createV2WrittenReviewReadService } from "./v2-written-review-read.js";
 import { createV2WrittenReviewService } from "./v2-written-review.js";
@@ -44,14 +45,18 @@ try {
     session_id: string;
     actor_id: string;
     reviewer_id: string;
+    publisher_id: string;
+    version_id: string;
     module_id: string;
     locale: "en" | "ur";
   }>(
-    `select s.id as session_id, s.user_id as actor_id, g.reviewer_id, mv.module_id, mv.locale
+    `select s.id as session_id, s.user_id as actor_id, g.reviewer_id,
+      r.publisher_id, v.id as version_id, mv.module_id, mv.locale
       from v2_assessment_sessions s
       join v2_module_assessment_versions v on v.id = s.assessment_version_id
       join learning_module_versions mv on mv.id = v.module_version_id
       join v2_written_reviewer_grants g on g.assessment_version_id = v.id
+      join v2_assessment_pilot_releases r on r.assessment_version_id = v.id
       where v.version = 9902`,
   );
   assert.equal(target.rows.length, 1);
@@ -239,6 +244,35 @@ try {
     oldestPendingSeconds: 0,
     orphanWrittenAttempts: 0,
   });
+  stage = "audited pilot administration and access revocation";
+  const administration = createV2PilotAdminService({
+    pool,
+    enabled: true,
+    releaseSha: "synthetic-only",
+  });
+  await assert.rejects(
+    administration.apply(row.actor_id, row.version_id, { action: "withdraw" }, randomUUID()),
+    { statusCode: 404 },
+  );
+  const correlation = randomUUID();
+  await administration.apply(
+    row.publisher_id,
+    row.version_id,
+    { action: "revoke_learner", userId: row.actor_id },
+    correlation,
+  );
+  await assert.rejects(sessions.read(row.actor_id, row.session_id), { statusCode: 404 });
+  const audit = await pool.query(
+    "select action, result from privileged_audit_events where correlation_id = $1",
+    [correlation],
+  );
+  assert.deepEqual(audit.rows, [{ action: "v2.pilot.revoke_learner", result: "succeeded" }]);
+  await administration.apply(
+    row.publisher_id,
+    row.version_id,
+    { action: "withdraw" },
+    randomUUID(),
+  );
   const after = await pool.query(legacyCounts);
   assert.deepEqual(after.rows, before.rows);
   console.log("V2 learner, loopback worker and independent human settlement smoke passed.");
