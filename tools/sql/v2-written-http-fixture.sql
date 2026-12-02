@@ -21,9 +21,23 @@ declare
   kind text;
 begin
   if current_database() <> 'skillup_v2_ci' then raise exception 'Isolated clone required'; end if;
-  select id into strict module_version_fixture from learning_module_versions
-    where state = 'published' and reviewed_at is not null and published_at <= now() limit 1;
-  select id into strict actor from users limit 1;
+  select mv.id into module_version_fixture from learning_module_versions mv
+    join learning_modules m on m.id = mv.module_id
+    join learning_path_versions pv on pv.id = mv.learning_path_version_id
+    join learning_paths p on p.id = m.learning_path_id and p.id = pv.learning_path_id
+    join skills sk on sk.id = p.skill_id
+    where mv.state = 'published' and mv.reviewed_at is not null and mv.published_at <= now()
+      and pv.status = 'published' and pv.reviewed_at is not null and pv.published_at <= now()
+      and p.status = 'published' and sk.status = 'published'
+      and exists (select 1 from skill_versions sv where sv.skill_id = sk.id
+        and sv.locale = mv.locale and sv.status = 'published' and sv.reviewed_at is not null
+        and sv.published_at <= now())
+    order by mv.id limit 1;
+  if module_version_fixture is null then
+    raise exception 'Synthetic fixture requires a published catalogue module' using errcode = 'P2001';
+  end if;
+  -- Seeded clones may have no users; create every synthetic identity explicitly.
+  insert into users default values returning id into actor;
   insert into users default values returning id into stranger;
   insert into users default values returning id into reviewer_a;
   insert into users default values returning id into reviewer_b;
@@ -40,9 +54,12 @@ begin
       'points', case when i < 10 then 10 else 25 end
     );
     if kind = 'choice' then
-      definition := definition || jsonb_build_object('category', 'decision', 'selectionLimit', 1,
+      definition := definition || jsonb_build_object('category', case when i < 4 then 'decision' when i < 6 then 'evidence'
+          when i < 8 then 'multi_select' else 'diagnosis' end,
+        'selectionLimit', case when i between 6 and 7 then 2 else 1 end,
         'options', '[{"id":"a","label":"Option A"},{"id":"b","label":"Option B"},{"id":"c","label":"Option C"},{"id":"d","label":"Option D"}]'::jsonb);
-      evaluation := '{"correctOptionKeys":["a"]}'::jsonb;
+      evaluation := case when i between 6 and 7 then '{"correctOptionKeys":["a","b"]}'::jsonb
+        else '{"correctOptionKeys":["a"]}'::jsonb end;
     elsif kind = 'numeric' then
       definition := definition || '{"unit":"PKR"}'::jsonb;
       evaluation := '{"expected":"20","tolerance":"0.05","places":2,"unit":"PKR"}'::jsonb;
@@ -62,7 +79,10 @@ begin
   insert into v2_assessment_pilot_grants(assessment_version_id, user_id, expires_at)
     values (candidate, stranger, now() + interval '1 hour');
   if v2_has_pilot_access(stranger, candidate) then raise exception 'Unentitled access'; end if;
-  select id into strict plan_version from commercial_plan_versions where status = 'active' limit 1;
+  select id into plan_version from commercial_plan_versions where status = 'active' order by id limit 1;
+  if plan_version is null then
+    raise exception 'Synthetic fixture requires an active plan version' using errcode = 'P2002';
+  end if;
   insert into entitlements(user_id, plan_version_id, status, starts_at, ends_at)
     values (stranger, plan_version, 'active', now() - interval '1 hour', now() + interval '1 hour')
     returning id into entitlement_id;

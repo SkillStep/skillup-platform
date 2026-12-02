@@ -32,7 +32,12 @@ const run = promisify(execFile);
 
 let stage = "fixture setup";
 try {
-  const before = await pool.query("select count(*)::int as total from points_ledger");
+  const legacyCounts = `select
+    (select count(*)::int from challenge_attempts) as attempts,
+    (select count(*)::int from learner_level_progress) as progress,
+    (select count(*)::int from points_ledger) as points,
+    (select count(*)::int from skill_certificate_awards) as awards`;
+  const before = await pool.query(legacyCounts);
   const sql = await readFile(new URL("tools/sql/v2-written-http-fixture.sql", root), "utf8");
   await pool.query(sql);
   const target = await pool.query<{
@@ -151,7 +156,35 @@ try {
   assert.equal(settled.earned, 55);
   assert.equal(settled.pendingAttempts, 0);
   assert.equal(settled.complete, false);
-  const after = await pool.query("select count(*)::int as total from points_ledger");
+  stage = "learner full module completion";
+  for (const item of session.items.slice(1, 10)) {
+    if (item.type !== "choice") throw new Error("Unexpected synthetic item.");
+    const answer = { type: "choice", selected: item.selectionLimit === 2 ? ["a", "b"] : ["a"] };
+    const receipt = await submissions.submit(row.actor_id, row.session_id, {
+      itemId: item.itemId,
+      idempotencyKey: randomUUID(),
+      response: answer,
+    });
+    assert.equal(receipt.awardedPoints, 10);
+  }
+  const completed = await sessions.read(row.actor_id, row.session_id);
+  assert.equal(completed.maximum, 150);
+  assert.equal(completed.earned, 145);
+  assert.equal(completed.complete, true);
+  assert.equal(completed.passed, true);
+
+  stage = "best-credit retry and legacy isolation";
+  const retry = await submissions.submit(row.actor_id, row.session_id, {
+    itemId: choice.itemId,
+    idempotencyKey: randomUUID(),
+    response: { type: "choice", selected: ["b"] },
+  });
+  assert.equal(retry.awardedPoints, 0);
+  const best = await sessions.read(row.actor_id, row.session_id);
+  assert.equal(best.earned, 145);
+  assert.equal(best.passed, true);
+  assert.equal(best.items[0]?.attemptsUsed, 2);
+  const after = await pool.query(legacyCounts);
   assert.deepEqual(after.rows, before.rows);
   console.log("V2 learner, loopback worker and independent human settlement smoke passed.");
 } catch (error) {
