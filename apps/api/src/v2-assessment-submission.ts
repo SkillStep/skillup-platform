@@ -11,60 +11,110 @@ import { requireAuthenticatedLearner, requireTrustedRequestOrigin } from "./requ
 const uuid = z.string().uuid();
 const decimal = z.string().regex(/^-?\d{1,12}(?:\.\d{1,6})?$/);
 const responseSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("choice"), selected: z.array(z.string().min(1).max(128)).min(1).max(4) }).strict(),
+  z
+    .object({
+      type: z.literal("choice"),
+      selected: z.array(z.string().min(1).max(128)).min(1).max(4),
+    })
+    .strict(),
   z.object({ type: z.literal("numeric"), value: decimal, unit: z.string().max(32) }).strict(),
   z.object({ type: z.literal("written"), value: z.string().trim().min(1).max(10000) }).strict(),
 ]);
-const submissionSchema = z.object({ itemId: uuid, idempotencyKey: uuid, response: responseSchema }).strict();
+const submissionSchema = z
+  .object({ itemId: uuid, idempotencyKey: uuid, response: responseSchema })
+  .strict();
 type Submission = z.infer<typeof submissionSchema>;
-const receiptSchema = z.object({
-  attemptId: uuid,
-  status: z.enum(["settled", "pending"]),
-  awardedPoints: z.number().int().min(0).max(25).nullable(),
-  maxPoints: z.union([z.literal(10), z.literal(25)]),
-}).strict();
+const receiptSchema = z
+  .object({
+    attemptId: uuid,
+    status: z.enum(["settled", "pending"]),
+    awardedPoints: z.number().int().min(0).max(25).nullable(),
+    maxPoints: z.union([z.literal(10), z.literal(25)]),
+  })
+  .strict();
 
 class AssessmentError extends Error {
-  constructor(readonly statusCode: number, message: string) {
+  constructor(
+    readonly statusCode: number,
+    message: string,
+  ) {
     super(message);
   }
 }
 
 /** Private evaluator is read only inside the server transaction. Never return it. */
-export function evaluateV2Submission(publicPayload: unknown, privatePayload: unknown, response: unknown): number | null {
+export function evaluateV2Submission(
+  publicPayload: unknown,
+  privatePayload: unknown,
+  response: unknown,
+): number | null {
   const item = ModuleAssessmentItemV2Schema.parse(publicPayload);
   const answer = responseSchema.parse(response);
   if (item.type === "choice" && answer.type === "choice") {
-    const rule = z.object({ correctOptionKeys: z.array(z.string()).min(1).max(4) }).parse(privatePayload);
+    const rule = z
+      .object({ correctOptionKeys: z.array(z.string()).min(1).max(4) })
+      .parse(privatePayload);
     const available = item.options.map((option) => option.id);
-    if (new Set(answer.selected).size !== answer.selected.length ||
+    if (
+      new Set(answer.selected).size !== answer.selected.length ||
       answer.selected.length > item.selectionLimit ||
-      answer.selected.some((key) => !available.includes(key))) {
+      answer.selected.some((key) => !available.includes(key))
+    ) {
       throw new AssessmentError(400, "Invalid answer selection.");
     }
-    return exactChoiceScore(answer.selected, rule.correctOptionKeys, available, item.selectionLimit);
+    return exactChoiceScore(
+      answer.selected,
+      rule.correctOptionKeys,
+      available,
+      item.selectionLimit,
+    );
   }
   if (item.type === "numeric" && answer.type === "numeric") {
-    const rule = z.object({ expected: decimal, tolerance: decimal, unit: z.string().max(32), places: z.number().int().min(0).max(6) }).parse(privatePayload);
-    if (rule.unit !== item.unit || rule.tolerance.startsWith("-")) throw new Error("Invalid evaluator");
+    const rule = z
+      .object({
+        expected: decimal,
+        tolerance: decimal,
+        unit: z.string().max(32),
+        places: z.number().int().min(0).max(6),
+      })
+      .parse(privatePayload);
+    if (rule.unit !== item.unit || rule.tolerance.startsWith("-"))
+      throw new Error("Invalid evaluator");
     if ((answer.value.split(".")[1]?.length ?? 0) > rule.places) {
       throw new AssessmentError(400, "Too many decimal places.");
     }
     return numericMatches(answer, rule) ? 25 : 0;
   }
-  if (item.type === "written" && answer.type === "written" && answer.value.length <= item.maxLength) {
+  if (
+    item.type === "written" &&
+    answer.type === "written" &&
+    answer.value.length <= item.maxLength
+  ) {
     return null;
   }
   throw new AssessmentError(400, "Response does not match assessment item.");
 }
 
-type AccessVerifier = (client: PoolClient, actorId: string, assessmentVersionId: string) => Promise<boolean>;
-type ItemRow = { assessment_version_id: string; public_payload: unknown; private_evaluation: unknown; evaluator_version: string; max_points: number; response_type: string };
+type AccessVerifier = (
+  client: PoolClient,
+  actorId: string,
+  assessmentVersionId: string,
+) => Promise<boolean>;
+type ItemRow = {
+  assessment_version_id: string;
+  public_payload: unknown;
+  private_evaluation: unknown;
+  evaluator_version: string;
+  max_points: number;
+  response_type: string;
+};
 type AttemptRow = { id: string; awarded_points: number | null; max_points: number };
 
 /** Candidate service. Default-off, requires trusted access verifier using the SAME
  * transaction, and must not be installed in the live application before gates. */
-export function createV2SubmissionService(options: Readonly<{ pool: Pool; enabled?: boolean; verifyAccess: AccessVerifier }>) {
+export function createV2SubmissionService(
+  options: Readonly<{ pool: Pool; enabled?: boolean; verifyAccess: AccessVerifier }>,
+) {
   return {
     async submit(actorId: string, sessionId: string, raw: unknown) {
       if (options.enabled !== true) throw new AssessmentError(404, "Assessment unavailable.");
@@ -93,7 +143,11 @@ export function createV2SubmissionService(options: Readonly<{ pool: Pool; enable
         if (definition.type !== item.response_type || definition.points !== item.max_points) {
           throw new Error("Invalid item manifest");
         }
-        const points = evaluateV2Submission(item.public_payload, item.private_evaluation, input.response);
+        const points = evaluateV2Submission(
+          item.public_payload,
+          item.private_evaluation,
+          input.response,
+        );
         const recorded = await client.query<{ id: string }>(
           "select v2_record_submission($1, $2, $3, $4, $5::jsonb) as id",
           [actorId, sessionId, input.itemId, input.idempotencyKey, JSON.stringify(input.response)],
@@ -126,9 +180,13 @@ export function createV2SubmissionService(options: Readonly<{ pool: Pool; enable
         await client.query("rollback").catch(() => undefined);
         if (error instanceof AssessmentError) throw error;
         // No Zod private payload diagnostics, PostgreSQL details or learner text escape.
-        const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
+        const code =
+          typeof error === "object" && error !== null && "code" in error ? error.code : null;
         if (code === "23505" || code === "55000" || code === "40001" || code === "23514") {
-          throw new AssessmentError(409, "Submission conflict. Reload and retry with the same request key.");
+          throw new AssessmentError(
+            409,
+            "Submission conflict. Reload and retry with the same request key.",
+          );
         }
         if (code === "42501") throw new AssessmentError(404, "Assessment unavailable.");
         throw new AssessmentError(503, "Assessment temporarily unavailable.");
@@ -139,10 +197,20 @@ export function createV2SubmissionService(options: Readonly<{ pool: Pool; enable
   };
 }
 
-type SubmissionService = { submit(actorId: string, sessionId: string, input: Submission): Promise<z.infer<typeof receiptSchema>> };
+type SubmissionService = {
+  submit(actorId: string, sessionId: string, input: Submission): Promise<z.infer<typeof receiptSchema>>;
+};
 
 /** Explicit opt-in registration; not called by index.ts or buildApi. */
-export function registerV2SubmissionRoutes(app: FastifyInstance, options: Readonly<{ enabled?: boolean; config: ApiConfig; authService: AuthService; service: SubmissionService }>): void {
+export function registerV2SubmissionRoutes(
+  app: FastifyInstance,
+  options: Readonly<{
+    enabled?: boolean;
+    config: ApiConfig;
+    authService: AuthService;
+    service: SubmissionService;
+  }>,
+): void {
   if (options.enabled !== true) return;
   app.post("/v1/assessments/v2/sessions/:sessionId/submissions", async (request, reply) => {
     requireTrustedRequestOrigin(request, options.config);
