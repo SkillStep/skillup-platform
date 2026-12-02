@@ -79,6 +79,15 @@ jobs:
           pnpm db:seed
           pnpm db:smoke
 
+      - name: Exercise V2 inventory on synthetic CI database
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$APP_ENV" = test
+          docker compose -f infra/compose.yaml exec -T postgres \
+            psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            < tools/sql/v2-readonly-inventory.sql > /dev/null
+
       - name: Validate repository foundation
         run: pnpm foundation:check
 
