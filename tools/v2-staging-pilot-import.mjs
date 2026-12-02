@@ -169,7 +169,9 @@ try {
   );
 } catch {
   if (client) await client.query("rollback").catch(() => undefined);
-  console.error("V2 staging import blocked. Verify target, digests, permissions and release privately.");
+  console.error(
+    "V2 staging import blocked. Verify target, digests, permissions and release privately.",
+  );
   process.exitCode = 1;
 } finally {
   client?.release();

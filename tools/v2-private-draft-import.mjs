@@ -178,7 +178,6 @@ export async function persistV2Drafts(client, plan, canonicalTargets = null) {
   ) {
     fail();
   }
-
 }
 
 /** CI-only rollback rehearsal. No live apply path, freeze, grants or publication. */
