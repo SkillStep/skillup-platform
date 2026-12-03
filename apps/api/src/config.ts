@@ -71,6 +71,8 @@ const ApiConfigSchema = z
       .optional(),
     SMS_REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().min(3).max(30).default(10),
     FEATURE_PREMIUM_ENABLED: EnvironmentBooleanSchema,
+    FEATURE_V2_ASSESSMENT_PILOT: EnvironmentBooleanSchema,
+    FEATURE_V2_PILOT_ADMIN: EnvironmentBooleanSchema,
 
     // Preferred launch integration: browser -> SkillUp BFF -> external payment service -> JazzCash.
     FEATURE_PAYMENT_SERVICE_ENABLED: EnvironmentBooleanSchema,
@@ -134,6 +136,25 @@ const ApiConfigSchema = z
       .default("info"),
   })
   .superRefine((config, context) => {
+    if (
+      (config.FEATURE_V2_ASSESSMENT_PILOT || config.FEATURE_V2_PILOT_ADMIN) &&
+      config.APP_ENV !== "staging" &&
+      config.APP_ENV !== "test"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["FEATURE_V2_ASSESSMENT_PILOT"],
+        message: "V2 assessment activation is restricted to staging and test.",
+      });
+    }
+    if (config.FEATURE_V2_PILOT_ADMIN && !config.FEATURE_V2_ASSESSMENT_PILOT) {
+      context.addIssue({
+        code: "custom",
+        path: ["FEATURE_V2_PILOT_ADMIN"],
+        message: "V2 pilot administration requires the V2 assessment pilot flag.",
+      });
+    }
+
     if (config.EMAIL_PROVIDER === "smtp") {
       const requiredFields: ReadonlyArray<keyof typeof config> = [
         "EMAIL_FROM",
@@ -403,6 +424,8 @@ const ApiConfigSchema = z
 
 type ParsedApiConfig = z.infer<typeof ApiConfigSchema>;
 type OptionalInjectedConfig =
+  | "FEATURE_V2_ASSESSMENT_PILOT"
+  | "FEATURE_V2_PILOT_ADMIN"
   | "MAINTENANCE_INTERVAL_SECONDS"
   | "SMS_PROVIDER"
   | "SMS_REQUEST_TIMEOUT_SECONDS"
@@ -441,6 +464,8 @@ type OptionalInjectedConfig =
 
 export type ApiConfig = Omit<ParsedApiConfig, OptionalInjectedConfig> &
   Readonly<{
+    FEATURE_V2_ASSESSMENT_PILOT?: boolean;
+    FEATURE_V2_PILOT_ADMIN?: boolean;
     MAINTENANCE_INTERVAL_SECONDS?: number;
     SMS_PROVIDER?: "disabled" | "twilio";
     SMS_REQUEST_TIMEOUT_SECONDS?: number;

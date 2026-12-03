@@ -3,6 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApi } from "./app.js";
 import type { AuthService } from "./auth.js";
 import type { ApiConfig } from "./config.js";
+import { registerV2SubmissionRoutes } from "./v2-assessment-submission.js";
+import { registerV2PilotAdminRoutes } from "./v2-pilot-admin.js";
+import { registerV2WrittenQueueRoutes } from "./v2-written-queue.js";
+import { registerV2WrittenReviewRoutes } from "./v2-written-review.js";
 
 const applications: ReturnType<typeof buildApi>[] = [];
 
@@ -435,5 +439,303 @@ describe("passwordless account routes", () => {
       learningGoal: "Prepare for my first job interview",
       onboardingStatus: "in_progress",
     });
+  });
+});
+
+describe("V2 assessment HTTP boundary", () => {
+  const url = "/v1/assessments/v2/sessions/" + learner.id + "/submissions";
+  const payload = {
+    itemId: learner.id,
+    idempotencyKey: learner.id,
+    response: { type: "choice", selected: ["a"] },
+  };
+  const headers = {
+    origin: "https://skillup.example",
+    cookie: "skillup_session=test-session-token",
+  };
+
+  function setup(enabled: boolean) {
+    const app = createTestApi();
+    const submit = vi.fn(async () => ({
+      attemptId: learner.id,
+      status: "settled" as const,
+      awardedPoints: 10,
+      maxPoints: 10 as const,
+    }));
+    registerV2SubmissionRoutes(app, {
+      enabled,
+      config: testConfig,
+      authService: createAuthService(),
+      service: { submit },
+    });
+    return { app, submit };
+  }
+
+  it("does not register the route by default or when disabled", async () => {
+    const { app, submit } = setup(false);
+    const result = await app.inject({ method: "POST", url, headers, payload });
+    expect(result.statusCode).toBe(404);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("rejects unauthenticated requests and untrusted origins before submission", async () => {
+    const { app, submit } = setup(true);
+    const anonymous = await app.inject({ method: "POST", url, payload });
+    expect(anonymous.statusCode).toBe(401);
+    const foreign = await app.inject({
+      method: "POST",
+      url,
+      headers: { ...headers, origin: "https://foreign.example" },
+      payload,
+    });
+    expect(foreign.statusCode).toBe(403);
+    const noOrigin = await app.inject({
+      method: "POST",
+      url,
+      headers: { cookie: headers.cookie },
+      payload,
+    });
+    expect(noOrigin.statusCode).toBe(403);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("rejects client-supplied identity, points and evaluator fields", async () => {
+    const { app, submit } = setup(true);
+    for (const extra of [{ userId: learner.id }, { awardedPoints: 25 }, { evaluator: {} }]) {
+      const result = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: { ...payload, ...extra },
+      });
+      expect(result.statusCode).toBe(400);
+    }
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("uses the authenticated identity and returns only a non-cacheable receipt", async () => {
+    const { app, submit } = setup(true);
+    const result = await app.inject({ method: "POST", url, headers, payload });
+    expect(result.statusCode).toBe(200);
+    expect(result.headers["cache-control"]).toContain("no-store");
+    expect(submit).toHaveBeenCalledWith(learner.id, learner.id, payload);
+    expect(result.json()).toEqual({
+      attemptId: learner.id,
+      status: "settled",
+      awardedPoints: 10,
+      maxPoints: 10,
+    });
+  });
+});
+
+describe("V2 written reviewer HTTP boundary", () => {
+  const url = `/v1/assessments/v2/reviews/${learner.id}/settlement`;
+  const payload = {
+    evaluatorVersion: "synthetic-only",
+    criteria: {
+      accuracy: 3,
+      reasoning: 3,
+      completeness: 3,
+      practical_relevance: 3,
+      clarity: 3,
+    },
+  };
+  const headers = {
+    origin: "https://skillup.example",
+    cookie: "skillup_session=test-session-token",
+  };
+
+  function setup(enabled: boolean) {
+    const app = createTestApi();
+    const settle = vi.fn(async () => ({
+      attemptId: learner.id,
+      awardedPoints: 15,
+      maxPoints: 25 as const,
+      status: "settled" as const,
+    }));
+    registerV2WrittenReviewRoutes(app, {
+      enabled,
+      config: testConfig,
+      authService: createAuthService(),
+      service: { settle },
+    });
+    return { app, settle };
+  }
+
+  it("keeps the review endpoint disabled by default", async () => {
+    const { app, settle } = setup(false);
+    const result = await app.inject({ method: "POST", url, headers, payload });
+    expect(result.statusCode).toBe(404);
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it("rejects missing identity, origin and forged scoring authority", async () => {
+    const { app, settle } = setup(true);
+    for (const badHeaders of [
+      { origin: headers.origin },
+      { cookie: headers.cookie },
+      { ...headers, origin: "https://foreign.example" },
+    ]) {
+      const result = await app.inject({ method: "POST", url, headers: badHeaders, payload });
+      expect([401, 403]).toContain(result.statusCode);
+    }
+    for (const extra of [{ reviewerId: learner.id }, { awardedPoints: 25 }]) {
+      const result = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: { ...payload, ...extra },
+      });
+      expect(result.statusCode).toBe(400);
+    }
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it("uses authenticated reviewer identity and returns only settlement receipt", async () => {
+    const { app, settle } = setup(true);
+    const result = await app.inject({ method: "POST", url, headers, payload });
+    expect(result.statusCode).toBe(200);
+    expect(result.headers["cache-control"]).toContain("no-store");
+    expect(settle).toHaveBeenCalledWith(learner.id, learner.id, payload);
+    expect(result.json()).toEqual({
+      attemptId: learner.id,
+      awardedPoints: 15,
+      maxPoints: 25,
+      status: "settled",
+    });
+  });
+});
+
+describe("V2 synthetic worker HTTP boundary", () => {
+  const prefix = "/v1/internal/assessments/v2/written-jobs";
+  const secret = "synthetic-worker-authentication-fixture";
+  const fixture = {
+    attemptId: learner.id,
+    leaseToken: learner.id,
+    evaluatorVersion: "rubric-fixture",
+    modelRevision: "model-fixture",
+  };
+
+  function setup(enabled: boolean) {
+    const app = createTestApi();
+    const service = {
+      claim: vi.fn(async () => fixture),
+      complete: vi.fn(async () => ({ attemptId: learner.id, state: "review" as const })),
+      fail: vi.fn(async () => ({ attemptId: learner.id, state: "exhausted" as const })),
+    };
+    registerV2WrittenQueueRoutes(app, {
+      enabled,
+      environment: "test",
+      sharedSecret: secret,
+      service,
+    });
+    return { app, service };
+  }
+
+  it("requires a dedicated worker credential and explicit registration", async () => {
+    const disabled = setup(false);
+    const missing = await disabled.app.inject({
+      method: "POST",
+      url: prefix + "/claim",
+      payload: { leaseSeconds: 120 },
+    });
+    expect(missing.statusCode).toBe(404);
+    const { app, service } = setup(true);
+    const denied = await app.inject({
+      method: "POST",
+      url: prefix + "/claim",
+      headers: { cookie: "skillup_session=test-session-token" },
+      payload: { leaseSeconds: 120 },
+    });
+    expect(denied.statusCode).toBe(401);
+    expect(service.claim).not.toHaveBeenCalled();
+    const accepted = await app.inject({
+      method: "POST",
+      url: prefix + "/claim",
+      headers: { authorization: `Bearer ${secret}` },
+      payload: { leaseSeconds: 120 },
+    });
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.headers["cache-control"]).toContain("no-store");
+    expect(accepted.json()).toEqual(fixture);
+  });
+
+  it("rejects private model text in completion requests", async () => {
+    const { app, service } = setup(true);
+    const response = await app.inject({
+      method: "POST",
+      url: `${prefix}/${learner.id}/complete`,
+      headers: { authorization: `Bearer ${secret}` },
+      payload: {
+        leaseToken: learner.id,
+        scores: [1, 2, 3, 4, 5],
+        rawOutput: "synthetic private fixture",
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(service.complete).not.toHaveBeenCalled();
+  });
+});
+
+describe("V2 pilot administration HTTP boundary", () => {
+  const url = `/v1/admin/assessments/v2/${learner.id}/commands`;
+  const headers = {
+    origin: "https://skillup.example",
+    cookie: "skillup_session=test-session-token",
+  };
+  const payload = { action: "withdraw" };
+
+  it("is unregistered by default and rejects unsafe environments", async () => {
+    const app = createTestApi();
+    const apply = vi.fn();
+    registerV2PilotAdminRoutes(app, {
+      config: testConfig,
+      authService: createAuthService(),
+      service: { apply },
+    });
+    expect((await app.inject({ method: "POST", url, headers, payload })).statusCode).toBe(404);
+    expect(() =>
+      registerV2PilotAdminRoutes(app, {
+        enabled: true,
+        config: { ...testConfig, APP_ENV: "production" },
+        authService: createAuthService(),
+        service: { apply },
+      }),
+    ).toThrow("Synthetic pilot administration only.");
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("requires authenticated identity and trusted origin, rejects forged authority", async () => {
+    const app = createTestApi();
+    const apply = vi.fn(async () => ({
+      assessmentVersionId: learner.id,
+      action: "withdraw" as const,
+      recorded: true,
+    }));
+    registerV2PilotAdminRoutes(app, {
+      enabled: true,
+      config: testConfig,
+      authService: createAuthService(),
+      service: { apply },
+    });
+    for (const deniedHeaders of [
+      { origin: headers.origin },
+      { cookie: headers.cookie },
+      { ...headers, origin: "https://foreign.example" },
+    ]) {
+      const result = await app.inject({ method: "POST", url, headers: deniedHeaders, payload });
+      expect([401, 403]).toContain(result.statusCode);
+    }
+    const forged = await app.inject({
+      method: "POST",
+      url,
+      headers,
+      payload: { ...payload, publisherId: learner.id },
+    });
+    expect(forged.statusCode).toBe(400);
+    expect(apply).not.toHaveBeenCalled();
+    const result = await app.inject({ method: "POST", url, headers, payload });
+    expect(result.statusCode).toBe(200);
+    expect(apply).toHaveBeenCalledWith(learner.id, learner.id, payload, expect.any(String));
   });
 });
