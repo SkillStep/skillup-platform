@@ -19,4 +19,10 @@ describe("Premium unsubscribe profile lock", () => {
     );
     expect(source).toContain("entitlement-authoritative");
   });
+
+  it("does not render payment history on the account page", () => {
+    expect(source).not.toContain("Payment history");
+    expect(source).not.toContain("payment-history-title");
+    expect(source).not.toContain("/api/v1/billing/payments");
+  });
 });
