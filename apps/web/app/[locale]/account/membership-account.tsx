@@ -16,22 +16,8 @@ type Entitlement = Readonly<{
   capabilities: readonly string[];
 }>;
 
-type PaymentOrder = Readonly<{
-  id: string;
-  planCode: string;
-  planName: string;
-  status: "created" | "pending" | "succeeded" | "failed" | "cancelled" | "expired" | "refunded";
-  amountMinor: number;
-  currency: "PKR";
-  merchantReference: string;
-  providerReference: string | null;
-  checkoutExpiresAt: string;
-  createdAt: string;
-}>;
-
 type AccountResponse = Readonly<{
   entitlement?: Entitlement | null;
-  orders?: readonly PaymentOrder[];
 }>;
 
 type BillingSubscription = Readonly<{
@@ -68,17 +54,6 @@ type BillingStatus = Readonly<{
     last_payment_status?: "pending" | "completed" | "failed" | "expired" | "refunded" | null;
   }>;
   subscriptions: readonly BillingSubscription[];
-}>;
-
-type BillingPayment = Readonly<{
-  id: string;
-  amount_minor: number;
-  charge_kind?: "full" | "step";
-  currency: "PKR";
-  status: "pending" | "completed" | "failed" | "expired" | "refunded";
-  txn_ref_no?: string | null;
-  response_message?: string | null;
-  created_at: string;
 }>;
 
 const capabilityLabels: Readonly<Record<string, string>> = {
@@ -163,7 +138,6 @@ export function MembershipAccount() {
   const [busy, setBusy] = useState(false);
   const [account, setAccount] = useState<AccountResponse>({});
   const [billing, setBilling] = useState<BillingStatus | null>(null);
-  const [payments, setPayments] = useState<readonly BillingPayment[]>([]);
   const [billingAvailable, setBillingAvailable] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -187,29 +161,20 @@ export function MembershipAccount() {
         }
         setAccount((await accountResponse.json()) as AccountResponse);
 
-        const [statusResponse, paymentsResponse] = await Promise.all([
-          fetch("/api/v1/billing/status", {
-            credentials: "same-origin",
-            cache: "no-store",
-            signal,
-          }),
-          fetch("/api/v1/billing/payments", {
-            credentials: "same-origin",
-            cache: "no-store",
-            signal,
-          }),
-        ]);
+        const statusResponse = await fetch("/api/v1/billing/status", {
+          credentials: "same-origin",
+          cache: "no-store",
+          signal,
+        });
 
-        if (statusResponse.ok && paymentsResponse.ok) {
+        if (statusResponse.ok) {
           const nextBilling = (await statusResponse.json()) as BillingStatus;
           setBilling(nextBilling);
-          setPayments((await paymentsResponse.json()) as readonly BillingPayment[]);
           setBillingAvailable(true);
           return nextBilling;
         }
         if ([404, 503].includes(statusResponse.status)) {
           setBilling(null);
-          setPayments([]);
           setBillingAvailable(false);
           return null;
         }
@@ -353,7 +318,6 @@ export function MembershipAccount() {
   }
 
   const entitlement = account.entitlement ?? null;
-  const legacyOrders = account.orders ?? [];
   const subscription =
     billing?.subscriptions.find((candidate) =>
       OPEN_SUBSCRIPTION_STATUSES.includes(candidate.status),
@@ -509,65 +473,6 @@ export function MembershipAccount() {
           </div>
         </section>
       ) : null}
-
-      <section className={styles["panel"]} aria-labelledby="payment-history-title">
-        <h2 id="payment-history-title">Payment history</h2>
-        {billingAvailable ? (
-          payments.length === 0 ? (
-            <p>No payment has been recorded for this account.</p>
-          ) : (
-            <table className={styles["orders"]}>
-              <thead>
-                <tr>
-                  <th>Status</th>
-                  <th>Amount</th>
-                  <th>Charge</th>
-                  <th>Created</th>
-                  <th>Reference</th>
-                </tr>
-              </thead>
-              <tbody>
-                {payments.map((payment) => (
-                  <tr key={payment.id}>
-                    <td>{payment.status}</td>
-                    <td>{money(payment.amount_minor)}</td>
-                    <td>{payment.charge_kind ?? "—"}</td>
-                    <td>{dateLabel(payment.created_at)}</td>
-                    <td className={styles["reference"]}>{payment.txn_ref_no ?? payment.id}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )
-        ) : legacyOrders.length === 0 ? (
-          <p>No payment order has been created for this account.</p>
-        ) : (
-          <table className={styles["orders"]}>
-            <thead>
-              <tr>
-                <th>Plan</th>
-                <th>Status</th>
-                <th>Amount</th>
-                <th>Created</th>
-                <th>Reference</th>
-              </tr>
-            </thead>
-            <tbody>
-              {legacyOrders.map((order) => (
-                <tr key={order.id}>
-                  <td>{order.planName}</td>
-                  <td>{order.status}</td>
-                  <td>{money(order.amountMinor)}</td>
-                  <td>{dateLabel(order.createdAt)}</td>
-                  <td className={styles["reference"]}>
-                    {order.providerReference ?? order.merchantReference}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
     </>
   );
 }
