@@ -4,7 +4,6 @@ import { notFound } from "next/navigation";
 
 import { AdminHeader } from "./admin-shell";
 import styles from "./admin.module.css";
-import { GovernanceConsole } from "./governance-console";
 import { OperationsConsole } from "./operations-console";
 
 type PageProps = Readonly<{
@@ -42,7 +41,6 @@ export default async function AdminPage({ params }: PageProps) {
           </p>
         </header>
         <OperationsConsole />
-        <GovernanceConsole />
       </main>
     </>
   );
