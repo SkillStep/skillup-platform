@@ -121,10 +121,7 @@ export function OperationsConsole() {
           ),
         );
       }
-      if (
-        SHOW_OVERVIEW_EXTRA_SECTIONS &&
-        session.admin.capabilities.includes("ai.review")
-      ) {
+      if (SHOW_OVERVIEW_EXTRA_SECTIONS && session.admin.capabilities.includes("ai.review")) {
         requests.push(
           requestJson<Readonly<{ artifacts: readonly Artifact[] }>>(
             "/api/v1/admin/ai/artifacts?limit=50",
@@ -132,10 +129,7 @@ export function OperationsConsole() {
           ).then((body) => setArtifacts(body.artifacts)),
         );
       }
-      if (
-        SHOW_OVERVIEW_EXTRA_SECTIONS &&
-        session.admin.capabilities.includes("payment.read")
-      ) {
+      if (SHOW_OVERVIEW_EXTRA_SECTIONS && session.admin.capabilities.includes("payment.read")) {
         requests.push(
           requestJson<Readonly<{ cases: readonly ReconciliationCase[] }>>(
             "/api/v1/admin/reconciliation?status=open&limit=50",
