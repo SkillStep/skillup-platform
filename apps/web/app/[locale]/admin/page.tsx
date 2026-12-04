@@ -4,7 +4,9 @@ import { notFound } from "next/navigation";
 
 import { AdminHeader } from "./admin-shell";
 import styles from "./admin.module.css";
+import { GovernanceConsole } from "./governance-console";
 import { OperationsConsole } from "./operations-console";
+import { SHOW_OVERVIEW_EXTRA_SECTIONS } from "./overview-visibility";
 
 type PageProps = Readonly<{
   params: Promise<{ locale: string }>;
@@ -41,6 +43,7 @@ export default async function AdminPage({ params }: PageProps) {
           </p>
         </header>
         <OperationsConsole />
+        {SHOW_OVERVIEW_EXTRA_SECTIONS ? <GovernanceConsole /> : null}
       </main>
     </>
   );
