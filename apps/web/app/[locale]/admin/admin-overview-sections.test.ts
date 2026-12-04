@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { SHOW_OVERVIEW_EXTRA_SECTIONS } from "./overview-visibility";
+
 const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 const operationsSource = readFileSync(
   new URL("./operations-console.tsx", import.meta.url),
@@ -9,15 +11,15 @@ const operationsSource = readFileSync(
 );
 
 describe("Admin overview sections", () => {
-  it("keeps only identity, metrics, and AI generation on overview", () => {
-    expect(pageSource).toContain("OperationsConsole");
-    expect(pageSource).not.toContain("GovernanceConsole");
+  it("keeps lower Overview sections in code but hidden by default", () => {
+    expect(SHOW_OVERVIEW_EXTRA_SECTIONS).toBe(false);
 
-    expect(operationsSource).toContain("Operational snapshot");
-    expect(operationsSource).toContain("Create bounded AI generation request");
-    expect(operationsSource).not.toContain("AI review and publication queue");
-    expect(operationsSource).not.toContain("Payment reconciliation");
-    expect(operationsSource).not.toContain("Least-privilege learner support");
-    expect(operationsSource).not.toContain("Content versions and publication");
+    expect(pageSource).toContain("GovernanceConsole");
+    expect(pageSource).toContain("SHOW_OVERVIEW_EXTRA_SECTIONS");
+
+    expect(operationsSource).toContain("AI review and publication queue");
+    expect(operationsSource).toContain("Payment reconciliation");
+    expect(operationsSource).toContain("Least-privilege learner support");
+    expect(operationsSource).toContain("SHOW_OVERVIEW_EXTRA_SECTIONS");
   });
 });
