@@ -10,18 +10,20 @@ import discoveryStyles from "../discovery.module.css";
 import styles from "./admin.module.css";
 
 const ADMIN_TABS = [
-  { label: "Overview", href: "/en/admin" },
-  { label: "Course drafts", href: "/en/admin/course-drafts" },
-  { label: "Summary", href: "/en/admin/premium?tab=summary" },
-  { label: "Campaign", href: "/en/admin/premium?tab=campaign" },
-  { label: "Payments", href: "/en/admin/premium?tab=payments" },
-  { label: "Memberships", href: "/en/admin/premium?tab=memberships" },
-  { label: "Recurring", href: "/en/admin/premium?tab=recurring" },
-  { label: "Reconciliation", href: "/en/admin/premium?tab=reconciliation" },
-  { label: "Plans", href: "/en/admin/premium?tab=plans" },
-  { label: "Exports", href: "/en/admin/premium?tab=exports" },
-  { label: "Manual grant", href: "/en/admin/premium/manual-grant" },
+  { label: "Overview", href: "/en/admin", showInNav: true },
+  { label: "Course drafts", href: "/en/admin/course-drafts", showInNav: false },
+  { label: "Summary", href: "/en/admin/premium?tab=summary", showInNav: true },
+  { label: "Campaign", href: "/en/admin/premium?tab=campaign", showInNav: true },
+  { label: "Payments", href: "/en/admin/premium?tab=payments", showInNav: false },
+  { label: "Memberships", href: "/en/admin/premium?tab=memberships", showInNav: false },
+  { label: "Recurring", href: "/en/admin/premium?tab=recurring", showInNav: false },
+  { label: "Reconciliation", href: "/en/admin/premium?tab=reconciliation", showInNav: false },
+  { label: "Plans", href: "/en/admin/premium?tab=plans", showInNav: false },
+  { label: "Exports", href: "/en/admin/premium?tab=exports", showInNav: false },
+  { label: "Manual grant", href: "/en/admin/premium/manual-grant", showInNav: true },
 ] as const;
+
+const VISIBLE_ADMIN_TABS = ADMIN_TABS.filter((tab) => tab.showInNav);
 
 export function AdminHeader(): ReactNode {
   const [busy, setBusy] = useState(false);
@@ -57,7 +59,7 @@ export function AdminHeader(): ReactNode {
         className={`${discoveryStyles["desktopNav"]} ${styles["adminNav"]}`}
         aria-label="Admin navigation"
       >
-        {ADMIN_TABS.map((tab) => (
+        {VISIBLE_ADMIN_TABS.map((tab) => (
           <Link key={tab.href} className={styles["adminNavTextLink"]} href={tab.href as Route}>
             {tab.label}
           </Link>
@@ -75,7 +77,7 @@ export function AdminHeader(): ReactNode {
       <details className={discoveryStyles["mobileMenu"]}>
         <summary aria-label="Open navigation">Menu</summary>
         <nav aria-label="Admin mobile navigation">
-          {ADMIN_TABS.map((tab) => (
+          {VISIBLE_ADMIN_TABS.map((tab) => (
             <Link key={tab.href} href={tab.href as Route}>
               {tab.label}
             </Link>
