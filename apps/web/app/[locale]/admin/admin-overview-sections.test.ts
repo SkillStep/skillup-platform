@@ -5,10 +5,7 @@ import { describe, expect, it } from "vitest";
 import { SHOW_OVERVIEW_EXTRA_SECTIONS } from "./overview-visibility";
 
 const pageSource = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
-const operationsSource = readFileSync(
-  new URL("./operations-console.tsx", import.meta.url),
-  "utf8",
-);
+const operationsSource = readFileSync(new URL("./operations-console.tsx", import.meta.url), "utf8");
 
 describe("Admin overview sections", () => {
   it("keeps lower Overview sections in code but hidden by default", () => {
