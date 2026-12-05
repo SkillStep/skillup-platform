@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import "./components.css";
 import "./accessibility.css";
+import { Ga4Boot } from "./ga4-boot";
 import { GaRuntimeConfig } from "./ga-runtime-config";
 import { PwaStatus } from "./pwa-status";
 import { TikTokRuntimeConfig } from "./tiktok-runtime-config";
@@ -64,6 +65,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         <div id="main-content" tabIndex={-1}>
           {children}
         </div>
+        <Ga4Boot />
         <PwaStatus />
       </body>
     </html>
