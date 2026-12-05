@@ -10,4 +10,8 @@ describe("GA4 CSP connect hosts", () => {
     expect(source).toContain("https://stats.g.doubleclick.net");
     expect(source).toContain("worker-src 'self' blob: https://www.googletagmanager.com");
   });
+
+  it("allows GTM noscript iframe host", () => {
+    expect(source).toContain("frame-src https://www.googletagmanager.com");
+  });
 });

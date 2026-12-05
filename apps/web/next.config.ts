@@ -73,6 +73,8 @@ const contentSecurityPolicy = [
   `connect-src 'self' ${analyticsConnectHosts}`,
   "manifest-src 'self'",
   "worker-src 'self' blob: https://www.googletagmanager.com",
+  // GTM noscript iframe (ns.html). Does not weaken frame-ancestors.
+  "frame-src https://www.googletagmanager.com",
   "object-src 'none'",
   "base-uri 'self'",
   formAction,

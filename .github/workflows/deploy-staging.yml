@@ -306,6 +306,9 @@ jobs:
                 # Read at request time via GaRuntimeConfig (NEXT_PUBLIC alone is build-time in the image).
                 'GA_MEASUREMENT_ID': 'G-GF9V7B4HSL',
                 'NEXT_PUBLIC_GA_MEASUREMENT_ID': 'G-GF9V7B4HSL',
+                # GTM web container (public). GA4 stays on gtag until published inside GTM.
+                'GTM_CONTAINER_ID': 'GTM-KX542Z7G',
+                'NEXT_PUBLIC_GTM_CONTAINER_ID': 'GTM-KX542Z7G',
                 # Client campaign daily report + Logs emails at 06:00 Asia/Karachi (requires EMAIL_PROVIDER=smtp).
                 'CAMPAIGN_DAILY_REPORT_TO': 'm.abdullah73111@gmail.com,moizkhalid2000@gmail.com,fatima@digisphere.com.pk',
                 'CAMPAIGN_DAILY_REPORT_HOUR_PKT': '6',
