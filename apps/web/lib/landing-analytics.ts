@@ -39,8 +39,8 @@ export function packageCommerceMapping(
   const plan = planCodeForPackage(packageId);
   if (plan === "premium-yearly") {
     const normalizedParameter = parameter.trim().toLowerCase();
-    // `scotty` is the live TikTok landing2 parameter; keep `20percentoff` for old links.
-    const discounted = normalizedParameter === "scotty" || normalizedParameter === "20percentoff";
+    // Only the explicit offer parameter is discounted. `scotty` is the TikTok banner, not 20% off.
+    const discounted = normalizedParameter === "20percentoff";
     return {
       conversion_event: "purchase",
       value: discounted ? 3999 : 4999,

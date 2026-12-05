@@ -31,11 +31,11 @@ describe("landing analytics mapping", () => {
     });
   });
 
-  it("maps yearly scotty parameter to the same discounted purchase @ 3999", () => {
+  it("does not apply the 20% yearly discount to the scotty banner", () => {
     expect(packageCommerceMapping("2", "scotty")).toEqual({
       conversion_event: "purchase",
-      value: 3999,
-      item_name: "SkillUp Premium Yearly (20% off)",
+      value: 4999,
+      item_name: "SkillUp Premium Yearly",
     });
   });
 
