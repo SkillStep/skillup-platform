@@ -40,8 +40,11 @@ function ensureGtag(): GtagFunction | null {
 
   window.dataLayer = window.dataLayer ?? [];
   if (typeof window.gtag !== "function") {
-    window.gtag = function gtag(...args: unknown[]) {
-      window.dataLayer?.push(args);
+    // Must match Google's stub: push the Arguments object, not a rest Array.
+    // Array pushes are ignored by gtag.js and never send /g/collect hits.
+    window.gtag = function gtag(this: void) {
+      // eslint-disable-next-line prefer-rest-params -- GA requires Arguments, not [...args]
+      window.dataLayer?.push(arguments);
     };
   }
 

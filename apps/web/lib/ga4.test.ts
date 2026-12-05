@@ -56,10 +56,26 @@ describe("ga4 loader", () => {
     trackGa4PageView({ pagePath: "/en" });
     const dataLayer = (window as Window & { dataLayer?: unknown[] }).dataLayer ?? [];
     expect(
-      dataLayer.some(
-        (entry) => Array.isArray(entry) && entry[0] === "event" && entry[1] === "page_view",
-      ),
+      dataLayer.some((entry) => {
+        // Google stub pushes Arguments (array-like), not a rest Array.
+        const row = entry as { [index: number]: unknown; length?: number } | null;
+        return Boolean(row && row[0] === "event" && row[1] === "page_view");
+      }),
     ).toBe(true);
+  });
+
+  it("queues gtag commands as Arguments objects (required for /g/collect)", () => {
+    stubBrowser({ metaId: "G-GF9V7B4HSL" });
+    expect(bootGa4()).toBe(true);
+    const dataLayer = (window as Window & { dataLayer?: unknown[] }).dataLayer ?? [];
+    const config = dataLayer.find((entry) => {
+      const row = entry as { [index: number]: unknown } | null;
+      return Boolean(row && row[0] === "config");
+    }) as { [index: number]: unknown; length?: number } | undefined;
+    expect(config?.[1]).toBe("G-GF9V7B4HSL");
+    // Rest-array pushes break gtag.js; Arguments objects are array-like but not Arrays.
+    expect(Array.isArray(config)).toBe(false);
+    expect(typeof config?.length).toBe("number");
   });
 
   it("never throws when measurement id is missing", () => {
