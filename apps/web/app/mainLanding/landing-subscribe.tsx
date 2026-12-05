@@ -15,7 +15,7 @@ import {
 import {
   buildLandingPath,
   type LandingCampaign,
-  planCodeForPackage,
+  planCodeForLanding,
 } from "../../lib/landing-campaign";
 import { buildLandingAnalyticsContext, trackAddToCart } from "../../lib/landing-analytics";
 import { postPremiumFunnelEvent } from "../../lib/premium-funnel";
@@ -46,7 +46,7 @@ export function LandingSubscribeCard({
   const [agree, setAgree] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const planCode = planCodeForPackage(campaign.package);
+  const planCode = planCodeForLanding(campaign.package, landing);
   const landingPath = returnPath ?? buildLandingPath(campaign);
   const bypass = checkoutMode === "premium_bypass";
 

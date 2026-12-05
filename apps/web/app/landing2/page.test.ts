@@ -6,6 +6,7 @@ import {
   buildLanding2Path,
   LANDING2_CAMPAIGN,
   normalizeLanding2Campaign,
+  planCodeForLanding,
   planCodeForPackage,
 } from "../../lib/landing-campaign";
 
@@ -18,6 +19,7 @@ describe("landing2 TikTok scotty campaign", () => {
     );
     expect(normalizeLanding2Campaign({})).toEqual(LANDING2_CAMPAIGN);
     expect(planCodeForPackage("2")).toBe("premium-yearly");
+    expect(planCodeForLanding("2", "landing2")).toBe("premium-monthly");
   });
 
   it("renders the Premium landing with shared JazzCash notice and TikTok analytics boot", () => {

@@ -1,5 +1,5 @@
 import type { LandingCampaign } from "./landing-campaign";
-import { planCodeForPackage } from "./landing-campaign";
+import { planCodeForLanding } from "./landing-campaign";
 import { attributionForBilling, type PremiumAttribution } from "./utm-attribution";
 
 export type ClientFunnelEventName = "paywall_viewed" | "plan_selected" | "add_to_cart";
@@ -27,7 +27,7 @@ export async function postPremiumFunnelEvent(
         event: input.event,
         source: "landing",
         client: "web",
-        planCode: planCodeForPackage(input.campaign.package),
+        planCode: planCodeForLanding(input.campaign.package, input.landing),
         attribution,
         metadata: input.metadata ?? {},
       }),

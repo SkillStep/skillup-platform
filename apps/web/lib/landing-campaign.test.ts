@@ -7,6 +7,7 @@ import {
   LANDING2_CAMPAIGN,
   normalizeLanding2Campaign,
   normalizeLandingCampaign,
+  planCodeForLanding,
   planCodeForPackage,
 } from "./landing-campaign";
 
@@ -34,5 +35,8 @@ describe("landing-campaign", () => {
     expect(planCodeForPackage("default")).toBe("premium-monthly");
     expect(planCodeForPackage("2")).toBe("premium-yearly");
     expect(planCodeForPackage("9")).toBe("premium-monthly");
+    expect(planCodeForLanding("2", "landing2")).toBe("premium-monthly");
+    expect(planCodeForLanding("yearly", "landing2")).toBe("premium-monthly");
+    expect(planCodeForLanding("2", "mainLanding")).toBe("premium-yearly");
   });
 });
