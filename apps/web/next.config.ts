@@ -48,13 +48,17 @@ const analyticsScriptHosts = "https://www.googletagmanager.com https://analytics
 const analyticsConnectHosts = [
   "https://www.googletagmanager.com",
   "https://www.google-analytics.com",
+  "https://*.google-analytics.com",
   "https://analytics.google.com",
+  "https://*.analytics.google.com",
+  "https://stats.g.doubleclick.net",
   "https://analytics.tiktok.com",
   "https://analytics-ipv6.tiktok.com",
+  "https://analytics-ipv6.tiktokw.us",
   "https://business-api.tiktok.com",
 ].join(" ");
 const analyticsImageHosts =
-  "https://www.googletagmanager.com https://www.google-analytics.com https://analytics.tiktok.com";
+  "https://www.googletagmanager.com https://www.google-analytics.com https://*.google-analytics.com https://stats.g.doubleclick.net https://analytics.tiktok.com";
 const scriptPolicy =
   process.env.NODE_ENV === "production"
     ? `script-src 'self' 'unsafe-inline' ${analyticsScriptHosts}`
@@ -68,7 +72,7 @@ const contentSecurityPolicy = [
   "font-src 'self'",
   `connect-src 'self' ${analyticsConnectHosts}`,
   "manifest-src 'self'",
-  "worker-src 'self' blob:",
+  "worker-src 'self' blob: https://www.googletagmanager.com",
   "object-src 'none'",
   "base-uri 'self'",
   formAction,
