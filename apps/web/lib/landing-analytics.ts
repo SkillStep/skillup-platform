@@ -1,6 +1,6 @@
 import { logGa4Event } from "./ga4";
 import type { LandingCampaign } from "./landing-campaign";
-import { planCodeForPackage } from "./landing-campaign";
+import { planCodeForLanding, planCodeForPackage } from "./landing-campaign";
 import { ensureTikTokPixel, logTikTokEvent } from "./tiktok-pixel";
 import { readStoredAttribution } from "./utm-attribution";
 
@@ -58,8 +58,11 @@ export function buildLandingAnalyticsContext(
   campaign: LandingCampaign,
   options: Readonly<{ landing: string }>,
 ): LandingAnalyticsContext {
-  const commerce = packageCommerceMapping(campaign.package, campaign.parameter);
-  const planCode = planCodeForPackage(campaign.package);
+  const planCode = planCodeForLanding(campaign.package, options.landing);
+  const commerce = packageCommerceMapping(
+    planCode === "premium-monthly" ? "monthly" : campaign.package,
+    campaign.parameter,
+  );
   return {
     traffic_source: trafficSourceFromUtm(campaign.utm),
     utm_code: campaign.utm.trim() || "D",
