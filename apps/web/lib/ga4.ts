@@ -52,10 +52,40 @@ function ensureGtag(): GtagFunction | null {
     script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}`;
     document.head.appendChild(script);
     window.gtag("js", new Date());
+    // Keep auto page_view off so SPA navigations do not double-count; we send page_view explicitly.
     window.gtag("config", id, { send_page_view: false });
   }
 
   return window.gtag;
+}
+
+/** Load gtag/js + config as soon as the client boots (all pages). Never throws. */
+export function bootGa4(): boolean {
+  try {
+    return ensureGtag() !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Explicit page_view for Realtime / Tag Assistant. Never throws. */
+export function trackGa4PageView(
+  options: Readonly<{ pagePath?: string; pageTitle?: string; pageLocation?: string }> = {},
+): void {
+  try {
+    const gtag = ensureGtag();
+    if (!gtag) return;
+    const pagePath = options.pagePath ?? window.location.pathname + window.location.search;
+    const pageLocation = options.pageLocation ?? window.location.href;
+    const pageTitle = options.pageTitle ?? document.title;
+    gtag("event", "page_view", {
+      page_path: pagePath,
+      page_location: pageLocation,
+      page_title: pageTitle,
+    });
+  } catch {
+    // Ignore analytics failures.
+  }
 }
 
 /** Fire a GA4 event. Never throws — analytics must not break checkout. */
