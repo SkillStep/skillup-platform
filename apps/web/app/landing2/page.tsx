@@ -44,7 +44,8 @@ export async function generateMetadata({ searchParams }: PageProps): Promise<Met
     },
     openGraph: {
       title: "SkillUp Premium — Monthly",
-      description: "SkillUp Premium monthly. Learn AI Skills through games. Subscribe with JazzCash.",
+      description:
+        "SkillUp Premium monthly. Learn AI Skills through games. Subscribe with JazzCash.",
       url: canonical.toString(),
       type: "website",
     },
