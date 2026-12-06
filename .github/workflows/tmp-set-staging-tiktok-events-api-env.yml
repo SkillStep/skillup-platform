@@ -1,0 +1,116 @@
+name: Temporary Set Staging TikTok Events API Env
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Host environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - codistan-staging
+        default: codistan-staging
+      restart_services:
+        description: Restart web/api so containers reload .env
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  set-env:
+    name: Upsert TikTok Events API env on host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ${{ inputs.target_environment }}
+    steps:
+      - name: Write TIKTOK_* keys into /opt/skillup/.env
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          TIKTOK_EVENTS_API_ACCESS_TOKEN: ${{ secrets.TIKTOK_EVENTS_API_ACCESS_TOKEN }}
+          RESTART_SERVICES: ${{ inputs.restart_services }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${TIKTOK_EVENTS_API_ACCESS_TOKEN:-}" || {
+            echo "::error::GitHub secret TIKTOK_EVENTS_API_ACCESS_TOKEN is empty"
+            exit 1
+          }
+
+          key_file="$RUNNER_TEMP/staging-tiktok-key"
+          known_hosts_file="$RUNNER_TEMP/staging-tiktok-known-hosts"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$STAGING_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          ssh \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$known_hosts_file" \
+            -o StrictHostKeyChecking=yes \
+            "$STAGING_SSH_USER@$STAGING_HOST" \
+            "TIKTOK_EVENTS_API_ACCESS_TOKEN=$(printf '%q' "$TIKTOK_EVENTS_API_ACCESS_TOKEN") RESTART_SERVICES=$(printf '%q' "$RESTART_SERVICES") bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          test -f .env
+
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          path = Path(".env")
+          updates = {
+              "TIKTOK_PIXEL_ID": "DBU5QHBC77UCDH70PUAG",
+              "NEXT_PUBLIC_TIKTOK_PIXEL_ID": "DBU5QHBC77UCDH70PUAG",
+              "TIKTOK_EVENTS_API_ACCESS_TOKEN": os.environ["TIKTOK_EVENTS_API_ACCESS_TOKEN"].strip(),
+          }
+          lines = path.read_text(encoding="utf-8").splitlines()
+          output = []
+          written = set()
+          for line in lines:
+              stripped = line.strip()
+              if not stripped or stripped.startswith("#") or "=" not in line:
+                  output.append(line)
+                  continue
+              key, _sep, _val = line.partition("=")
+              if key in updates:
+                  output.append(f"{key}={updates[key]}")
+                  written.add(key)
+              else:
+                  output.append(line)
+          for key, value in updates.items():
+              if key not in written:
+                  output.append(f"{key}={value}")
+          path.write_text("\n".join(output) + "\n", encoding="utf-8")
+          print("upserted:", ", ".join(sorted(updates)))
+          PY
+
+          echo "=== verify (redacted) ==="
+          for key in TIKTOK_PIXEL_ID NEXT_PUBLIC_TIKTOK_PIXEL_ID TIKTOK_EVENTS_API_ACCESS_TOKEN; do
+            raw="$(grep -m1 "^${key}=" .env | cut -d= -f2- || true)"
+            if [ -z "$raw" ]; then
+              echo "${key}=MISSING"
+            elif [ "$key" = "TIKTOK_EVENTS_API_ACCESS_TOKEN" ]; then
+              echo "${key}=${raw:0:8}…(len=${#raw})"
+            else
+              echo "${key}=${raw}"
+            fi
+          done
+
+          if [ "${RESTART_SERVICES}" = "true" ]; then
+            if [ -f docker-compose.staging.yml ]; then
+              docker compose -f docker-compose.staging.yml up -d --force-recreate --no-deps web api
+            elif [ -f docker-compose.codistan.yml ]; then
+              docker compose -f docker-compose.codistan.yml up -d --force-recreate --no-deps web api
+            else
+              echo "::warning::compose file not found; .env updated but services not restarted"
+            fi
+          fi
+          REMOTE
