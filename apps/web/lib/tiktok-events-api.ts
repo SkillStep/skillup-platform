@@ -78,9 +78,7 @@ function accessToken(): string | null {
 }
 
 /** Map browser Pixel names → Events API standard names (dedupe requires match). */
-export function normalizeTikTokEventsApiEventName(
-  event: string,
-): TikTokEventsApiEventName | null {
+export function normalizeTikTokEventsApiEventName(event: string): TikTokEventsApiEventName | null {
   const trimmed = event.trim();
   if (trimmed === "PageView" || trimmed === "Pageview" || trimmed === "page") {
     return "Pageview";
