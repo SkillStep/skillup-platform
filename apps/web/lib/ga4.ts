@@ -33,6 +33,20 @@ export function isGa4Configured(): boolean {
   return measurementId() !== null;
 }
 
+function gtagScriptAlreadyPresent(id: string): boolean {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") {
+    return false;
+  }
+  if (document.getElementById(SCRIPT_ID)) return true;
+  // GTM Google tag also injects gtag/js for the same Measurement ID — reuse it.
+  const encoded = encodeURIComponent(id);
+  return Boolean(
+    document.querySelector(
+      `script[src*="googletagmanager.com/gtag/js"][src*="${encoded}"], script[src*="googletagmanager.com/gtag/js"][src*="${id}"]`,
+    ),
+  );
+}
+
 function ensureGtag(): GtagFunction | null {
   if (typeof window === "undefined") return null;
   const id = measurementId();
@@ -48,16 +62,19 @@ function ensureGtag(): GtagFunction | null {
     };
   }
 
-  if (!document.getElementById(SCRIPT_ID)) {
-    const script = document.createElement("script");
-    script.id = SCRIPT_ID;
-    script.async = true;
-    script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}`;
-    document.head.appendChild(script);
-    window.gtag("js", new Date());
-    // Keep auto page_view off so SPA navigations do not double-count; we send page_view explicitly.
-    window.gtag("config", id, { send_page_view: false });
+  if (gtagScriptAlreadyPresent(id)) {
+    // GTM (or a prior boot) already owns gtag/js + config. Do not inject a second copy.
+    return window.gtag;
   }
+
+  const script = document.createElement("script");
+  script.id = SCRIPT_ID;
+  script.async = true;
+  script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}`;
+  document.head.appendChild(script);
+  window.gtag("js", new Date());
+  // Keep auto page_view off so SPA navigations do not double-count; we send page_view explicitly.
+  window.gtag("config", id, { send_page_view: false });
 
   return window.gtag;
 }

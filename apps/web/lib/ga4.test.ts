@@ -86,4 +86,32 @@ describe("ga4 loader", () => {
     expect(() => trackGa4PageView()).not.toThrow();
     expect(appended).toEqual([]);
   });
+
+  it("does not inject a second gtag/js when GTM already loaded the Measurement ID", () => {
+    stubBrowser({ metaId: "G-GF9V7B4HSL" });
+    vi.stubGlobal("document", {
+      title: "SkillUp",
+      getElementById: () => null,
+      querySelector: (sel: string) => {
+        if (sel.includes("skillup-ga-measurement-id")) {
+          return { getAttribute: () => "G-GF9V7B4HSL" };
+        }
+        if (sel.includes("gtag/js")) {
+          return { src: "https://www.googletagmanager.com/gtag/js?id=G-GF9V7B4HSL&cx=c&gtm=4e6c21" };
+        }
+        return null;
+      },
+      createElement: () => {
+        const el: { id: string; async: boolean; src: string } = { id: "", async: false, src: "" };
+        return el;
+      },
+      head: {
+        appendChild: (el: { id: string; src: string }) => {
+          appended.push({ id: el.id, src: el.src });
+        },
+      },
+    });
+    expect(bootGa4()).toBe(true);
+    expect(appended).toEqual([]);
+  });
 });
