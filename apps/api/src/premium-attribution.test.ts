@@ -88,4 +88,31 @@ describe("PremiumAttributionInputSchema", () => {
       }),
     ).toThrow();
   });
+
+  it("accepts ttclid for TikTok Events API matching", () => {
+    expect(
+      PremiumAttributionInputSchema.parse({
+        utm: "T",
+        package: "2",
+        parameter: "scotty",
+        payment: "jazzcash",
+        landing: "landing2",
+        ttclid: "e2e_subscribe_listen",
+      }),
+    ).toMatchObject({
+      utm: "T",
+      ttclid: "e2e_subscribe_listen",
+    });
+    expect(
+      sanitizePremiumAttribution({
+        utm: "T",
+        ttclid: "e2e_subscribe_listen",
+        otp: "nope",
+      }),
+    ).toEqual({
+      utm: "T",
+      utm_source: "T",
+      ttclid: "e2e_subscribe_listen",
+    });
+  });
 });

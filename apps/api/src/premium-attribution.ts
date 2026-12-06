@@ -14,6 +14,8 @@ const ATTRIBUTION_STRING_KEYS = [
   "landingPath",
   /** Jazz HE vs NON-HE tag from landing URL (`he=1` / `he=0`). */
   "he",
+  /** TikTok Click ID from ad landing URL (Events API matching). */
+  "ttclid",
 ] as const;
 
 export type PremiumAttribution = Readonly<
@@ -44,6 +46,12 @@ export const PremiumAttributionInputSchema = z
     landing: OptionalAttributionString,
     landingPath: OptionalAttributionString,
     he: OptionalAttributionString,
+    ttclid: z
+      .string()
+      .trim()
+      .max(256)
+      .optional()
+      .transform((value) => (value && value.length > 0 ? value : undefined)),
   })
   .strict();
 
@@ -67,7 +75,8 @@ export function sanitizePremiumAttribution(input: unknown): PremiumAttribution {
     if (typeof raw !== "string") continue;
     const trimmed = raw.trim();
     if (!trimmed) continue;
-    out[key] = clip(trimmed, key === "landingPath" ? 120 : 80);
+    const max = key === "landingPath" ? 120 : key === "ttclid" ? 256 : 80;
+    out[key] = clip(trimmed, max);
   }
 
   if (typeof source["omitFromCampaignReport"] === "boolean") {
