@@ -1,8 +1,8 @@
 # TikTok Pixel integration (SkillUp)
 
-**Status:** implemented in web app (browser Pixel).  
+**Status:** implemented in web app (browser Pixel + Events API dual-send).  
 **Purpose:** let TikTok Ads measure and optimize traffic to the SkillUp TikTok landing and Premium conversions.  
-**Rule:** TikTok Pixel is marketing only. Official Premium Subs / revenue reporting remains payment + attribution data in SkillUp admin — never Pixel counts.
+**Rule:** TikTok Pixel / Events API are marketing only. Official Premium Subs / revenue reporting remains payment + attribution data in SkillUp admin — never Pixel counts.
 
 ---
 
@@ -66,6 +66,20 @@ This is **not** the default `/mainLanding` page (`utm=D`).
 
 `Subscribe` is deduped per `transaction_id` / order id (session **and** localStorage).
 
+### Events API (server-side) dual-send
+
+Browser Pixel + Events API 2.0 for the same five events, with a **shared `event_id`** so TikTok dedupes across channels.
+
+| Piece | Role |
+| --- | --- |
+| `TIKTOK_EVENTS_API_ACCESS_TOKEN` | Server-only access token (GitHub/staging secret; never commit) |
+| `POST /api/campaign/tiktok-event` | Browser → SkillUp → `business-api.tiktok.com/.../event/track/` |
+| `ttclid` | Captured from landing URL + stored 30 days; sent on Events API `user.ttclid` |
+| `_ttp` cookie | Forwarded when present for matching |
+| IP + User-Agent | Taken from the API request for matching |
+
+Funnel events generate a UUID `event_id` and pass it to both Pixel and Events API. `Subscribe` uses the JazzCash **order id** as `event_id` on both channels.
+
 ### JazzCash return + Subscribe reliability (§3A)
 
 JazzCash returns via **cross-site POST** to `/en/account/payment-return` (or `/callback`). SkillUp then redirects to `/en?payment=succeeded&orderId=<id>&cv=<signed receipt>`.
@@ -95,9 +109,15 @@ TIKTOK_PIXEL_ID=DBU5QHBC77UCDH70PUAG
 
 # Optional build-time fallback
 NEXT_PUBLIC_TIKTOK_PIXEL_ID=DBU5QHBC77UCDH70PUAG
+
+# Server-only Events API token (required for dual-send). Never commit the real value.
+TIKTOK_EVENTS_API_ACCESS_TOKEN=
+
+# Optional: Events Manager → Test events code (staging verification only)
+# TIKTOK_EVENTS_API_TEST_CODE=
 ```
 
-If both are unset, the app still uses the client-provided SkillUp Pixel ID above.
+If Pixel IDs are unset, the app still uses the client-provided SkillUp Pixel ID above. Without `TIKTOK_EVENTS_API_ACCESS_TOKEN`, browser Pixel still works; Events API calls are skipped.
 
 ---
 
@@ -121,9 +141,9 @@ Do **not** treat Pixel conversion totals as official subscription counts. Cross-
 | Item | Status |
 | --- | --- |
 | Meta (Facebook) Pixel | Not implemented (no Meta Pixel ID provided) |
-| TikTok Events API (server-side) | Not implemented (no access token provided) |
+| TikTok Events API (server-side) | **Implemented** (token via `TIKTOK_EVENTS_API_ACCESS_TOKEN`) |
 | Changing JazzCash / billing flags | Unchanged |
-| Replacing GA4 or admin attribution | Unchanged — Pixel is additive |
+| Replacing GA4 or admin attribution | Unchanged — Pixel / Events API are additive |
 
 ---
 
@@ -132,8 +152,11 @@ Do **not** treat Pixel conversion totals as official subscription counts. Cross-
 | File | Role |
 | --- | --- |
 | `apps/web/lib/tiktok-pixel.ts` | Pixel bootstrap + `logTikTokEvent` |
+| `apps/web/lib/tiktok-events-api.ts` | Events API 2.0 payload + sender (server) |
+| `apps/web/lib/tiktok-events-client.ts` | Browser bridge + `ttclid` / `_ttp` capture |
+| `apps/web/app/api/campaign/tiktok-event/route.ts` | Dual-send API route |
 | `apps/web/app/tiktok-runtime-config.tsx` | Runtime meta tag |
-| `apps/web/lib/landing-analytics.ts` | Fires TikTok + GA4 together |
+| `apps/web/lib/landing-analytics.ts` | Fires TikTok Pixel + Events API + GA4 |
 | `apps/web/app/mainLanding/landing-analytics-boot.tsx` | Landing view |
 | `apps/web/app/mainLanding/landing-subscribe.tsx` | CTA → InitiateCheckout + AddPaymentInfo |
 | `apps/web/app/[locale]/home-payment-banner.tsx` | Payment success → verify `cv` → Subscribe |
@@ -151,5 +174,5 @@ Do **not** treat Pixel conversion totals as official subscription counts. Cross-
 
 1. Confirm TikTok Ads Manager expects exactly: `PageView`, `ViewContent`, `InitiateCheckout`, `AddPaymentInfo`, `Subscribe`.
 2. Grant Events Manager access for Test Events verification on staging.
-3. Provide Events API access token if server-side matching is required later.
+3. Confirm Events Manager shows **Server** / **Server & browser** for SkillUp Pixel after dual-send is live.
 4. Provide Meta Pixel ID separately if Meta ads need the same treatment.

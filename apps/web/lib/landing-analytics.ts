@@ -1,6 +1,7 @@
 import { logGa4Event } from "./ga4";
 import type { LandingCampaign } from "./landing-campaign";
 import { planCodeForPackage } from "./landing-campaign";
+import { captureTtclidFromLocation, queueTikTokServerEvent } from "./tiktok-events-client";
 import { ensureTikTokPixel, logTikTokEvent } from "./tiktok-pixel";
 import { readStoredAttribution } from "./utm-attribution";
 
@@ -180,14 +181,38 @@ function eventParams(
   };
 }
 
+function dualSendTikTok(
+  eventName: string,
+  params: Readonly<Record<string, string | number | boolean | undefined>>,
+  options: Readonly<{ eventId?: string; orderId?: string }> = {},
+): void {
+  // Capture ttclid early so Events API matching works after JazzCash return.
+  captureTtclidFromLocation();
+  const eventId = queueTikTokServerEvent({
+    event: eventName === "PageView" ? "Pageview" : eventName,
+    eventId: options.eventId,
+    value: typeof params["value"] === "number" ? params["value"] : undefined,
+    currency: typeof params["currency"] === "string" ? params["currency"] : undefined,
+    contentId:
+      typeof params["item_id"] === "string"
+        ? params["item_id"]
+        : typeof params["package_id"] === "string"
+          ? params["package_id"]
+          : undefined,
+    contentName: typeof params["item_name"] === "string" ? params["item_name"] : undefined,
+    orderId: options.orderId,
+  });
+  logTikTokEvent(eventName, params, { eventId });
+}
+
 export function trackLandingView(context: LandingAnalyticsContext): void {
   persistLandingAnalyticsContext(context);
   const params = eventParams(context);
   logGa4Event("landing_view", params);
   logGa4Event("view_item", params);
-  // TikTok (client-approved): PageView + ViewContent on landing open.
-  logTikTokEvent("PageView", params);
-  logTikTokEvent("ViewContent", params);
+  // TikTok (client-approved): PageView + ViewContent on landing open (Pixel + Events API).
+  dualSendTikTok("PageView", params);
+  dualSendTikTok("ViewContent", params);
 }
 
 export function trackAddToCart(context: LandingAnalyticsContext): void {
@@ -196,9 +221,9 @@ export function trackAddToCart(context: LandingAnalyticsContext): void {
   logGa4Event("add_to_cart", params);
   logGa4Event("begin_checkout", eventParams(context));
   // TikTok (client-approved): Subscribe button → InitiateCheckout; JazzCash MSISDN → AddPaymentInfo.
-  // Do not fire AddToCart on TikTok.
-  logTikTokEvent("InitiateCheckout", params);
-  logTikTokEvent("AddPaymentInfo", eventParams(context));
+  // Do not fire AddToCart on TikTok. Dual-send Pixel + Events API with shared event_id.
+  dualSendTikTok("InitiateCheckout", params);
+  dualSendTikTok("AddPaymentInfo", eventParams(context));
 }
 
 function hasSentToken(transactionId: string): boolean {
@@ -258,8 +283,11 @@ export function trackPaymentConversion(
   ensureTikTokPixel();
   // Mark after attempting beacons so a no-op Pixel load can still retry on refresh.
   logGa4Event(context.conversion_event, conversionParams);
-  // TikTok (client-approved): Subscribe only on successful subscription. event_id = order id.
-  // Do not fire CompletePayment on TikTok.
-  logTikTokEvent("Subscribe", conversionParams, { eventId: options.transactionId });
+  // TikTok (client-approved): Subscribe only on successful subscription.
+  // Shared event_id = order id for Pixel + Events API dedupe. No CompletePayment.
+  dualSendTikTok("Subscribe", conversionParams, {
+    eventId: options.transactionId,
+    orderId: options.transactionId,
+  });
   markSentToken(options.transactionId);
 }
