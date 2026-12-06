@@ -232,7 +232,11 @@ export async function sendTikTokEventsApiEvent(
     const code = typeof json.code === "number" ? json.code : response.status;
     // TikTok success code is 0.
     if (response.ok && code === 0) {
-      return { ok: true, code, message: json.message };
+      return {
+        ok: true,
+        code,
+        ...(typeof json.message === "string" ? { message: json.message } : {}),
+      };
     }
     return {
       ok: false,
@@ -244,7 +248,7 @@ export async function sendTikTokEventsApiEvent(
     return {
       ok: false,
       reason: "network_error",
-      message: error instanceof Error ? error.message : "unknown",
+      ...(error instanceof Error ? { message: error.message } : { message: "unknown" }),
     };
   }
 }

@@ -188,19 +188,23 @@ function dualSendTikTok(
 ): void {
   // Capture ttclid early so Events API matching works after JazzCash return.
   captureTtclidFromLocation();
+  const value = typeof params["value"] === "number" ? params["value"] : undefined;
+  const currency = typeof params["currency"] === "string" ? params["currency"] : "";
+  const contentId =
+    typeof params["item_id"] === "string"
+      ? params["item_id"]
+      : typeof params["package_id"] === "string"
+        ? params["package_id"]
+        : "";
+  const contentName = typeof params["item_name"] === "string" ? params["item_name"] : "";
   const eventId = queueTikTokServerEvent({
     event: eventName === "PageView" ? "Pageview" : eventName,
-    eventId: options.eventId,
-    value: typeof params["value"] === "number" ? params["value"] : undefined,
-    currency: typeof params["currency"] === "string" ? params["currency"] : undefined,
-    contentId:
-      typeof params["item_id"] === "string"
-        ? params["item_id"]
-        : typeof params["package_id"] === "string"
-          ? params["package_id"]
-          : undefined,
-    contentName: typeof params["item_name"] === "string" ? params["item_name"] : undefined,
-    orderId: options.orderId,
+    ...(options.eventId ? { eventId: options.eventId } : {}),
+    ...(typeof value === "number" ? { value } : {}),
+    ...(currency ? { currency } : {}),
+    ...(contentId ? { contentId } : {}),
+    ...(contentName ? { contentName } : {}),
+    ...(options.orderId ? { orderId: options.orderId } : {}),
   });
   logTikTokEvent(eventName, params, { eventId });
 }

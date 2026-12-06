@@ -73,33 +73,48 @@ export async function POST(request: Request): Promise<NextResponse> {
       ? body.pageUrl.trim().slice(0, 2048)
       : request.headers.get("referer")?.trim() || "https://skillupshop.codistan.org/";
 
+  const pageReferrer =
+    typeof body.pageReferrer === "string" ? body.pageReferrer.trim().slice(0, 2048) : "";
+  const testEventCode =
+    typeof body.testEventCode === "string" ? body.testEventCode.trim().slice(0, 64) : "";
+  const ttclid = typeof body.ttclid === "string" ? body.ttclid.trim().slice(0, 256) : "";
+  const ttp = typeof body.ttp === "string" ? body.ttp.trim().slice(0, 256) : "";
+  const email = typeof body.email === "string" ? body.email.trim().slice(0, 320) : "";
+  const phone = typeof body.phone === "string" ? body.phone.trim().slice(0, 32) : "";
+  const externalId =
+    typeof body.externalId === "string" ? body.externalId.trim().slice(0, 128) : "";
+  const currency = typeof body.currency === "string" ? body.currency.trim().slice(0, 8) : "";
+  const contentId = typeof body.contentId === "string" ? body.contentId.trim().slice(0, 128) : "";
+  const contentName =
+    typeof body.contentName === "string" ? body.contentName.trim().slice(0, 256) : "";
+  const orderId = typeof body.orderId === "string" ? body.orderId.trim().slice(0, 128) : "";
+  const ip = clientIp(request);
+  const userAgent = request.headers.get("user-agent")?.slice(0, 512) ?? "";
+  const value =
+    typeof body.value === "number" && Number.isFinite(body.value) ? body.value : undefined;
+
   const result = await sendTikTokEventsApiEvent({
     event,
     eventId,
-    eventTime: typeof body.eventTime === "number" ? body.eventTime : undefined,
+    ...(typeof body.eventTime === "number" ? { eventTime: body.eventTime } : {}),
     pageUrl,
-    pageReferrer:
-      typeof body.pageReferrer === "string" ? body.pageReferrer.trim().slice(0, 2048) : undefined,
-    testEventCode:
-      typeof body.testEventCode === "string" ? body.testEventCode.trim().slice(0, 64) : undefined,
+    ...(pageReferrer ? { pageReferrer } : {}),
+    ...(testEventCode ? { testEventCode } : {}),
     user: {
-      ttclid: typeof body.ttclid === "string" ? body.ttclid.trim().slice(0, 256) : undefined,
-      ttp: typeof body.ttp === "string" ? body.ttp.trim().slice(0, 256) : undefined,
-      ip: clientIp(request),
-      userAgent: request.headers.get("user-agent")?.slice(0, 512) || undefined,
-      email: typeof body.email === "string" ? body.email.trim().slice(0, 320) : undefined,
-      phoneE164: typeof body.phone === "string" ? body.phone.trim().slice(0, 32) : undefined,
-      externalId:
-        typeof body.externalId === "string" ? body.externalId.trim().slice(0, 128) : undefined,
+      ...(ttclid ? { ttclid } : {}),
+      ...(ttp ? { ttp } : {}),
+      ...(ip ? { ip } : {}),
+      ...(userAgent ? { userAgent } : {}),
+      ...(email ? { email } : {}),
+      ...(phone ? { phoneE164: phone } : {}),
+      ...(externalId ? { externalId } : {}),
     },
     properties: {
-      value: typeof body.value === "number" && Number.isFinite(body.value) ? body.value : undefined,
-      currency: typeof body.currency === "string" ? body.currency.trim().slice(0, 8) : undefined,
-      contentId:
-        typeof body.contentId === "string" ? body.contentId.trim().slice(0, 128) : undefined,
-      contentName:
-        typeof body.contentName === "string" ? body.contentName.trim().slice(0, 256) : undefined,
-      orderId: typeof body.orderId === "string" ? body.orderId.trim().slice(0, 128) : undefined,
+      ...(typeof value === "number" ? { value } : {}),
+      ...(currency ? { currency } : {}),
+      ...(contentId ? { contentId } : {}),
+      ...(contentName ? { contentName } : {}),
+      ...(orderId ? { orderId } : {}),
     },
   });
 
