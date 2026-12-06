@@ -259,6 +259,7 @@ jobs:
           TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
           TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
           TWILIO_PHONE_NUMBER: ${{ secrets.TWILIO_PHONE_NUMBER }}
+          TIKTOK_EVENTS_API_ACCESS_TOKEN: ${{ secrets.TIKTOK_EVENTS_API_ACCESS_TOKEN }}
         with:
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_SSH_USER }}
@@ -309,10 +310,19 @@ jobs:
                 # GTM web container (public). GA4 stays on gtag until published inside GTM.
                 'GTM_CONTAINER_ID': 'GTM-KX542Z7G',
                 'NEXT_PUBLIC_GTM_CONTAINER_ID': 'GTM-KX542Z7G',
+                # TikTok Pixel ID (public / client-visible).
+                'TIKTOK_PIXEL_ID': 'DBU5QHBC77UCDH70PUAG',
+                'NEXT_PUBLIC_TIKTOK_PIXEL_ID': 'DBU5QHBC77UCDH70PUAG',
                 # Client campaign daily report + Logs emails at 06:00 Asia/Karachi (requires EMAIL_PROVIDER=smtp).
                 'CAMPAIGN_DAILY_REPORT_TO': 'm.abdullah73111@gmail.com,moizkhalid2000@gmail.com,fatima@digisphere.com.pk',
                 'CAMPAIGN_DAILY_REPORT_HOUR_PKT': '6',
             }
+            # TikTok Events API: server-only access token (never commit the value; GitHub Actions secret).
+            tiktok_events_api_token = (os.environ.get('TIKTOK_EVENTS_API_ACCESS_TOKEN') or '').strip()
+            if tiktok_events_api_token:
+                updates['TIKTOK_EVENTS_API_ACCESS_TOKEN'] = tiktok_events_api_token
+            else:
+                print('TikTok Events API token not supplied by GitHub; preserving any existing server-side token')
             # SMS OTP: enable Twilio only when the protected staging credentials are present.
             twilio_sid = (os.environ.get('TWILIO_ACCOUNT_SID') or '').strip()
             twilio_token = (os.environ.get('TWILIO_AUTH_TOKEN') or '').strip()
