@@ -97,7 +97,9 @@ describe("ga4 loader", () => {
           return { getAttribute: () => "G-GF9V7B4HSL" };
         }
         if (sel.includes("gtag/js")) {
-          return { src: "https://www.googletagmanager.com/gtag/js?id=G-GF9V7B4HSL&cx=c&gtm=4e6c21" };
+          return {
+            src: "https://www.googletagmanager.com/gtag/js?id=G-GF9V7B4HSL&cx=c&gtm=4e6c21",
+          };
         }
         return null;
       },
