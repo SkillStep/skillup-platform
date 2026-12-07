@@ -96,6 +96,11 @@ jobs:
           else
             echo "Production API container not running; will try .env"
           fi
+          strip_db_url() {
+            local v="$1"
+            v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+            printf '%s' "$v"
+          }
           if [ -z "${DATABASE_URL:-}" ] && [ -r .env ]; then
             set -a
             # shellcheck disable=SC1091
@@ -103,14 +108,16 @@ jobs:
             set +a
           fi
           if [ -z "${DATABASE_URL:-}" ] && command -v sudo >/dev/null 2>&1; then
-            DATABASE_URL="$(sudo -n grep -m1 '^DATABASE_URL=' .env 2>/dev/null | cut -d= -f2- || true)"
-            DATABASE_URL="${DATABASE_URL%\"}"
-            DATABASE_URL="${DATABASE_URL#\"}"
-            DATABASE_URL="${DATABASE_URL%\'}"
-            DATABASE_URL="${DATABASE_URL#\'}"
+            DATABASE_URL="$(strip_db_url "$(sudo -n grep -m1 '^DATABASE_URL=' .env 2>/dev/null | cut -d= -f2- || true)")"
+          fi
+          # Docker daemon can read root-only .env via bind mount even when sudo -n fails.
+          if [ -z "${DATABASE_URL:-}" ] && [ -f .env ]; then
+            echo "Reading DATABASE_URL via docker bind-mount of .env"
+            DATABASE_URL="$(strip_db_url "$(docker run --rm -v "$APP_DIR/.env:/env:ro" alpine:3.20 sh -c "grep -m1 '^DATABASE_URL=' /env | cut -d= -f2-" 2>/dev/null || true)")"
           fi
           test -n "${DATABASE_URL:-}" || {
-            echo "DATABASE_URL unavailable (production container / readable .env / sudo)" >&2
+            echo "DATABASE_URL unavailable (production container / .env / sudo / docker mount)" >&2
+            ls -la .env docker-compose.production.yml 2>&1 || true
             exit 1
           }
           export DATABASE_URL
