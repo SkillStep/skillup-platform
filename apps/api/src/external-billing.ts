@@ -900,11 +900,7 @@ export function createExternalBillingService(
       const tryRecordCampaignOrder = async (): Promise<boolean> => {
         if (!shouldRecordCampaignOrderFromWebhook(event.type)) return false;
         try {
-          const recorded = await recordPaymentServiceCampaignOrder(
-            options.pool,
-            event,
-            observedAt,
-          );
+          const recorded = await recordPaymentServiceCampaignOrder(options.pool, event, observedAt);
           if (recorded?.attributionEmpty) {
             console.warn(
               `[billing-webhook] campaign order ${recorded.orderId} has empty attribution user=${event.userId}`,
