@@ -93,10 +93,7 @@ function signedEvent(
   createdAt: string,
   data: Readonly<Record<string, unknown>> = {},
 ): Readonly<{ rawBody: Buffer; signature: string; eventHeader: string }> {
-  const rawBody = Buffer.from(
-    JSON.stringify({ eventId, type, userId, createdAt, data }),
-    "utf8",
-  );
+  const rawBody = Buffer.from(JSON.stringify({ eventId, type, userId, createdAt, data }), "utf8");
   return {
     rawBody,
     signature: createHmac("sha256", webhookSecret).update(rawBody).digest("hex"),

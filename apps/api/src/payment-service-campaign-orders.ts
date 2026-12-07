@@ -64,7 +64,9 @@ export function paymentServiceMerchantReference(now: Date): string {
   return `Goo${pakistanStamp(now)}${randomBytes(1).toString("hex").toUpperCase()}`;
 }
 
-export function extractPaymentServicePaymentId(data: Readonly<Record<string, unknown>>): string | null {
+export function extractPaymentServicePaymentId(
+  data: Readonly<Record<string, unknown>>,
+): string | null {
   return (
     asNonEmptyString(data["paymentId"]) ??
     asNonEmptyString(data["payment_id"]) ??
@@ -300,9 +302,7 @@ export async function recordPaymentServiceCampaignOrder(
 
     let orderId: string | null = null;
     for (let attempt = 0; attempt < 8; attempt += 1) {
-      const merchantReference = paymentServiceMerchantReference(
-        new Date(now.getTime() + attempt),
-      );
+      const merchantReference = paymentServiceMerchantReference(new Date(now.getTime() + attempt));
       try {
         await connection.query("savepoint ps_campaign_order");
         const inserted = await connection.query<{ id: string }>(

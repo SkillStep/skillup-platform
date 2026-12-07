@@ -905,7 +905,11 @@ export function createExternalBillingService(
         let campaignOrderRecorded = false;
         if (shouldRecordCampaignOrderFromWebhook(event.type)) {
           try {
-            const recorded = await recordPaymentServiceCampaignOrder(options.pool, event, observedAt);
+            const recorded = await recordPaymentServiceCampaignOrder(
+              options.pool,
+              event,
+              observedAt,
+            );
             campaignOrderRecorded = Boolean(recorded);
             if (recorded?.attributionEmpty) {
               console.warn(
