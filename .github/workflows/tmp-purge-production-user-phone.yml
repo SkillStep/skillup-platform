@@ -81,19 +81,28 @@ jobs:
           test -n "$APP_DIR" || { echo "No /opt/skillup-production or /opt/skillup found" >&2; exit 1; }
           cd "$APP_DIR"
           echo "Using APP_DIR=$(pwd)"
+          docker ps --format 'table {{.Names}}\t{{.Status}}' | head -n 40 || true
 
-          # Production .env is often root-only; prefer env from running API container.
-          API_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-api-production|skillup-api' | head -n1 || true)"
+          # Never use staging containers on a shared host. Production API only.
+          API_CTN=""
+          if docker ps --format '{{.Names}}' | grep -qx 'skillup-api-production-container'; then
+            API_CTN="skillup-api-production-container"
+          fi
+
+          DATABASE_URL=""
           if [ -n "$API_CTN" ]; then
             echo "Reading DATABASE_URL from container $API_CTN"
             DATABASE_URL="$(docker exec "$API_CTN" printenv DATABASE_URL 2>/dev/null || true)"
+          else
+            echo "Production API container not running; will try .env"
           fi
           if [ -z "${DATABASE_URL:-}" ] && [ -r .env ]; then
             set -a
             # shellcheck disable=SC1091
             source .env
             set +a
-          elif [ -z "${DATABASE_URL:-}" ] && command -v sudo >/dev/null 2>&1; then
+          fi
+          if [ -z "${DATABASE_URL:-}" ] && command -v sudo >/dev/null 2>&1; then
             DATABASE_URL="$(sudo -n grep -m1 '^DATABASE_URL=' .env 2>/dev/null | cut -d= -f2- || true)"
             DATABASE_URL="${DATABASE_URL%\"}"
             DATABASE_URL="${DATABASE_URL#\"}"
@@ -101,8 +110,7 @@ jobs:
             DATABASE_URL="${DATABASE_URL#\'}"
           fi
           test -n "${DATABASE_URL:-}" || {
-            echo "DATABASE_URL unavailable (container env / readable .env / sudo)" >&2
-            docker ps --format 'table {{.Names}}\t{{.Status}}' | head -n 40 || true
+            echo "DATABASE_URL unavailable (production container / readable .env / sudo)" >&2
             exit 1
           }
           export DATABASE_URL
@@ -116,11 +124,25 @@ jobs:
           last10="${digits: -10}"
           e164="+92${last10}"
 
+          # Production Postgres is externally managed; host networking reaches it.
+          # If URL still uses a compose DNS name, join the production API network.
+          PSQL_NETWORK_ARGS=(--network host)
+          db_host="$(printf '%s' "$DATABASE_URL" | sed -E 's|^[a-zA-Z]+://([^/@]+@)?([^/:?]+).*|\2|')"
+          echo "DATABASE host=${db_host}"
+          if [ -n "$API_CTN" ] && [[ "$db_host" =~ ^(postgres|db|database|skillup-postgres) ]]; then
+            API_NET="$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$API_CTN" | awk 'NF{print; exit}')"
+            test -n "$API_NET" || { echo "Could not resolve docker network for $API_CTN" >&2; exit 1; }
+            PSQL_NETWORK_ARGS=(--network "$API_NET")
+            echo "Using compose network $API_NET for psql"
+          else
+            echo "Using host network for psql"
+          fi
+
           psql_exec() {
-            # Ephemeral client container can reach managed Postgres via DATABASE_URL.
             if [ "${1:-}" = "-f" ]; then
               echo "Using docker postgres:16-alpine psql -f"
               docker run --rm -i \
+                "${PSQL_NETWORK_ARGS[@]}" \
                 -e DATABASE_URL="$DATABASE_URL" \
                 postgres:16-alpine \
                 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 <"$2"
@@ -128,6 +150,7 @@ jobs:
             fi
             echo "Using docker postgres:16-alpine psql"
             docker run --rm -i \
+              "${PSQL_NETWORK_ARGS[@]}" \
               -e DATABASE_URL="$DATABASE_URL" \
               postgres:16-alpine \
               psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 "$@" </dev/null
