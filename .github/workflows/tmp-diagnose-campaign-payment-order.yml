@@ -1,0 +1,165 @@
+name: Temporary Diagnose Campaign Payment Order
+
+on:
+  workflow_dispatch:
+    inputs:
+      user_id:
+        description: SkillUp user UUID
+        required: true
+        type: string
+        default: "564a5e0d-de0a-4ef1-95ba-ce86f6fe9742"
+      payment_id:
+        description: Digisphere payment id (optional)
+        required: false
+        type: string
+        default: "1ef00fb8-c9cb-4c59-bdc2-36d4ae58803d"
+      completed_event_id:
+        description: payment.completed eventId
+        required: false
+        type: string
+        default: "e1358911-2098-49d8-983b-18627066ad04"
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Inspect orders / attribution / webhook / logs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: codistan-staging
+    steps:
+      - name: SSH diagnose
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          USER_ID: ${{ inputs.user_id }}
+          PAYMENT_ID: ${{ inputs.payment_id }}
+          COMPLETED_EVENT_ID: ${{ inputs.completed_event_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${STAGING_HOST:-}"
+          test -n "${STAGING_SSH_USER:-}"
+          test -n "${STAGING_SSH_KEY:-}"
+
+          key_file="$RUNNER_TEMP/staging-diag-key"
+          known_hosts_file="$RUNNER_TEMP/staging-diag-known-hosts"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$STAGING_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          ssh \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$known_hosts_file" \
+            -o StrictHostKeyChecking=yes \
+            "$STAGING_SSH_USER@$STAGING_HOST" \
+            "USER_ID=$(printf '%q' "$USER_ID") PAYMENT_ID=$(printf '%q' "$PAYMENT_ID") COMPLETED_EVENT_ID=$(printf '%q' "$COMPLETED_EVENT_ID") bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          set -a
+          # shellcheck disable=SC1091
+          source .env
+          set +a
+
+          export PGHOST=127.0.0.1
+          export PGPORT=5443
+          export PGUSER="${POSTGRES_USER:-skillup_staging}"
+          export PGDATABASE="${POSTGRES_DB:-skillup_staging}"
+          export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}"
+
+          psql_table() {
+            psql -X -v ON_ERROR_STOP=1 "$@" </dev/null
+          }
+
+          echo "=== host / release ==="
+          echo "HOSTNAME=$(hostname)"
+          echo "RELEASE_SHA=${RELEASE_SHA:-unknown}"
+          docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}' | head -n 40 || true
+          echo "API_IMAGE=$(docker inspect skillup-api-staging-container --format '{{.Config.Image}}' 2>/dev/null || true)"
+          echo "API_CREATED=$(docker inspect skillup-api-staging-container --format '{{.Created}}' 2>/dev/null || true)"
+
+          echo "=== user / attribution ==="
+          psql_table -c "SELECT id::text, status, premium_attribution
+            FROM users WHERE id = '${USER_ID}'::uuid;"
+
+          echo "=== wallet-link intents (attribution / plan) ==="
+          psql_table -c "SELECT id::text, status, plan_code, attribution, created_at, updated_at
+            FROM jazzcash_wallet_link_intents
+            WHERE user_id = '${USER_ID}'::uuid
+            ORDER BY updated_at DESC NULLS LAST, created_at DESC
+            LIMIT 5;"
+
+          echo "=== payment_service_subscription_state ==="
+          psql_table -c "SELECT user_id::text, entitlement_id::text, external_subscription_id,
+              subscription_status, external_plan_code, wallet_status,
+              current_period_paid, last_payment_status, last_event_created_at, last_synced_at
+            FROM payment_service_subscription_state
+            WHERE user_id = '${USER_ID}'::uuid;"
+
+          echo "=== entitlements ==="
+          psql_table -c "SELECT e.id::text, e.status, e.starts_at, e.ends_at, e.source_order_id::text, c.code AS plan_code
+            FROM entitlements e
+            LEFT JOIN commercial_plan_versions v ON v.id = e.plan_version_id
+            LEFT JOIN commercial_plans c ON c.id = v.plan_id
+            WHERE e.user_id = '${USER_ID}'::uuid
+            ORDER BY e.created_at DESC
+            LIMIT 10;"
+
+          echo "=== payment_orders ==="
+          psql_table -c "SELECT id::text, status, amount_minor, currency, provider, idempotency_key,
+              merchant_reference, provider_reference, attribution, completed_at, created_at
+            FROM payment_orders
+            WHERE user_id = '${USER_ID}'::uuid
+            ORDER BY created_at DESC
+            LIMIT 20;"
+
+          echo "=== payment_events for user orders ==="
+          psql_table -c "SELECT pe.id::text, pe.order_id::text, pe.provider, pe.provider_event_id,
+              pe.event_type, pe.provider_status, pe.received_at
+            FROM payment_events pe
+            JOIN payment_orders po ON po.id = pe.order_id
+            WHERE po.user_id = '${USER_ID}'::uuid
+            ORDER BY pe.received_at DESC
+            LIMIT 20;"
+
+          echo "=== webhook events (incl completed) ==="
+          psql_table -c "SELECT event_id, event_type, processing_status, error_code,
+              event_created_at, processed_at, payload_digest
+            FROM payment_service_webhook_events
+            WHERE user_id = '${USER_ID}'::uuid
+               OR event_id IN (
+                 '${COMPLETED_EVENT_ID}',
+                 '82dd66c4-0829-4dec-ac34-ae3e374a1e62',
+                 'bf8633a9-6284-4214-8788-5ca277639dd6'
+               )
+            ORDER BY event_created_at DESC
+            LIMIT 30;"
+
+          echo "=== idempotency probe for Digisphere payment ==="
+          psql_table -c "SELECT id::text, user_id::text, status, idempotency_key, amount_minor, attribution
+            FROM payment_orders
+            WHERE idempotency_key = 'payment-service:${PAYMENT_ID}'
+               OR provider_reference IN ('${PAYMENT_ID}', 'T202612071422260641', '202612071422276128939552')
+            ORDER BY created_at DESC;"
+
+          echo "=== active plan catalog ==="
+          psql_table -c "SELECT code, plan_version_id::text FROM active_commercial_plan_catalog
+            WHERE code IN ('premium-monthly','premium-yearly')
+            ORDER BY code;"
+
+          echo "=== api logs: campaign / webhook / billing ==="
+          docker logs skillup-api-staging-container --since 6h 2>&1 | \
+            grep -E 'payment-service-campaign|billing-webhook|campaign order|payment\.completed|subscription\.activated|e1358911|1ef00fb8|missing paymentId|missing amountMinor|attribution empty|could not resolve|failed to record campaign' | \
+            tail -n 200 || true
+
+          echo "=== api image contains campaign module? ==="
+          docker exec skillup-api-staging-container sh -lc \
+            'ls -la /app/apps/api/dist/payment-service-campaign-orders.js 2>/dev/null || ls -la /app/dist/payment-service-campaign-orders.js 2>/dev/null || find /app -name "payment-service-campaign-orders*" 2>/dev/null | head'
+          REMOTE
+
+          rm -f "$key_file" "$known_hosts_file"
