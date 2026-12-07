@@ -929,7 +929,7 @@ export function createExternalBillingService(
           }
         }
 
-        let status;
+        let status: ExternalPaymentStatus;
         try {
           status = await getStatusWithTimeout(
             () => options.client.getStatus(event.userId),
