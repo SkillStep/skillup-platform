@@ -68,18 +68,21 @@ jobs:
           docker restart "$WEB_CTN" </dev/null
 
           echo "=== wait healthy ==="
-          for i in $(seq 1 30); do
-            if docker exec "$WEB_CTN" wget -qO- http://127.0.0.1:3000/api/health 2>/dev/null | grep -q ok; then
-              echo "web health ok after ${i}s"
+          ok=0
+          for i in $(seq 1 60); do
+            code="$(docker exec "$WEB_CTN" wget -q -S -O /dev/null http://127.0.0.1:3000/landing2 2>&1 | awk '/HTTP\//{print $2; exit}' || true)"
+            if [ "${code:-}" = "200" ] || [ "${code:-}" = "307" ] || [ "${code:-}" = "308" ]; then
+              echo "web landing ok after ${i}s (HTTP ${code})"
+              ok=1
               break
-            fi
-            if [ "$i" -eq 30 ]; then
-              echo "web health not ok after 30s" >&2
-              docker logs --tail 80 "$WEB_CTN" || true
-              exit 1
             fi
             sleep 1
           done
+          if [ "$ok" != "1" ]; then
+            echo "web landing not ready after 60s" >&2
+            docker logs --tail 120 "$WEB_CTN" || true
+            exit 1
+          fi
 
           # Drop any leftover Next.js fetch/ISR cache dirs if present in the container.
           docker exec "$WEB_CTN" sh -c 'rm -rf /app/apps/web/.next/cache/* 2>/dev/null || rm -rf /app/.next/cache/* 2>/dev/null || true' </dev/null || true
