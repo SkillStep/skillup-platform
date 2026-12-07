@@ -71,19 +71,42 @@ jobs:
             "PHONE_LOCAL=$(printf '%q' "$PHONE_LOCAL") bash -s" <<'REMOTE'
           set -euo pipefail
 
-          if [ -d /opt/skillup-production ] && [ -f /opt/skillup-production/.env ]; then
-            cd /opt/skillup-production
-          elif [ -d /opt/skillup ] && [ -f /opt/skillup/.env ]; then
-            cd /opt/skillup
-          else
-            echo "No /opt/skillup-production or /opt/skillup .env found" >&2
-            exit 1
-          fi
+          APP_DIR=""
+          for candidate in /opt/skillup-production /opt/skillup; do
+            if [ -d "$candidate" ]; then
+              APP_DIR="$candidate"
+              break
+            fi
+          done
+          test -n "$APP_DIR" || { echo "No /opt/skillup-production or /opt/skillup found" >&2; exit 1; }
+          cd "$APP_DIR"
           echo "Using APP_DIR=$(pwd)"
-          set -a
-          # shellcheck disable=SC1091
-          source .env
-          set +a
+
+          # Production .env is often root-only; prefer env from running API container.
+          API_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-api-production|skillup-api' | head -n1 || true)"
+          if [ -n "$API_CTN" ]; then
+            echo "Reading DATABASE_URL from container $API_CTN"
+            DATABASE_URL="$(docker exec "$API_CTN" printenv DATABASE_URL 2>/dev/null || true)"
+          fi
+          if [ -z "${DATABASE_URL:-}" ] && [ -r .env ]; then
+            set -a
+            # shellcheck disable=SC1091
+            source .env
+            set +a
+          elif [ -z "${DATABASE_URL:-}" ] && command -v sudo >/dev/null 2>&1; then
+            DATABASE_URL="$(sudo -n grep -m1 '^DATABASE_URL=' .env 2>/dev/null | cut -d= -f2- || true)"
+            DATABASE_URL="${DATABASE_URL%\"}"
+            DATABASE_URL="${DATABASE_URL#\"}"
+            DATABASE_URL="${DATABASE_URL%\'}"
+            DATABASE_URL="${DATABASE_URL#\'}"
+          fi
+          test -n "${DATABASE_URL:-}" || {
+            echo "DATABASE_URL unavailable (container env / readable .env / sudo)" >&2
+            docker ps --format 'table {{.Names}}\t{{.Status}}' | head -n 40 || true
+            exit 1
+          }
+          export DATABASE_URL
+          echo "DATABASE_URL loaded (len=${#DATABASE_URL})"
 
           digits="$(printf '%s' "$PHONE_LOCAL" | tr -cd '0-9')"
           if [ "${#digits}" -lt 10 ]; then
@@ -94,45 +117,20 @@ jobs:
           e164="+92${last10}"
 
           psql_exec() {
-            if [ -n "${DATABASE_URL:-}" ]; then
-              echo "Using DATABASE_URL"
-              if [ "${1:-}" = "-f" ]; then
-                psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "$2"
-              else
-                psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 "$@" </dev/null
-              fi
+            # Ephemeral client container can reach managed Postgres via DATABASE_URL.
+            if [ "${1:-}" = "-f" ]; then
+              echo "Using docker postgres:16-alpine psql -f"
+              docker run --rm -i \
+                -e DATABASE_URL="$DATABASE_URL" \
+                postgres:16-alpine \
+                psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 <"$2"
               return 0
             fi
-
-            export PGUSER="${POSTGRES_USER:-skillup}"
-            export PGDATABASE="${POSTGRES_DB:-skillup}"
-            export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD or DATABASE_URL missing in .env}"
-
-            if docker ps --format '{{.Names}}' 2>/dev/null | grep -Eq 'skillup-postgres'; then
-              PG_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-postgres' | head -n1)"
-              echo "Using docker postgres container $PG_CTN"
-              if [ "${1:-}" = "-f" ]; then
-                docker exec -i -e PGPASSWORD="$PGPASSWORD" "$PG_CTN" \
-                  psql -X -v ON_ERROR_STOP=1 -U "$PGUSER" -d "$PGDATABASE" <"$2"
-              else
-                docker exec -i -e PGPASSWORD="$PGPASSWORD" "$PG_CTN" \
-                  psql -X -v ON_ERROR_STOP=1 -U "$PGUSER" -d "$PGDATABASE" "$@" </dev/null
-              fi
-            else
-              export PGHOST=127.0.0.1
-              if (echo >/dev/tcp/127.0.0.1/5432) >/dev/null 2>&1; then
-                export PGPORT=5432
-              elif (echo >/dev/tcp/127.0.0.1/5443) >/dev/null 2>&1; then
-                export PGPORT=5443
-              elif (echo >/dev/tcp/127.0.0.1/5433) >/dev/null 2>&1; then
-                export PGPORT=5433
-              else
-                echo "No DATABASE_URL and no local postgres listener" >&2
-                exit 1
-              fi
-              echo "Using host postgres PGPORT=$PGPORT"
-              psql -X -v ON_ERROR_STOP=1 "$@" </dev/null
-            fi
+            echo "Using docker postgres:16-alpine psql"
+            docker run --rm -i \
+              -e DATABASE_URL="$DATABASE_URL" \
+              postgres:16-alpine \
+              psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 "$@" </dev/null
           }
 
           echo "=== target phone ==="
