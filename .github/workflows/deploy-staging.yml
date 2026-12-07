@@ -264,6 +264,7 @@ jobs:
           TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
           TWILIO_PHONE_NUMBER: ${{ secrets.TWILIO_PHONE_NUMBER }}
           TIKTOK_EVENTS_API_ACCESS_TOKEN: ${{ secrets.TIKTOK_EVENTS_API_ACCESS_TOKEN }}
+          STAGING_FIXED_ADMIN_PASSWORD: ${{ secrets.STAGING_FIXED_ADMIN_PASSWORD }}
         with:
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_SSH_USER }}
@@ -271,7 +272,7 @@ jobs:
           fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
           timeout: 60s
           command_timeout: 20m
-          envs: IMAGE_BASE,IMAGE_TAG,PIPELINE_ID,WEB_ARTIFACT_REF,WEB_IMAGE_DIGEST,API_ARTIFACT_REF,API_IMAGE_DIGEST,AI_ARTIFACT_REF,AI_IMAGE_DIGEST,PREVIOUS_RELEASE_REF,COMPOSE_B64,EXPECTED_IMAGE_ARCHIVE_SHA,EXPECTED_IMAGE_MANIFEST_SHA,JAZZCASH_V11_MERCHANT_ID,JAZZCASH_V11_PASSWORD,JAZZCASH_V11_INTEGRITY_SALT,JAZZCASH_V11_RETURN_URL,JAZZCASH_V11_REFUND_URL,TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN,TWILIO_PHONE_NUMBER,TIKTOK_EVENTS_API_ACCESS_TOKEN
+          envs: IMAGE_BASE,IMAGE_TAG,PIPELINE_ID,WEB_ARTIFACT_REF,WEB_IMAGE_DIGEST,API_ARTIFACT_REF,API_IMAGE_DIGEST,AI_ARTIFACT_REF,AI_IMAGE_DIGEST,PREVIOUS_RELEASE_REF,COMPOSE_B64,EXPECTED_IMAGE_ARCHIVE_SHA,EXPECTED_IMAGE_MANIFEST_SHA,JAZZCASH_V11_MERCHANT_ID,JAZZCASH_V11_PASSWORD,JAZZCASH_V11_INTEGRITY_SALT,JAZZCASH_V11_RETURN_URL,JAZZCASH_V11_REFUND_URL,TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN,TWILIO_PHONE_NUMBER,TIKTOK_EVENTS_API_ACCESS_TOKEN,STAGING_FIXED_ADMIN_PASSWORD
           script: |
             set -euo pipefail
 
@@ -327,6 +328,11 @@ jobs:
                 updates['TIKTOK_EVENTS_API_ACCESS_TOKEN'] = tiktok_events_api_token
             else:
                 print('TikTok Events API token not supplied by GitHub; preserving any existing server-side token')
+            staging_admin_password = (os.environ.get('STAGING_FIXED_ADMIN_PASSWORD') or '').strip()
+            if len(staging_admin_password) >= 20:
+                updates['STAGING_FIXED_ADMIN_PASSWORD'] = staging_admin_password
+            else:
+                print('STAGING_FIXED_ADMIN_PASSWORD secret missing/short; preserving any existing server-side value')
             # SMS OTP: enable Twilio only when the protected staging credentials are present.
             twilio_sid = (os.environ.get('TWILIO_ACCOUNT_SID') or '').strip()
             twilio_token = (os.environ.get('TWILIO_AUTH_TOKEN') or '').strip()
@@ -522,9 +528,10 @@ jobs:
               node node_modules/@skillup/database/dist/complete-launch-seed-v2.js
             docker compose -f docker-compose.staging.yml run --rm --no-deps api \
               node node_modules/@skillup/database/dist/cli/complete-launch-smoke.js
-            # Pass password explicitly: env_file alone has left ensure with an empty secret
-            # (operator suspended / credentials deleted) after containment.
-            STAGING_FIXED_ADMIN_PASSWORD="$(python3 - <<'PY'
+            # Prefer GitHub environment secret; fall back to server .env. Pass via -e so ensure
+            # cannot miss the value after containment deletes credentials.
+            if [ -z "${STAGING_FIXED_ADMIN_PASSWORD:-}" ] || [ "${#STAGING_FIXED_ADMIN_PASSWORD}" -lt 20 ]; then
+              STAGING_FIXED_ADMIN_PASSWORD="$(python3 - <<'PY'
             from pathlib import Path
             path = Path('.env')
             if not path.exists():
@@ -538,7 +545,8 @@ jobs:
               print(val, end='')
               break
             PY
-            )"
+              )"
+            fi
             export STAGING_FIXED_ADMIN_PASSWORD
             echo "STAGING_ADMIN_PASSWORD_LEN=${#STAGING_FIXED_ADMIN_PASSWORD}"
             docker compose -f docker-compose.staging.yml run --rm --no-deps \
