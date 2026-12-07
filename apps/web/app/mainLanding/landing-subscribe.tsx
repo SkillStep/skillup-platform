@@ -118,7 +118,9 @@ export function LandingSubscribeCard({
           setMessage(error.message ?? "Premium could not be activated for testing.");
           return;
         }
-        window.location.assign("/en?payment=succeeded");
+        // Include orderId so TikTok Subscribe / GA conversion can fire on return.
+        const bypassOrderId = `bypass-${Date.now()}`;
+        window.location.assign(`/en?payment=succeeded&orderId=${encodeURIComponent(bypassOrderId)}`);
         return;
       }
 

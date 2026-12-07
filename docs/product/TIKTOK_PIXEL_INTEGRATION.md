@@ -10,7 +10,7 @@
 
 | Item | Value |
 | --- | --- |
-| Campaign landing | `https://skillupshop.codistan.org/landing2?utm=T&package=2&parameter=20percentoff&payment=jazzcash` |
+| Campaign landing | `https://skillupshop.com/landing2?utm=T&package=2&parameter=scotty&payment=jazzcash` |
 | SkillUp Pixel ID | `DBU5QHBC77UCDH70PUAG` |
 
 ### Landing meaning
@@ -20,10 +20,21 @@
 | `/landing2` | TikTok / promo landing page |
 | `utm=T` | TikTok traffic source |
 | `package=2` | Yearly Premium package |
-| `parameter=20percentoff` | 20% off yearly offer |
+| `parameter=scotty` | Live TikTok yearly offer (legacy: `20percentoff`) |
 | `payment=jazzcash` | JazzCash checkout |
 
 This is **not** the default `/mainLanding` page (`utm=D`).
+
+### Activate `Subscribe` in Events Manager (campaign setup)
+
+Upper-funnel events (`PageView`, `ViewContent`, `InitiateCheckout`, `AddPaymentInfo`) can show Active after landing CTA clicks. **`Subscribe` only becomes Active after TikTok receives at least one `Subscribe` beacon** (real JazzCash success, or opt-in Test Events activation below).
+
+1. In TikTok Events Manager → Pixel `DBU5QHBC77UCDH70PUAG` → **Test Events**, copy the `TEST…` code.
+2. Open (developer / QA):  
+   `https://skillupshop.com/landing2?utm=T&package=2&parameter=scotty&payment=jazzcash&tt_debug=1&tt_test_event_code=TEST…&tt_activate_subscribe=1`  
+   That enables Pixel debug, attaches the Test Events code, and fires one priming `Subscribe` so the event can be marked Active.
+3. **Team must also complete a real subscribe** on the landing URL (JazzCash MPIN → return with `orderId` + `cv`) so production `Subscribe` traffic is validated — Test Events alone is not enough for ongoing campaign optimization.
+4. Overview cards can lag ~30 minutes; use Test Events / Pixel Helper / Network `analytics.tiktok.com` for immediate proof.
 
 ### Client-approved TikTok events only
 
@@ -124,15 +135,15 @@ If Pixel IDs are unset, the app still uses the client-provided SkillUp Pixel ID 
 ## 4. How to verify
 
 1. Open the TikTok landing:  
-   `/landing2?utm=T&package=2&parameter=20percentoff&payment=jazzcash`
+   `/landing2?utm=T&package=2&parameter=scotty&payment=jazzcash`
 2. Install [TikTok Pixel Helper](https://ads.tiktok.com/help/) (Chrome) or watch Network for `analytics.tiktok.com`.
 3. Landing open → `PageView` + `ViewContent`.
 4. Click **Subscribe Now** (with JazzCash number) → `InitiateCheckout` + `AddPaymentInfo` only (no `AddToCart`).
-5. Complete a staging JazzCash success return: URL must include `orderId=` **and** `cv=`. Confirm one `Subscribe` with matching `event_id` (no `CompletePayment`). Also confirm `POST /api/campaign/conversion-receipt` → `{ ok: true }`.
+5. Complete a JazzCash success return: URL must include `orderId=` **and** `cv=`. Confirm one `Subscribe` with matching `event_id` (no `CompletePayment`). Also confirm `POST /api/campaign/conversion-receipt` → `{ ok: true }`.
 6. In TikTok Events Manager → Test Events, confirm Pixel `DBU5QHBC77UCDH70PUAG` receives only those five event types.
-7. If CTA events are Active but `Subscribe` is missing → diagnose with `docs/product/TIKTOK_PIXEL_AGENT_GUIDE.md` §3A (do not change Pixel ID first).
+7. If CTA events are Active but `Subscribe` is missing → use **Activate Subscribe** steps above, then diagnose with `docs/product/TIKTOK_PIXEL_AGENT_GUIDE.md` §3A (do not change Pixel ID first).
 
-Do **not** treat Pixel conversion totals as official subscription counts. Cross-check Admin → Premium → Campaign attribution (`utm=T`, `package=2`, `parameter=20percentoff`).
+Do **not** treat Pixel conversion totals as official subscription counts. Cross-check Admin → Premium → Campaign attribution (`utm=T`, `package=2`, `parameter=scotty`).
 
 ---
 
