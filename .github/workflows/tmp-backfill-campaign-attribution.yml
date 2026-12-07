@@ -13,11 +13,11 @@ on:
         required: false
         type: string
         default: "13b3288a-f664-4b85-97d7-331286d0eb43"
-      attribution_json:
-        description: Attribution JSON object
+      landing_slug:
+        description: Landing slug stamped into attribution
         required: true
         type: string
-        default: '{"utm":"T","utm_source":"T","package":"2","parameter":"20percentoff","payment":"jazzcash","landing":"landing2"}'
+        default: "landing2"
 
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
           STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
           USER_ID: ${{ inputs.user_id }}
           ORDER_ID: ${{ inputs.order_id }}
-          ATTRIBUTION_JSON: ${{ inputs.attribution_json }}
+          LANDING_SLUG: ${{ inputs.landing_slug }}
         shell: bash
         run: |
           set -euo pipefail
@@ -58,7 +58,7 @@ jobs:
             -o "UserKnownHostsFile=$known_hosts_file" \
             -o StrictHostKeyChecking=yes \
             "$STAGING_SSH_USER@$STAGING_HOST" \
-            "USER_ID=$(printf '%q' "$USER_ID") ORDER_ID=$(printf '%q' "$ORDER_ID") ATTRIBUTION_JSON=$(printf '%q' "$ATTRIBUTION_JSON") bash -s" <<'REMOTE'
+            "USER_ID=$(printf '%q' "$USER_ID") ORDER_ID=$(printf '%q' "$ORDER_ID") LANDING_SLUG=$(printf '%q' "$LANDING_SLUG") bash -s" <<'REMOTE'
           set -euo pipefail
           cd /opt/skillup
           set -a
@@ -77,34 +77,40 @@ jobs:
               psql -U "$PGUSER" -d "$PGDATABASE" -X -v ON_ERROR_STOP=1 "$@" </dev/null
           }
 
-          python3 - <<'PY' > /tmp/attr.json
+          # Keep JSON out of workflow_dispatch inputs (GH Actions strips quotes).
+          ATTR_JSON="$(
+            LANDING_SLUG="${LANDING_SLUG:-landing2}" python3 - <<'PY'
           import json, os
-          raw = os.environ["ATTRIBUTION_JSON"]
-          obj = json.loads(raw)
-          assert isinstance(obj, dict) and obj, "attribution_json must be a non-empty object"
-          print(json.dumps(obj, separators=(",", ":")))
+          landing = os.environ.get("LANDING_SLUG") or "landing2"
+          print(json.dumps({
+            "utm": "T",
+            "utm_source": "T",
+            "package": "2",
+            "parameter": "20percentoff",
+            "payment": "jazzcash",
+            "landing": landing,
+          }, separators=(",", ":")))
           PY
-
-          ATTR="$(cat /tmp/attr.json)"
-          echo "ATTR=${ATTR}"
+          )"
+          echo "ATTR_JSON=${ATTR_JSON}"
 
           echo "=== before ==="
           psql_table -c "SELECT id::text, premium_attribution FROM users WHERE id = '${USER_ID}'::uuid;"
           psql_table -c "SELECT id::text, status, amount_minor, attribution, idempotency_key
             FROM payment_orders WHERE user_id = '${USER_ID}'::uuid ORDER BY created_at DESC;"
 
-          psql_table -v attr="$ATTR" -c "UPDATE users
-            SET premium_attribution = :'attr'::jsonb, updated_at = now()
+          psql_table -c "UPDATE users
+            SET premium_attribution = \$\$${ATTR_JSON}\$\$::jsonb, updated_at = now()
             WHERE id = '${USER_ID}'::uuid;"
 
           if [ -n "${ORDER_ID:-}" ]; then
-            psql_table -v attr="$ATTR" -c "UPDATE payment_orders
-              SET attribution = :'attr'::jsonb, updated_at = now()
+            psql_table -c "UPDATE payment_orders
+              SET attribution = \$\$${ATTR_JSON}\$\$::jsonb, updated_at = now()
               WHERE id = '${ORDER_ID}'::uuid
                 AND user_id = '${USER_ID}'::uuid;"
           else
-            psql_table -v attr="$ATTR" -c "UPDATE payment_orders
-              SET attribution = :'attr'::jsonb, updated_at = now()
+            psql_table -c "UPDATE payment_orders
+              SET attribution = \$\$${ATTR_JSON}\$\$::jsonb, updated_at = now()
               WHERE user_id = '${USER_ID}'::uuid
                 AND idempotency_key LIKE 'payment-service:%';"
           fi
