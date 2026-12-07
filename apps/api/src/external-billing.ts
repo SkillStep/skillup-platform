@@ -15,6 +15,12 @@ import {
   type ExternalSubscription,
 } from "./external-payment-client.js";
 import {
+  GET_STATUS_TIMEOUT_MS,
+  getStatusWithTimeout,
+  recordPaymentServiceCampaignOrder,
+  shouldRecordCampaignOrderFromWebhook,
+} from "./payment-service-campaign-orders.js";
+import {
   launchPaymentServicePlans,
   paymentServicePlanMatches,
 } from "./payment-service-plan-catalog.js";
@@ -890,7 +896,53 @@ export function createExternalBillingService(
 
       try {
         const eventCreatedAt = new Date(event.createdAt);
-        const status = await options.client.getStatus(event.userId);
+        const observedAt = now();
+
+        // Digisphere does not write SkillUp payment_orders or send UTM attribution.
+        // Record the local succeeded order (with stored landing attribution) before
+        // calling Digisphere getStatus — that upstream call has historically caused
+        // webhook timeouts back to Digisphere's outbox.
+        let campaignOrderRecorded = false;
+        if (shouldRecordCampaignOrderFromWebhook(event.type)) {
+          try {
+            const recorded = await recordPaymentServiceCampaignOrder(options.pool, event, observedAt);
+            campaignOrderRecorded = Boolean(recorded);
+            if (recorded?.attributionEmpty) {
+              console.warn(
+                `[billing-webhook] campaign order ${recorded.orderId} has empty attribution user=${event.userId}`,
+              );
+            } else if (recorded) {
+              console.info(
+                `[billing-webhook] campaign order ${recorded.created ? "created" : "updated"} id=${recorded.orderId} paymentId=${recorded.paymentId} plan=${recorded.planCode}`,
+              );
+            }
+          } catch (campaignError) {
+            console.error(
+              `[billing-webhook] failed to record campaign payment_orders for ${event.type}`,
+              campaignError,
+            );
+            // Continue to status reconcile; do not fail the whole webhook solely on campaign write.
+          }
+        }
+
+        let status;
+        try {
+          status = await getStatusWithTimeout(
+            () => options.client.getStatus(event.userId),
+            GET_STATUS_TIMEOUT_MS,
+          );
+        } catch (statusError) {
+          if (campaignOrderRecorded) {
+            console.error(
+              `[billing-webhook] getStatus timed out/failed after campaign order write; ACKing webhook eventId=${event.eventId}`,
+              statusError,
+            );
+            await finishWebhook(options.pool, event.eventId, "processed", null, observedAt);
+            return { duplicate: false, stale: false };
+          }
+          throw statusError;
+        }
+
         const result = await reconcileStatus(event.userId, status, {
           eventCreatedAt,
           reason: `Payment-service event ${event.type}`,
@@ -905,7 +957,7 @@ export function createExternalBillingService(
           event.eventId,
           result.stale ? "ignored_stale" : "processed",
           null,
-          now(),
+          observedAt,
         );
         return { duplicate: false, stale: result.stale };
       } catch (error) {
@@ -914,7 +966,14 @@ export function createExternalBillingService(
             ? error.errorCode
             : error instanceof BillingRequestError
               ? error.errorCode
-              : "payment_webhook_processing_failed";
+              : typeof error === "object" &&
+                  error !== null &&
+                  "message" in error &&
+                  String((error as Readonly<{ message?: unknown }>).message).includes(
+                    "payment_status_timeout",
+                  )
+                ? "payment_status_timeout"
+                : "payment_webhook_processing_failed";
         await finishWebhook(options.pool, event.eventId, "failed", errorCode, now()).catch(
           () => undefined,
         );
