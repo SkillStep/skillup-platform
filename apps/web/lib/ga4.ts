@@ -33,6 +33,20 @@ export function isGa4Configured(): boolean {
   return measurementId() !== null;
 }
 
+function gtagScriptAlreadyPresent(id: string): boolean {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") {
+    return false;
+  }
+  if (document.getElementById(SCRIPT_ID)) return true;
+  // GTM Google tag also injects gtag/js for the same Measurement ID — reuse it.
+  const encoded = encodeURIComponent(id);
+  return Boolean(
+    document.querySelector(
+      `script[src*="googletagmanager.com/gtag/js"][src*="${encoded}"], script[src*="googletagmanager.com/gtag/js"][src*="${id}"]`,
+    ),
+  );
+}
+
 function ensureGtag(): GtagFunction | null {
   if (typeof window === "undefined") return null;
   const id = measurementId();
@@ -40,22 +54,58 @@ function ensureGtag(): GtagFunction | null {
 
   window.dataLayer = window.dataLayer ?? [];
   if (typeof window.gtag !== "function") {
-    window.gtag = function gtag(...args: unknown[]) {
-      window.dataLayer?.push(args);
+    // Must match Google's stub: push the Arguments object, not a rest Array.
+    // Array pushes are ignored by gtag.js and never send /g/collect hits.
+    window.gtag = function gtag(this: void) {
+      // eslint-disable-next-line prefer-rest-params -- GA requires Arguments, not [...args]
+      window.dataLayer?.push(arguments);
     };
   }
 
-  if (!document.getElementById(SCRIPT_ID)) {
-    const script = document.createElement("script");
-    script.id = SCRIPT_ID;
-    script.async = true;
-    script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}`;
-    document.head.appendChild(script);
-    window.gtag("js", new Date());
-    window.gtag("config", id, { send_page_view: false });
+  if (gtagScriptAlreadyPresent(id)) {
+    // GTM (or a prior boot) already owns gtag/js + config. Do not inject a second copy.
+    return window.gtag;
   }
 
+  const script = document.createElement("script");
+  script.id = SCRIPT_ID;
+  script.async = true;
+  script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}`;
+  document.head.appendChild(script);
+  window.gtag("js", new Date());
+  // Keep auto page_view off so SPA navigations do not double-count; we send page_view explicitly.
+  window.gtag("config", id, { send_page_view: false });
+
   return window.gtag;
+}
+
+/** Load gtag/js + config as soon as the client boots (all pages). Never throws. */
+export function bootGa4(): boolean {
+  try {
+    return ensureGtag() !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Explicit page_view for Realtime / Tag Assistant. Never throws. */
+export function trackGa4PageView(
+  options: Readonly<{ pagePath?: string; pageTitle?: string; pageLocation?: string }> = {},
+): void {
+  try {
+    const gtag = ensureGtag();
+    if (!gtag) return;
+    const pagePath = options.pagePath ?? window.location.pathname + window.location.search;
+    const pageLocation = options.pageLocation ?? window.location.href;
+    const pageTitle = options.pageTitle ?? document.title;
+    gtag("event", "page_view", {
+      page_path: pagePath,
+      page_location: pageLocation,
+      page_title: pageTitle,
+    });
+  } catch {
+    // Ignore analytics failures.
+  }
 }
 
 /** Fire a GA4 event. Never throws — analytics must not break checkout. */

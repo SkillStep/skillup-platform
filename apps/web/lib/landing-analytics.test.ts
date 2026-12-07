@@ -86,6 +86,7 @@ describe("landing analytics session + events", () => {
     vi.stubGlobal("window", {
       sessionStorage,
       localStorage,
+      location: { href: "https://skillupshop.codistan.org/landing2?utm=T", search: "?utm=T" },
       dataLayer: [],
       gtag: (...args: unknown[]) => {
         if (args[0] === "event" && typeof args[1] === "string") {
@@ -108,6 +109,8 @@ describe("landing analytics session + events", () => {
       TiktokAnalyticsObject: "ttq",
     });
     vi.stubGlobal("document", {
+      cookie: "",
+      referrer: "",
       getElementById: () => ({ id: "skillup-ga4-gtag", content: "DBU5QHBC77UCDH70PUAG" }),
       querySelector: (sel: string) =>
         sel.includes("tiktok-pixel-id") ? { getAttribute: () => "DBU5QHBC77UCDH70PUAG" } : null,
@@ -115,6 +118,14 @@ describe("landing analytics session + events", () => {
       getElementsByTagName: () => [],
       head: { appendChild: () => undefined },
     });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true }),
+      }),
+    );
     vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "G-TESTMEASURE1");
     vi.stubEnv("NEXT_PUBLIC_TIKTOK_PIXEL_ID", "DBU5QHBC77UCDH70PUAG");
   }

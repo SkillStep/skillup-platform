@@ -15,9 +15,20 @@ import {
   type ExternalSubscription,
 } from "./external-payment-client.js";
 import {
+  GET_STATUS_TIMEOUT_MS,
+  getStatusWithTimeout,
+  recordPaymentServiceCampaignOrder,
+  shouldRecordCampaignOrderFromWebhook,
+} from "./payment-service-campaign-orders.js";
+import {
   launchPaymentServicePlans,
   paymentServicePlanMatches,
 } from "./payment-service-plan-catalog.js";
+import {
+  PremiumAttributionInputSchema,
+  premiumAttributionJson,
+  sanitizePremiumAttribution,
+} from "./premium-attribution.js";
 import { requireAuthenticatedLearner, requireTrustedRequestOrigin } from "./request-auth.js";
 
 const LocalPlanCodeSchema = z.enum(["premium-monthly", "premium-yearly"]);
@@ -26,6 +37,7 @@ const LinkWalletSchema = z
     planCode: LocalPlanCodeSchema,
     msisdn: z.string().regex(/^\d{11,15}$/),
     consentToAutoPay: z.literal(true),
+    attribution: PremiumAttributionInputSchema.optional(),
   })
   .strict();
 const CreateSubscriptionSchema = z
@@ -108,6 +120,7 @@ export type ExternalBillingService = Readonly<{
       userId: string;
       planCode: LocalPlanCode;
       msisdn: string;
+      attribution?: unknown;
     }>,
   ) => ReturnType<ExternalPaymentClient["linkWallet"]>;
   getWallet: (userId: string) => ReturnType<ExternalPaymentClient["getWallet"]>;
@@ -784,14 +797,28 @@ export function createExternalBillingService(
   return {
     listPlans,
 
-    linkWallet: async ({ userId, planCode, msisdn }) => {
+    linkWallet: async ({ userId, planCode, msisdn, attribution }) => {
       const selected = await ensurePlanReady(planCode);
-      return options.client.linkWallet({
+      const linked = await options.client.linkWallet({
         userId,
         msisdn,
         planCode: selected.code,
         appReturnUrl: appReturnUrl(options.config),
       });
+      const sanitized = sanitizePremiumAttribution(attribution);
+      const attributionJson = premiumAttributionJson(sanitized);
+      const observedAt = now();
+      await options.pool.query(
+        `update users
+            set premium_attribution = case
+                  when $2::jsonb = '{}'::jsonb then premium_attribution
+                  else $2::jsonb
+                end,
+                updated_at = $3
+          where id = $1`,
+        [userId, attributionJson, observedAt],
+      );
+      return linked;
     },
 
     getWallet: (userId) => options.client.getWallet(userId),
@@ -886,11 +913,64 @@ export function createExternalBillingService(
       }
 
       const marked = await markWebhook(options.pool, event, rawBody);
-      if (marked.duplicate) return { duplicate: true, stale: false };
+      const eventCreatedAt = new Date(event.createdAt);
+      const observedAt = now();
+
+      // Digisphere may ACK/replay after SkillUp already marked the event processed.
+      // Campaign order writes are idempotent, so still attempt them on duplicates.
+      const tryRecordCampaignOrder = async (): Promise<boolean> => {
+        if (!shouldRecordCampaignOrderFromWebhook(event.type)) return false;
+        try {
+          const recorded = await recordPaymentServiceCampaignOrder(options.pool, event, observedAt);
+          if (recorded?.attributionEmpty) {
+            console.warn(
+              `[billing-webhook] campaign order ${recorded.orderId} has empty attribution user=${event.userId}`,
+            );
+          } else if (recorded) {
+            console.info(
+              `[billing-webhook] campaign order ${recorded.created ? "created" : "updated"} id=${recorded.orderId} paymentId=${recorded.paymentId} plan=${recorded.planCode}`,
+            );
+          }
+          return Boolean(recorded);
+        } catch (campaignError) {
+          console.error(
+            `[billing-webhook] failed to record campaign payment_orders for ${event.type}`,
+            campaignError,
+          );
+          return false;
+        }
+      };
+
+      if (marked.duplicate) {
+        await tryRecordCampaignOrder();
+        return { duplicate: true, stale: false };
+      }
 
       try {
-        const eventCreatedAt = new Date(event.createdAt);
-        const status = await options.client.getStatus(event.userId);
+        // Digisphere does not write SkillUp payment_orders or send UTM attribution.
+        // Record the local succeeded order (with stored landing attribution) before
+        // calling Digisphere getStatus — that upstream call has historically caused
+        // webhook timeouts back to Digisphere's outbox.
+        const campaignOrderRecorded = await tryRecordCampaignOrder();
+
+        let status: ExternalPaymentStatus;
+        try {
+          status = await getStatusWithTimeout(
+            () => options.client.getStatus(event.userId),
+            GET_STATUS_TIMEOUT_MS,
+          );
+        } catch (statusError) {
+          if (campaignOrderRecorded) {
+            console.error(
+              `[billing-webhook] getStatus timed out/failed after campaign order write; ACKing webhook eventId=${event.eventId}`,
+              statusError,
+            );
+            await finishWebhook(options.pool, event.eventId, "processed", null, observedAt);
+            return { duplicate: false, stale: false };
+          }
+          throw statusError;
+        }
+
         const result = await reconcileStatus(event.userId, status, {
           eventCreatedAt,
           reason: `Payment-service event ${event.type}`,
@@ -905,7 +985,7 @@ export function createExternalBillingService(
           event.eventId,
           result.stale ? "ignored_stale" : "processed",
           null,
-          now(),
+          observedAt,
         );
         return { duplicate: false, stale: result.stale };
       } catch (error) {
@@ -914,7 +994,14 @@ export function createExternalBillingService(
             ? error.errorCode
             : error instanceof BillingRequestError
               ? error.errorCode
-              : "payment_webhook_processing_failed";
+              : typeof error === "object" &&
+                  error !== null &&
+                  "message" in error &&
+                  String((error as Readonly<{ message?: unknown }>).message).includes(
+                    "payment_status_timeout",
+                  )
+                ? "payment_status_timeout"
+                : "payment_webhook_processing_failed";
         await finishWebhook(options.pool, event.eventId, "failed", errorCode, now()).catch(
           () => undefined,
         );
@@ -957,6 +1044,7 @@ export function registerExternalBillingRoutes(
           userId: learner.id,
           planCode: body.planCode,
           msisdn: body.msisdn,
+          attribution: body.attribution,
         }),
       );
     } catch (error) {

@@ -1,0 +1,92 @@
+name: Temporary Diagnose Codistan Payment Plan Env
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Optional SkillUp requestId to search in API logs
+        required: false
+        type: string
+        default: "b0fd2771"
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Check Digisphere plan env + recent link/start logs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: codistan-staging
+    steps:
+      - name: Inspect host env and api logs
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          REQUEST_ID: ${{ inputs.request_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_file="$RUNNER_TEMP/diag-key"
+          known_hosts_file="$RUNNER_TEMP/diag-known-hosts"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$STAGING_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          ssh \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$known_hosts_file" \
+            -o StrictHostKeyChecking=yes \
+            "$STAGING_SSH_USER@$STAGING_HOST" \
+            "REQUEST_ID=$(printf '%q' "$REQUEST_ID") bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          set -a
+          # shellcheck disable=SC1091
+          source .env
+          set +a
+
+          echo "=== release / payment plan env ==="
+          echo "RELEASE_SHA=${RELEASE_SHA:-unknown}"
+          echo "API_RELEASE_ARTIFACT_REF=${API_RELEASE_ARTIFACT_REF:-unknown}"
+          for key in \
+            FEATURE_PAYMENT_SERVICE_ENABLED \
+            PAYMENT_SERVICE_BASE_URL \
+            PAYMENT_SERVICE_MONTHLY_PLAN_CODE \
+            PAYMENT_SERVICE_YEARLY_PLAN_CODE \
+            PAYMENT_SERVICE_API_KEY \
+            PUBLIC_APP_URL
+          do
+            raw="$(grep -m1 "^${key}=" .env | cut -d= -f2- || true)"
+            case "$key" in
+              *API_KEY*|*SECRET*)
+                echo "${key}=${raw:0:14}…(len=${#raw})"
+                ;;
+              *)
+                echo "${key}=${raw:-[missing]}"
+                ;;
+            esac
+          done
+
+          echo "=== container image / inspect API env ==="
+          docker compose -f docker-compose.staging.yml ps api || true
+          docker compose -f docker-compose.staging.yml exec -T api printenv \
+            FEATURE_PAYMENT_SERVICE_ENABLED \
+            PAYMENT_SERVICE_BASE_URL \
+            PAYMENT_SERVICE_MONTHLY_PLAN_CODE \
+            PAYMENT_SERVICE_YEARLY_PLAN_CODE \
+            RELEASE_SHA \
+            2>/dev/null || docker exec "$(docker compose -f docker-compose.staging.yml ps -q api)" printenv \
+              FEATURE_PAYMENT_SERVICE_ENABLED PAYMENT_SERVICE_BASE_URL PAYMENT_SERVICE_MONTHLY_PLAN_CODE PAYMENT_SERVICE_YEARLY_PLAN_CODE RELEASE_SHA || true
+
+          echo "=== recent api logs: link/start / Digisphere mapping / planCode ==="
+          docker compose -f docker-compose.staging.yml logs --tail=1200 api 2>/dev/null \
+            | grep -E "${REQUEST_ID}|wallet-link|Digisphere planCode|digispherePlanCode|payment_service_call|/v1/wallets/link|premium-monthly|planCode|payment_plan_not_ready|404" \
+            | tail -n 160 || true
+          REMOTE
+
+          rm -f "$key_file" "$known_hosts_file"

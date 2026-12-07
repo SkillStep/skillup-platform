@@ -18,6 +18,7 @@ const STRING_KEYS = [
   "landing",
   "landingPath",
   "he",
+  "ttclid",
 ] as const;
 
 export type PremiumAttribution = Readonly<{
@@ -33,6 +34,8 @@ export type PremiumAttribution = Readonly<{
   landing?: string;
   landingPath?: string;
   he?: string;
+  /** TikTok Click ID from ad landing URL (Events API matching). */
+  ttclid?: string;
 }>;
 
 type StoredAttribution = Readonly<{
@@ -94,11 +97,12 @@ export function attributionFromLandingCampaign(
     (typeof window !== "undefined"
       ? `${window.location.pathname}${window.location.search}`
       : `/${options.landing}`);
-  const heFromUrl =
-    options.he ??
-    (typeof window !== "undefined" && window.location
-      ? new URLSearchParams(window.location.search ?? "").get("he")
-      : null);
+  const search =
+    typeof window !== "undefined" && window.location
+      ? new URLSearchParams(window.location.search ?? "")
+      : null;
+  const heFromUrl = options.he ?? search?.get("he") ?? null;
+  const ttclidFromUrl = search?.get("ttclid")?.trim() || undefined;
   return buildPremiumAttribution({
     utm: campaign.utm,
     package: campaign.package,
@@ -107,6 +111,7 @@ export function attributionFromLandingCampaign(
     landing: options.landing,
     landingPath: path,
     he: normalizeHeQueryValue(heFromUrl),
+    ttclid: ttclidFromUrl,
   });
 }
 

@@ -88,13 +88,12 @@ function signedEvent(
     | "subscription.activated"
     | "subscription.canceled"
     | "subscription.expired"
-    | "payment.refunded",
+    | "payment.refunded"
+    | "payment.completed",
   createdAt: string,
+  data: Readonly<Record<string, unknown>> = {},
 ): Readonly<{ rawBody: Buffer; signature: string; eventHeader: string }> {
-  const rawBody = Buffer.from(
-    JSON.stringify({ eventId, type, userId, createdAt, data: {} }),
-    "utf8",
-  );
+  const rawBody = Buffer.from(JSON.stringify({ eventId, type, userId, createdAt, data }), "utf8");
   return {
     rawBody,
     signature: createHmac("sha256", webhookSecret).update(rawBody).digest("hex"),
@@ -272,5 +271,100 @@ describeWithPostgres("external payment-service webhook entitlement lifecycle", (
       stale_events: 1,
       processed_events: 3,
     });
+  });
+
+  it("records a succeeded payment_orders row with stored attribution on payment.completed", async () => {
+    if (!database || !databaseUrl) {
+      throw new Error("DATABASE_URL is required for the external billing test.");
+    }
+
+    const config = readApiConfig({
+      APP_ENV: "test",
+      PUBLIC_APP_URL: "https://skillup.example",
+      DATABASE_URL: databaseUrl,
+      SESSION_SECRET: "external-billing-test-secret-at-least-32-bytes",
+      FEATURE_PREMIUM_ENABLED: "true",
+      FEATURE_PAYMENT_SERVICE_ENABLED: "true",
+      PAYMENT_SERVICE_BASE_URL: "https://payments.example",
+      PAYMENT_SERVICE_API_KEY: "external-billing-api-key",
+      PAYMENT_SERVICE_WEBHOOK_SECRET: webhookSecret,
+    });
+
+    const user = await database.pool.query<{ id: string }>(
+      "insert into users (status) values ('active') returning id",
+    );
+    const userId = user.rows[0]?.id;
+    expect(userId).toBeTruthy();
+    if (!userId) return;
+
+    await database.pool.query(
+      `update users
+          set premium_attribution = $2::jsonb
+        where id = $1`,
+      [
+        userId,
+        JSON.stringify({
+          utm: "T",
+          package: "2",
+          parameter: "20percentoff",
+          payment: "jazzcash",
+          landing: "landing2",
+        }),
+      ],
+    );
+
+    const service = createExternalBillingService({
+      pool: database.pool,
+      config,
+      client: fakeClient(() => statusFor("active")),
+      now: () => fixedNow,
+    });
+
+    const paymentId = `pay-${randomUUID()}`;
+    const completed = signedEvent(
+      userId,
+      `completed-${randomUUID()}`,
+      "payment.completed",
+      "2026-09-07T10:30:00.000Z",
+      {
+        paymentId,
+        subscriptionId: "subscription-test-1",
+        amountMinor: 99_000,
+        planCode: "monthly",
+        chargeKind: "full",
+        txn_ref_no: "TXN-TEST-1",
+      },
+    );
+    expect(await service.handleWebhook(completed)).toEqual({ duplicate: false, stale: false });
+    expect(await service.handleWebhook(completed)).toEqual({ duplicate: true, stale: false });
+
+    const order = await database.pool.query<{
+      status: string;
+      amount_minor: number;
+      attribution: Record<string, unknown>;
+      idempotency_key: string;
+      provider_reference: string | null;
+    }>(
+      `select status, amount_minor, attribution, idempotency_key, provider_reference
+         from payment_orders
+        where user_id = $1
+          and idempotency_key = $2`,
+      [userId, `payment-service:${paymentId}`],
+    );
+    expect(order.rows[0]).toMatchObject({
+      status: "succeeded",
+      amount_minor: 99_000,
+      idempotency_key: `payment-service:${paymentId}`,
+      provider_reference: "TXN-TEST-1",
+      attribution: {
+        utm: "T",
+        utm_source: "T",
+        package: "2",
+        parameter: "20percentoff",
+        payment: "jazzcash",
+        landing: "landing2",
+      },
+    });
+    expect(order.rows[0]?.attribution["omitFromCampaignReport"]).toBeUndefined();
   });
 });

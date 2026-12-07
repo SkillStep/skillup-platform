@@ -4,7 +4,10 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import "./components.css";
 import "./accessibility.css";
+import { Ga4Boot } from "./ga4-boot";
 import { GaRuntimeConfig } from "./ga-runtime-config";
+import { GtmBoot } from "./gtm-boot";
+import { GtmRuntimeConfig } from "./gtm-runtime-config";
 import { PwaStatus } from "./pwa-status";
 import { TikTokRuntimeConfig } from "./tiktok-runtime-config";
 
@@ -55,15 +58,18 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
     <html lang="en">
       <head>
         <GaRuntimeConfig />
+        <GtmRuntimeConfig />
         <TikTokRuntimeConfig />
       </head>
       <body>
+        <GtmBoot />
         <a className="skip-link" href="#main-content">
           Skip to main content
         </a>
         <div id="main-content" tabIndex={-1}>
           {children}
         </div>
+        <Ga4Boot />
         <PwaStatus />
       </body>
     </html>
