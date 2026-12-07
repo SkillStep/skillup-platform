@@ -24,6 +24,11 @@ import {
   launchPaymentServicePlans,
   paymentServicePlanMatches,
 } from "./payment-service-plan-catalog.js";
+import {
+  PremiumAttributionInputSchema,
+  premiumAttributionJson,
+  sanitizePremiumAttribution,
+} from "./premium-attribution.js";
 import { requireAuthenticatedLearner, requireTrustedRequestOrigin } from "./request-auth.js";
 
 const LocalPlanCodeSchema = z.enum(["premium-monthly", "premium-yearly"]);
@@ -32,6 +37,7 @@ const LinkWalletSchema = z
     planCode: LocalPlanCodeSchema,
     msisdn: z.string().regex(/^\d{11,15}$/),
     consentToAutoPay: z.literal(true),
+    attribution: PremiumAttributionInputSchema.optional(),
   })
   .strict();
 const CreateSubscriptionSchema = z
@@ -114,6 +120,7 @@ export type ExternalBillingService = Readonly<{
       userId: string;
       planCode: LocalPlanCode;
       msisdn: string;
+      attribution?: unknown;
     }>,
   ) => ReturnType<ExternalPaymentClient["linkWallet"]>;
   getWallet: (userId: string) => ReturnType<ExternalPaymentClient["getWallet"]>;
@@ -790,14 +797,28 @@ export function createExternalBillingService(
   return {
     listPlans,
 
-    linkWallet: async ({ userId, planCode, msisdn }) => {
+    linkWallet: async ({ userId, planCode, msisdn, attribution }) => {
       const selected = await ensurePlanReady(planCode);
-      return options.client.linkWallet({
+      const linked = await options.client.linkWallet({
         userId,
         msisdn,
         planCode: selected.code,
         appReturnUrl: appReturnUrl(options.config),
       });
+      const sanitized = sanitizePremiumAttribution(attribution);
+      const attributionJson = premiumAttributionJson(sanitized);
+      const observedAt = now();
+      await options.pool.query(
+        `update users
+            set premium_attribution = case
+                  when $2::jsonb = '{}'::jsonb then premium_attribution
+                  else $2::jsonb
+                end,
+                updated_at = $3
+          where id = $1`,
+        [userId, attributionJson, observedAt],
+      );
+      return linked;
     },
 
     getWallet: (userId) => options.client.getWallet(userId),
@@ -1023,6 +1044,7 @@ export function registerExternalBillingRoutes(
           userId: learner.id,
           planCode: body.planCode,
           msisdn: body.msisdn,
+          attribution: body.attribution,
         }),
       );
     } catch (error) {

@@ -237,6 +237,18 @@ export type JazzCashV11BillingService = Readonly<{
       fields: Readonly<Record<string, string>>;
     }>
   >;
+  /**
+   * Persist landing UTMs when Digisphere owns the JazzCash portal handoff.
+   * Digisphere never stores SkillUp campaign attribution, so link/start must.
+   */
+  persistPaymentServiceLinkAttribution: (input: {
+    userId: string;
+    planCode: "premium-monthly" | "premium-yearly";
+    msisdn: string;
+    requestId: string;
+    idempotencyKey: string;
+    attribution?: PremiumAttribution;
+  }) => Promise<void>;
   completeWalletLink: (input: {
     userId?: string;
     fields: Readonly<Record<string, string>>;
@@ -509,6 +521,64 @@ export function createJazzCashV11BillingService(
     }
   }
 
+  async function persistPaymentServiceLinkAttribution(input: {
+    userId: string;
+    planCode: "premium-monthly" | "premium-yearly";
+    msisdn: string;
+    requestId: string;
+    idempotencyKey: string;
+    attribution?: PremiumAttribution;
+  }): Promise<void> {
+    const createdAt = now();
+    const expiresAt = new Date(
+      createdAt.getTime() + (options.config.JAZZCASH_V11_CHECKOUT_MINUTES ?? 15) * 60_000,
+    );
+    const sanitized = sanitizePremiumAttribution(input.attribution);
+    const attributionJson = premiumAttributionJson(sanitized);
+    const connection = await options.pool.connect();
+    try {
+      await connection.query("begin");
+      await connection.query(
+        `insert into jazzcash_wallet_link_intents
+           (user_id, plan_code, msisdn, request_id, idempotency_key, status, expires_at,
+            attribution, created_at, updated_at)
+         values ($1, $2, $3, $4, $5, 'completed', $6, $7::jsonb, $8, $8)
+         on conflict (user_id, idempotency_key) do update
+           set attribution = excluded.attribution,
+               request_id = excluded.request_id,
+               plan_code = excluded.plan_code,
+               msisdn = excluded.msisdn,
+               status = case
+                 when jazzcash_wallet_link_intents.status = 'pending' then 'completed'
+                 else jazzcash_wallet_link_intents.status
+               end,
+               updated_at = excluded.updated_at`,
+        [
+          input.userId,
+          input.planCode,
+          input.msisdn,
+          input.requestId,
+          input.idempotencyKey,
+          expiresAt,
+          attributionJson,
+          createdAt,
+        ],
+      );
+      await connection.query(
+        `update users
+            set premium_attribution = $2::jsonb, updated_at = $3
+          where id = $1`,
+        [input.userId, attributionJson, createdAt],
+      );
+      await connection.query("commit");
+    } catch (error) {
+      await connection.query("rollback").catch(() => undefined);
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   return {
     startWalletLink: async ({ userId, planCode, msisdn, idempotencyKey, attribution }) => {
       await requireEnabled();
@@ -584,6 +654,8 @@ export function createJazzCashV11BillingService(
         connection.release();
       }
     },
+
+    persistPaymentServiceLinkAttribution,
 
     completeWalletLink: async ({ userId, fields }) => {
       await requireEnabled();
@@ -819,11 +891,13 @@ export function registerJazzCashV11BillingRoutes(
       const appReturnUrl =
         options.config.PAYMENT_SERVICE_APP_RETURN_URL ??
         new URL("/en/account?billingReturn=1", options.config.PUBLIC_APP_URL).toString();
+      const linkAttribution = sanitizePremiumAttribution(body.attribution);
       request.log.info(
         {
           localPlanCode: body.planCode,
           digispherePlanCode: paymentPlanCode,
           paymentServiceBaseUrl: options.config.PAYMENT_SERVICE_BASE_URL,
+          attributionKeys: Object.keys(linkAttribution),
         },
         "Mapping SkillUp commercial plan to Digisphere planCode for wallet link",
       );
@@ -849,6 +923,23 @@ export function registerJazzCashV11BillingRoutes(
             msisdn: body.msisdn,
             planCode: paymentPlanCode,
           });
+        }
+        try {
+          await options.billingService.persistPaymentServiceLinkAttribution({
+            userId,
+            planCode: body.planCode,
+            msisdn: body.msisdn,
+            requestId: linked.requestId,
+            idempotencyKey,
+            attribution: linkAttribution,
+          });
+        } catch (persistError) {
+          request.log.error(
+            { err: persistError, userId, requestId: linked.requestId },
+            "Failed to persist Digisphere wallet-link attribution locally",
+          );
+          // Still return the Digisphere portal form; campaign write can fall back later
+          // only if attribution was already stored on the user from a prior attempt.
         }
         // If payment-service env still points LinkWallet at live pgw while the
         // product merchant is sandbox (MC*), rewrite to the orchestrator portal
