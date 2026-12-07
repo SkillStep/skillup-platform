@@ -522,8 +522,29 @@ jobs:
               node node_modules/@skillup/database/dist/complete-launch-seed-v2.js
             docker compose -f docker-compose.staging.yml run --rm --no-deps api \
               node node_modules/@skillup/database/dist/cli/complete-launch-smoke.js
-            docker compose -f docker-compose.staging.yml run --rm --no-deps api \
-              node node_modules/@skillup/database/dist/cli/staging-fixed-admin-ensure.js
+            # Pass password explicitly: env_file alone has left ensure with an empty secret
+            # (operator suspended / credentials deleted) after containment.
+            STAGING_FIXED_ADMIN_PASSWORD="$(python3 - <<'PY'
+            from pathlib import Path
+            path = Path('.env')
+            if not path.exists():
+              raise SystemExit(0)
+            for line in path.read_text(encoding='utf-8').splitlines():
+              if not line.startswith('STAGING_FIXED_ADMIN_PASSWORD='):
+                continue
+              val = line.split('=', 1)[1].strip()
+              if len(val) >= 2 and ((val[0] == val[-1] == "'") or (val[0] == val[-1] == '"')):
+                val = val[1:-1]
+              print(val, end='')
+              break
+            PY
+            )"
+            export STAGING_FIXED_ADMIN_PASSWORD
+            echo "STAGING_ADMIN_PASSWORD_LEN=${#STAGING_FIXED_ADMIN_PASSWORD}"
+            docker compose -f docker-compose.staging.yml run --rm --no-deps \
+              -e APP_ENV=staging \
+              -e "STAGING_FIXED_ADMIN_PASSWORD=${STAGING_FIXED_ADMIN_PASSWORD}" \
+              api node node_modules/@skillup/database/dist/cli/staging-fixed-admin-ensure.js
             echo "STAGING DATABASE MIGRATION + LAUNCH SEED: PASS"
 
             docker compose -f docker-compose.staging.yml up -d --remove-orphans
