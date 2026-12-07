@@ -87,9 +87,30 @@ jobs:
             FILTER="${FILTER}|${digits}|${last10}|${e164}"
           fi
 
-          timeout "${SECONDS_TOTAL}s" docker logs -f --since 30s "$WEB_CTN" "$API_CTN" 2>&1 \
-            | grep -E --line-buffered "$FILTER" \
-            || true
+          # docker logs accepts a single container — tail web + api in parallel.
+          mkdir -p /tmp/skillup-e2e-watch
+          : > /tmp/skillup-e2e-watch/combined.log
+          (
+            timeout "${SECONDS_TOTAL}s" docker logs -f --since 30s "$WEB_CTN" 2>&1 \
+              | sed -u "s/^/[web] /" \
+              | grep -E --line-buffered "$FILTER" \
+              || true
+          ) >> /tmp/skillup-e2e-watch/combined.log &
+          web_pid=$!
+          (
+            timeout "${SECONDS_TOTAL}s" docker logs -f --since 30s "$API_CTN" 2>&1 \
+              | sed -u "s/^/[api] /" \
+              | grep -E --line-buffered "$FILTER" \
+              || true
+          ) >> /tmp/skillup-e2e-watch/combined.log &
+          api_pid=$!
 
+          # Live mirror to job logs while watchers run.
+          touch /tmp/skillup-e2e-watch/combined.log
+          timeout "${SECONDS_TOTAL}s" tail -n +1 -F /tmp/skillup-e2e-watch/combined.log || true
+          wait "$web_pid" "$api_pid" || true
+
+          echo "=== matched lines (count) ==="
+          wc -l /tmp/skillup-e2e-watch/combined.log || true
           echo "=== watch end $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
           REMOTE
