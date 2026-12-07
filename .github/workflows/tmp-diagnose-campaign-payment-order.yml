@@ -66,14 +66,20 @@ jobs:
           source .env
           set +a
 
-          export PGHOST=127.0.0.1
-          export PGPORT=5443
           export PGUSER="${POSTGRES_USER:-skillup_staging}"
           export PGDATABASE="${POSTGRES_DB:-skillup_staging}"
           export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}"
+          PG_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E 'skillup-postgres.*staging' | head -n1)"
+          if [ -z "${PG_CONTAINER:-}" ]; then
+            echo "skillup postgres container not found" >&2
+            docker ps --format 'table {{.Names}}\t{{.Ports}}' | head -n 80 || true
+            exit 1
+          fi
+          echo "PG_CONTAINER=${PG_CONTAINER}"
 
           psql_table() {
-            psql -X -v ON_ERROR_STOP=1 "$@" </dev/null
+            docker exec -e PGPASSWORD -i "$PG_CONTAINER" \
+              psql -U "$PGUSER" -d "$PGDATABASE" -X -v ON_ERROR_STOP=1 "$@" </dev/null
           }
 
           echo "=== host / release ==="
