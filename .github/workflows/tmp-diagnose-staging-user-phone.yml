@@ -89,9 +89,20 @@ jobs:
           }
 
           echo "=== users ==="
-          psql_q -c "SELECT id, created_at, phone_e164, phone_local, status FROM users WHERE phone_e164='${e164}' OR phone_local='${digits}' OR right(regexp_replace(coalesce(phone_local,''), '[^0-9]', '', 'g'), 10)='${last10}' ORDER BY created_at DESC;"
+          psql_q -c "SELECT u.id::text, u.created_at, ph.phone_normalized, ph.phone_display
+            FROM users u
+            LEFT JOIN user_phone_identities ph ON ph.user_id = u.id
+            WHERE ph.phone_normalized = '${e164}'
+               OR right(regexp_replace(coalesce(ph.phone_normalized,''), '[^0-9]', '', 'g'), 10) = '${last10}'
+               OR right(regexp_replace(coalesce(ph.phone_display,''), '[^0-9]', '', 'g'), 10) = '${last10}'
+            ORDER BY u.created_at DESC;"
 
-          USER_IDS="$(psql_q -Atc "SELECT id FROM users WHERE phone_e164='${e164}' OR phone_local='${digits}' OR right(regexp_replace(coalesce(phone_local,''), '[^0-9]', '', 'g'), 10)='${last10}';")"
+          USER_IDS="$(psql_q -Atc "SELECT DISTINCT u.id::text
+            FROM users u
+            JOIN user_phone_identities ph ON ph.user_id = u.id
+            WHERE ph.phone_normalized = '${e164}'
+               OR right(regexp_replace(coalesce(ph.phone_normalized,''), '[^0-9]', '', 'g'), 10) = '${last10}'
+               OR right(regexp_replace(coalesce(ph.phone_display,''), '[^0-9]', '', 'g'), 10) = '${last10}';")"
           if [ -z "${USER_IDS}" ]; then
             echo "NO_USERS_FOUND"
           else
@@ -99,22 +110,26 @@ jobs:
             while IFS= read -r uid; do
               [ -n "$uid" ] || continue
               echo "=== payment_orders for $uid ==="
-              psql_q -c "SELECT id, status, plan_code, amount_minor, currency, attribution, external_payment_id, created_at, updated_at FROM payment_orders WHERE user_id='${uid}' ORDER BY created_at DESC LIMIT 20;"
+              psql_q -c "SELECT id, status, plan_code, amount_minor, currency, attribution, external_payment_id, created_at, updated_at FROM payment_orders WHERE user_id='${uid}' ORDER BY created_at DESC LIMIT 20;" 2>/dev/null || \
+                psql_q -c "SELECT id, status, attribution, created_at, updated_at FROM payment_orders WHERE user_id='${uid}' ORDER BY created_at DESC LIMIT 20;"
               echo "=== entitlements for $uid ==="
-              psql_q -c "SELECT id, status, plan_code, source, starts_at, ends_at, created_at FROM entitlements WHERE user_id='${uid}' ORDER BY created_at DESC LIMIT 20;" 2>/dev/null || \
-                psql_q -c "SELECT id, status, created_at FROM entitlements WHERE user_id='${uid}' ORDER BY created_at DESC LIMIT 20;"
+              psql_q -c "SELECT id, status, created_at FROM entitlements WHERE user_id='${uid}' ORDER BY created_at DESC LIMIT 20;"
               echo "=== jazzcash wallet links for $uid ==="
               psql_q -c "SELECT id, status, msisdn, created_at, updated_at FROM jazzcash_wallet_links WHERE user_id='${uid}' ORDER BY created_at DESC LIMIT 10;" 2>/dev/null || echo "(no jazzcash_wallet_links or schema differ)"
               echo "=== payment_service_subscription_state for $uid ==="
               psql_q -c "SELECT * FROM payment_service_subscription_state WHERE user_id='${uid}' ORDER BY updated_at DESC NULLS LAST LIMIT 10;" 2>/dev/null || echo "(no subscription_state table/rows)"
-              echo "=== recent webhook events (payment ids from orders) ==="
-              psql_q -c "SELECT e.id, e.event_type, e.event_id, e.created_at FROM payment_service_webhook_events e WHERE e.payload::text ILIKE '%${uid}%' OR e.payload::text ILIKE '%${last10}%' OR e.payload::text ILIKE '%${e164}%' ORDER BY e.created_at DESC LIMIT 30;" 2>/dev/null || \
-                psql_q -c "SELECT id, event_type, created_at FROM payment_service_webhook_events ORDER BY created_at DESC LIMIT 5;" 2>/dev/null || echo "(webhook inspect skipped)"
+              echo "=== recent webhook events for user/phone ==="
+              psql_q -c "SELECT e.event_type, e.created_at, left(e.payload::text, 180) AS payload_prefix
+                FROM payment_service_webhook_events e
+                WHERE e.payload::text ILIKE '%${uid}%'
+                   OR e.payload::text ILIKE '%${last10}%'
+                   OR e.payload::text ILIKE '%${e164}%'
+                ORDER BY e.created_at DESC LIMIT 30;" 2>/dev/null || echo "(webhook inspect skipped)"
             done <<< "$USER_IDS"
           fi
 
-          echo "=== recent payment_orders with attribution utm=T (any user, last 15) ==="
-          psql_q -c "SELECT id, user_id, status, plan_code, attribution, created_at FROM payment_orders WHERE attribution::text ILIKE '%\"utm\":\"T\"%' OR attribution::text ILIKE '%landing2%' ORDER BY created_at DESC LIMIT 15;" 2>/dev/null || true
+          echo "=== recent payment_orders with attribution utm=T / landing2 (any user, last 15) ==="
+          psql_q -c "SELECT id, user_id, status, attribution, created_at FROM payment_orders WHERE attribution::text ILIKE '%\"utm\":\"T\"%' OR attribution::text ILIKE '%landing2%' ORDER BY created_at DESC LIMIT 15;" 2>/dev/null || true
 
           echo "=== docker logs (last ${LOG_MINUTES}m, filtered) ==="
           FILTER="${digits}|${last10}|${e164}|tiktok|TikTok|jazzcash|JazzCash|payment.completed|subscription.activated|webhook|otp|campaign|wallet|entitlement|InitiateCheckout|Subscribe|tiktok-event|conversion-receipt|premium"
