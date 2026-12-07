@@ -892,42 +892,49 @@ export function createExternalBillingService(
       }
 
       const marked = await markWebhook(options.pool, event, rawBody);
-      if (marked.duplicate) return { duplicate: true, stale: false };
+      const eventCreatedAt = new Date(event.createdAt);
+      const observedAt = now();
+
+      // Digisphere may ACK/replay after SkillUp already marked the event processed.
+      // Campaign order writes are idempotent, so still attempt them on duplicates.
+      const tryRecordCampaignOrder = async (): Promise<boolean> => {
+        if (!shouldRecordCampaignOrderFromWebhook(event.type)) return false;
+        try {
+          const recorded = await recordPaymentServiceCampaignOrder(
+            options.pool,
+            event,
+            observedAt,
+          );
+          if (recorded?.attributionEmpty) {
+            console.warn(
+              `[billing-webhook] campaign order ${recorded.orderId} has empty attribution user=${event.userId}`,
+            );
+          } else if (recorded) {
+            console.info(
+              `[billing-webhook] campaign order ${recorded.created ? "created" : "updated"} id=${recorded.orderId} paymentId=${recorded.paymentId} plan=${recorded.planCode}`,
+            );
+          }
+          return Boolean(recorded);
+        } catch (campaignError) {
+          console.error(
+            `[billing-webhook] failed to record campaign payment_orders for ${event.type}`,
+            campaignError,
+          );
+          return false;
+        }
+      };
+
+      if (marked.duplicate) {
+        await tryRecordCampaignOrder();
+        return { duplicate: true, stale: false };
+      }
 
       try {
-        const eventCreatedAt = new Date(event.createdAt);
-        const observedAt = now();
-
         // Digisphere does not write SkillUp payment_orders or send UTM attribution.
         // Record the local succeeded order (with stored landing attribution) before
         // calling Digisphere getStatus — that upstream call has historically caused
         // webhook timeouts back to Digisphere's outbox.
-        let campaignOrderRecorded = false;
-        if (shouldRecordCampaignOrderFromWebhook(event.type)) {
-          try {
-            const recorded = await recordPaymentServiceCampaignOrder(
-              options.pool,
-              event,
-              observedAt,
-            );
-            campaignOrderRecorded = Boolean(recorded);
-            if (recorded?.attributionEmpty) {
-              console.warn(
-                `[billing-webhook] campaign order ${recorded.orderId} has empty attribution user=${event.userId}`,
-              );
-            } else if (recorded) {
-              console.info(
-                `[billing-webhook] campaign order ${recorded.created ? "created" : "updated"} id=${recorded.orderId} paymentId=${recorded.paymentId} plan=${recorded.planCode}`,
-              );
-            }
-          } catch (campaignError) {
-            console.error(
-              `[billing-webhook] failed to record campaign payment_orders for ${event.type}`,
-              campaignError,
-            );
-            // Continue to status reconcile; do not fail the whole webhook solely on campaign write.
-          }
-        }
+        const campaignOrderRecorded = await tryRecordCampaignOrder();
 
         let status: ExternalPaymentStatus;
         try {
