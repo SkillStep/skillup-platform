@@ -43,6 +43,11 @@ function asPositiveInt(value: unknown): number | null {
   return null;
 }
 
+function asRecord(value: unknown): Readonly<Record<string, unknown>> | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Readonly<Record<string, unknown>>;
+}
+
 function pakistanStamp(date: Date): string {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Karachi",
@@ -67,9 +72,12 @@ export function paymentServiceMerchantReference(now: Date): string {
 export function extractPaymentServicePaymentId(
   data: Readonly<Record<string, unknown>>,
 ): string | null {
+  const payment = asRecord(data["payment"]);
   return (
     asNonEmptyString(data["paymentId"]) ??
     asNonEmptyString(data["payment_id"]) ??
+    asNonEmptyString(payment?.["id"]) ??
+    asNonEmptyString(payment?.["paymentId"]) ??
     asNonEmptyString(data["id"])
   );
 }
@@ -77,12 +85,24 @@ export function extractPaymentServicePaymentId(
 export function extractPaymentServiceAmountMinor(
   data: Readonly<Record<string, unknown>>,
 ): number | null {
-  return (
+  const payment = asRecord(data["payment"]);
+  const direct =
     asPositiveInt(data["amountMinor"]) ??
     asPositiveInt(data["amount_minor"]) ??
     asPositiveInt(data["stepAmountMinor"]) ??
-    asPositiveInt(data["step_amount_minor"])
-  );
+    asPositiveInt(data["step_amount_minor"]) ??
+    asPositiveInt(payment?.["amountMinor"]) ??
+    asPositiveInt(payment?.["amount_minor"]);
+  if (direct) return direct;
+
+  // Digisphere sometimes sends PKR major units (e.g. 4999) instead of minor (499900).
+  const majorOrMinor =
+    asPositiveInt(data["amount"]) ??
+    asPositiveInt(data["fullAmountMinor"]) ??
+    asPositiveInt(payment?.["amount"]);
+  if (!majorOrMinor) return null;
+  if (majorOrMinor >= 100_000) return majorOrMinor;
+  return majorOrMinor * 100;
 }
 
 export function extractPaymentServicePlanCode(
@@ -202,14 +222,6 @@ export async function recordPaymentServiceCampaignOrder(
     return null;
   }
 
-  const amountMinor = extractPaymentServiceAmountMinor(event.data);
-  if (!amountMinor) {
-    console.warn(
-      `[payment-service-campaign] ${event.type} missing amountMinor; campaign order skipped paymentId=${paymentId}`,
-    );
-    return null;
-  }
-
   const connection = await pool.connect();
   try {
     await connection.query("begin");
@@ -223,20 +235,29 @@ export async function recordPaymentServiceCampaignOrder(
       return null;
     }
 
-    const plan = await connection.query<{ plan_version_id: string }>(
-      `select plan_version_id
+    const plan = await connection.query<{ plan_version_id: string; amount_minor: number }>(
+      `select plan_version_id, amount_minor
          from active_commercial_plan_catalog
         where code = $1
         for share`,
       [planCode],
     );
     const planVersionId = plan.rows[0]?.plan_version_id;
-    if (!planVersionId) {
+    const catalogAmountMinor = plan.rows[0]?.amount_minor ?? null;
+    if (!planVersionId || !catalogAmountMinor) {
       await connection.query("rollback");
       console.warn(
         `[payment-service-campaign] active plan missing for code=${planCode} paymentId=${paymentId}`,
       );
       return null;
+    }
+
+    const extractedAmountMinor = extractPaymentServiceAmountMinor(event.data);
+    const amountMinor = extractedAmountMinor ?? catalogAmountMinor;
+    if (extractedAmountMinor == null) {
+      console.warn(
+        `[payment-service-campaign] ${event.type} missing amountMinor; using catalog amount ${catalogAmountMinor} for ${planCode} paymentId=${paymentId}`,
+      );
     }
 
     const loaded = await loadStoredPremiumAttribution(connection, event.userId);
@@ -246,12 +267,15 @@ export async function recordPaymentServiceCampaignOrder(
       );
     }
 
+    // payment_orders_expiry requires checkout_expires_at > created_at.
+    const checkoutExpiresAt = new Date(now.getTime() + 30 * 60_000);
     const idempotencyKey = `payment-service:${paymentId}`;
     const providerReference =
       asNonEmptyString(event.data["txn_ref_no"]) ??
       asNonEmptyString(event.data["txnRefNo"]) ??
       asNonEmptyString(event.data["jazzcash_rrn"]) ??
       asNonEmptyString(event.data["jazzcashRrn"]) ??
+      asNonEmptyString(event.data["rrn"]) ??
       paymentId;
 
     const existing = await connection.query<{ id: string }>(
@@ -314,7 +338,7 @@ export async function recordPaymentServiceCampaignOrder(
            values (
              $1, $2, 'jazzcash', 'succeeded', $3, 'PKR',
              $4, $5, $6,
-             $7::timestamptz, $7::timestamptz, $8::jsonb, $7::timestamptz, $7::timestamptz
+             $7::timestamptz, $8::timestamptz, $9::jsonb, $8::timestamptz, $8::timestamptz
            )
            returning id`,
           [
@@ -324,6 +348,7 @@ export async function recordPaymentServiceCampaignOrder(
             idempotencyKey,
             merchantReference,
             providerReference,
+            checkoutExpiresAt,
             now,
             premiumAttributionJson(loaded.attribution),
           ],
