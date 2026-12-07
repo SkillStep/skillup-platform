@@ -31,11 +31,11 @@ describe("landing analytics mapping", () => {
     });
   });
 
-  it("maps yearly scotty parameter to the same discounted purchase @ 3999", () => {
+  it("does not apply the 20% yearly discount to the scotty banner", () => {
     expect(packageCommerceMapping("2", "scotty")).toEqual({
       conversion_event: "purchase",
-      value: 3999,
-      item_name: "SkillUp Premium Yearly (20% off)",
+      value: 4999,
+      item_name: "SkillUp Premium Yearly",
     });
   });
 
@@ -45,7 +45,10 @@ describe("landing analytics mapping", () => {
       { landing: "landing2" },
     );
     expect(context.traffic_source).toBe("tiktok");
-    expect(context.conversion_event).toBe("purchase");
+    expect(context.plan_code).toBe("premium-monthly");
+    expect(context.conversion_event).toBe("subscribe");
+    expect(context.value).toBe(990);
+    expect(context.item_name).toBe("SkillUp Premium Monthly");
     expect(context.banner_parameter).toBe("scotty");
   });
 });
@@ -197,7 +200,7 @@ describe("landing analytics session + events", () => {
       "add_to_cart",
       "begin_checkout",
       "payment_result",
-      "purchase",
+      "subscribe",
       "payment_result",
     ]);
     expect(tiktokEvents).toContain("InitiateCheckout");

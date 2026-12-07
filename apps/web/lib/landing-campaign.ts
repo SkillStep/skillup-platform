@@ -13,7 +13,7 @@ export const DEFAULT_LANDING_CAMPAIGN: LandingCampaign = {
   payment: "jazzcash",
 };
 
-/** Client TikTok yearly campaign landing (`/landing2`). */
+/** Client TikTok landing (`/landing2`). `package=2` stays in the URL for attribution. */
 export const LANDING2_CAMPAIGN: LandingCampaign = {
   utm: "T",
   package: "2",
@@ -51,6 +51,19 @@ export function normalizeLandingCampaign(
 
 export function planCodeForPackage(packageId: string): "premium-monthly" | "premium-yearly" {
   return PACKAGE_TO_PLAN[packageId.toLowerCase()] ?? "premium-monthly";
+}
+
+/**
+ * Plan actually sent to JazzCash.
+ * `/landing2?package=2` is the TikTok marketing URL. That link must check out
+ * as monthly (PKR 990), not the yearly plan `package=2` means on other pages.
+ */
+export function planCodeForLanding(
+  packageId: string,
+  landing?: string,
+): "premium-monthly" | "premium-yearly" {
+  if (landing === "landing2") return "premium-monthly";
+  return planCodeForPackage(packageId);
 }
 
 export function buildLandingQuery(campaign: LandingCampaign): string {
