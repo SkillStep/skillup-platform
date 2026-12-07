@@ -38,14 +38,48 @@ declare global {
 
 const SCRIPT_ID = "skillup-tiktok-pixel";
 const META_NAME = "skillup-tiktok-pixel-id";
+const META_DEBUG = "skillup-tiktok-pixel-debug";
+const META_TEST_EVENT = "skillup-tiktok-test-event-code";
 /** Client-provided SkillUp TikTok Pixel for /landing2 (utm=T) campaigns. */
 export const SKILLUP_TIKTOK_PIXEL_ID = "DBU5QHBC77UCDH70PUAG";
 
-function runtimePixelId(): string {
+function metaContent(name: string): string {
   if (typeof document === "undefined" || typeof document.querySelector !== "function") {
     return "";
   }
-  return document.querySelector(`meta[name="${META_NAME}"]`)?.getAttribute("content")?.trim() ?? "";
+  return document.querySelector(`meta[name="${name}"]`)?.getAttribute("content")?.trim() ?? "";
+}
+
+function queryParam(name: string): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return new URL(window.location.href).searchParams.get(name)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function runtimePixelId(): string {
+  return metaContent(META_NAME);
+}
+
+/** Events Manager Test Events code (TEST…) — browser Pixel + Test Events panel. */
+export function tiktokTestEventCode(): string | null {
+  const fromQuery = queryParam("tt_test_event_code") || queryParam("test_event_code");
+  const fromMeta = metaContent(META_TEST_EVENT);
+  const fromEnv = process.env["NEXT_PUBLIC_TIKTOK_TEST_EVENT_CODE"]?.trim() ?? "";
+  const value = fromQuery || fromMeta || fromEnv;
+  return /^TEST[A-Z0-9]{2,64}$/i.test(value) ? value.toUpperCase() : null;
+}
+
+/** Pixel Helper / Events Manager debug — URL `tt_debug=1` or runtime meta/env. */
+export function isTikTokPixelDebugEnabled(): boolean {
+  const fromQuery = queryParam("tt_debug").toLowerCase();
+  if (fromQuery === "1" || fromQuery === "true" || fromQuery === "yes") return true;
+  const fromMeta = metaContent(META_DEBUG).toLowerCase();
+  if (fromMeta === "1" || fromMeta === "true") return true;
+  const fromEnv = process.env["NEXT_PUBLIC_TIKTOK_PIXEL_DEBUG"]?.trim().toLowerCase() ?? "";
+  return fromEnv === "1" || fromEnv === "true";
 }
 
 function pixelId(): string | null {
@@ -143,8 +177,18 @@ function ensureTtq(): TtqApi | null {
     window.ttq = createTtq();
   }
   if (!window.ttq._loaded) {
-    window.ttq.load(id);
+    const testEventCode = tiktokTestEventCode();
+    const loadOptions = testEventCode ? { test_event_code: testEventCode } : {};
+    window.ttq.load(id, loadOptions);
     window.ttq._loaded = true;
+    if (isTikTokPixelDebugEnabled()) {
+      try {
+        // Official Pixel stub queues `debug`; Events Manager / Pixel Helper use this.
+        (window.ttq as TtqApi & { debug?: (enabled: boolean) => void }).debug?.(true);
+      } catch {
+        // Ignore analytics failures.
+      }
+    }
   }
   return window.ttq;
 }
@@ -172,6 +216,7 @@ function commercePayload(
     payload["banner_parameter"] = params["banner_parameter"];
   }
   if (typeof params["landing"] === "string") payload["landing"] = params["landing"];
+  if (params["activation"] === true) payload["activation"] = true;
   return payload;
 }
 
@@ -214,5 +259,37 @@ export function logTikTokEvent(
     dispatchTtqEvent(ttq, eventName, params, options);
   } catch {
     // Ignore analytics failures.
+  }
+}
+
+/**
+ * Opt-in Events Manager activation for `Subscribe` (debug / Test Events only).
+ * Requires `tt_activate_subscribe=1` plus `tt_debug=1` and/or a `TEST…` test event code.
+ * Does not replace a real JazzCash success Subscribe for production reporting.
+ */
+export function activateTikTokSubscribeForEventsManager(
+  params: Readonly<Record<string, string | number | boolean | undefined>> = {},
+): boolean {
+  try {
+    const activate = queryParam("tt_activate_subscribe").toLowerCase();
+    if (activate !== "1" && activate !== "true" && activate !== "yes") return false;
+    if (!isTikTokPixelDebugEnabled() && !tiktokTestEventCode()) return false;
+    const eventId = `activate-subscribe-${Date.now()}`;
+    logTikTokEvent(
+      "Subscribe",
+      {
+        item_id: params["item_id"] ?? "premium-yearly",
+        item_name: params["item_name"] ?? "SkillUp Premium Yearly",
+        value: typeof params["value"] === "number" ? params["value"] : 3999,
+        currency: params["currency"] ?? "PKR",
+        traffic_source: params["traffic_source"] ?? "tiktok",
+        landing: params["landing"] ?? "landing2",
+        activation: true,
+      },
+      { eventId },
+    );
+    return true;
+  } catch {
+    return false;
   }
 }
