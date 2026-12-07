@@ -3,6 +3,10 @@ name: Staging Deploy (Codistan server)
 on:
   push:
     branches: [staging]
+    paths-ignore:
+      # Temporary staging ops workflows: do not tear down Codistan mid-flight.
+      - ".github/workflows/tmp-*.yml"
+      - "resources/**"
   workflow_dispatch: {}
 
 concurrency:
