@@ -312,6 +312,14 @@ jobs:
           END
           \$\$;
 
+          -- Must delete phone rows explicitly: session_replication_role=replica
+          -- disables FK cascades and otherwise leaves orphan phone_normalized uniques.
+          DELETE FROM user_phone_identities
+           WHERE user_id IN (SELECT id FROM tmp_purge_users)
+              OR phone_normalized = '${e164}'
+              OR right(regexp_replace(coalesce(phone_normalized, ''), '[^0-9]', '', 'g'), 10) = '${last10}'
+              OR right(regexp_replace(coalesce(phone_display, ''), '[^0-9]', '', 'g'), 10) = '${last10}';
+
           SET LOCAL session_replication_role = replica;
           DELETE FROM users
            WHERE id IN (SELECT id FROM tmp_purge_users);
