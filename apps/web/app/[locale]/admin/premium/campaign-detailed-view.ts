@@ -54,7 +54,11 @@ function buildPivotForPlatform(
   for (const row of filtered) {
     parameterSet.add(row.parameter);
     dateSet.add(row.date);
-    const byParam = cells[row.date] ?? (cells[row.date] = {});
+    let byParam = cells[row.date];
+    if (!byParam) {
+      byParam = {};
+      cells[row.date] = byParam;
+    }
     byParam[row.parameter] = (byParam[row.parameter] ?? 0) + row.subscriptions;
     totals[row.date] = (totals[row.date] ?? 0) + row.subscriptions;
   }
