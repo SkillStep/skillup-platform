@@ -2,6 +2,7 @@
 
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
+import { buildCampaignDetailedPivotTables } from "./campaign-detailed-view";
 import { downloadCampaignAttributionSpreadsheet } from "./campaign-attribution-xlsx";
 import styles from "./premium.module.css";
 
@@ -315,6 +316,107 @@ function statusClass(value: unknown): string {
   return styles["statusBad"] ?? "";
 }
 
+function CampaignDetailedPivotCard({
+  title,
+  parameters,
+  dates,
+  cells,
+  totals,
+}: Readonly<{
+  title: string;
+  parameters: readonly string[];
+  dates: readonly string[];
+  cells: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  totals: Readonly<Record<string, number>>;
+}>) {
+  const paramCols = parameters.length > 0 ? parameters : (["—"] as const);
+  return (
+    <div className={styles["campaignReport"]}>
+      <h3 className={styles["campaignBanner"]}>{title}</h3>
+      <div className={styles["campaignTableWrap"]}>
+        <table className={`${styles["campaignTable"] ?? ""} ${styles["campaignDetailedTable"] ?? ""}`}>
+          <thead>
+            <tr>
+              <th>Date</th>
+              {paramCols.map((parameter) => (
+                <th key={`${title}:h:${parameter}`}>{parameter}</th>
+              ))}
+              <th>Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {dates.length === 0 ? (
+              <tr>
+                <td colSpan={2 + paramCols.length}>No completed campaign payments.</td>
+              </tr>
+            ) : null}
+            {dates.map((date) => (
+              <tr key={`${title}:${date}`}>
+                <td className={styles["dateCell"]}>{date}</td>
+                {paramCols.map((parameter) => (
+                  <td key={`${title}:${date}:${parameter}`}>
+                    {parameters.length > 0 ? (cells[date]?.[parameter] ?? 0) : 0}
+                  </td>
+                ))}
+                <td>{totals[date] ?? 0}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function CampaignDetailedViewSection({
+  rows,
+}: Readonly<{
+  rows: CampaignAttributionReport["detailed"]["platformByParameter"];
+}>) {
+  const pivots = useMemo(() => buildCampaignDetailedPivotTables(rows), [rows]);
+  const empty = pivots.left.length === 0 && pivots.right.length === 0;
+
+  return (
+    <section aria-labelledby="campaign-detailed-view">
+      <h2 className={styles["campaignDetailedHeading"]} id="campaign-detailed-view">
+        Detailed View
+      </h2>
+      {empty ? (
+        <p className={styles["campaignStructureHint"]}>
+          No platform × parameter rows for this range.
+        </p>
+      ) : (
+        <div className={styles["campaignDetailedGrid"]}>
+          <div className={styles["campaignDetailedStack"]}>
+            {pivots.left.map((table) => (
+              <CampaignDetailedPivotCard
+                key={`left:${table.key}`}
+                title={table.title}
+                parameters={table.parameters}
+                dates={table.dates}
+                cells={table.cells}
+                totals={table.totals}
+              />
+            ))}
+          </div>
+          <div className={styles["campaignDetailedStack"]}>
+            {pivots.right.map((table) => (
+              <CampaignDetailedPivotCard
+                key={`right:${table.key}`}
+                title={table.title}
+                parameters={table.parameters}
+                dates={table.dates}
+                cells={table.cells}
+                totals={table.totals}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function CampaignDailyAndDetailedReports({
   campaign,
 }: Readonly<{ campaign: CampaignAttributionReport }>) {
@@ -403,69 +505,7 @@ function CampaignDailyAndDetailedReports({
         </div>
       </section>
 
-      <section aria-labelledby="campaign-detailed-view">
-        <div className={styles["campaignReport"]}>
-          <h2 className={styles["campaignBanner"]} id="campaign-detailed-view">
-            Detailed View
-          </h2>
-          <div className={styles["campaignDetailedGrid"]}>
-            <div className={styles["campaignTableWrap"]}>
-              <table className={styles["campaignTable"]}>
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Platform</th>
-                    <th>Parameter</th>
-                    <th>Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {campaign.detailed.platformByParameter.length === 0 ? (
-                    <tr>
-                      <td colSpan={4}>No platform × parameter rows.</td>
-                    </tr>
-                  ) : null}
-                  {campaign.detailed.platformByParameter.map((row) => (
-                    <tr key={`pp:${row.date}:${row.platform}:${row.parameter}`}>
-                      <td className={styles["dateCell"]}>{row.date}</td>
-                      <td>{attributionLabel(row.platform)}</td>
-                      <td>{attributionLabel(row.parameter)}</td>
-                      <td>{row.subscriptions}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className={styles["campaignTableWrap"]}>
-              <table className={styles["campaignTable"]}>
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Plan ID</th>
-                    <th>Parameter</th>
-                    <th>Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {campaign.detailed.packageByParameter.length === 0 ? (
-                    <tr>
-                      <td colSpan={4}>No package × parameter rows.</td>
-                    </tr>
-                  ) : null}
-                  {campaign.detailed.packageByParameter.map((row) => (
-                    <tr key={`pkg:${row.date}:${row.package}:${row.parameter}`}>
-                      <td className={styles["dateCell"]}>{row.date}</td>
-                      <td>{attributionLabel(row.package)}</td>
-                      <td>{attributionLabel(row.parameter)}</td>
-                      <td>{row.subscriptions}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </section>
+      <CampaignDetailedViewSection rows={campaign.detailed.platformByParameter} />
     </>
   );
 }
