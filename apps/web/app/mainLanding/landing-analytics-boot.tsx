@@ -31,6 +31,11 @@ export function LandingAnalyticsBoot({
       landing: context.landing,
     });
     void postPremiumFunnelEvent({
+      event: "landing_view",
+      campaign,
+      landing,
+    });
+    void postPremiumFunnelEvent({
       event: "paywall_viewed",
       campaign,
       landing,

@@ -5,6 +5,7 @@ import type { Transporter } from "nodemailer";
 
 import type { ApiConfig } from "./config.js";
 import { createSmtpTransport } from "./email-delivery.js";
+import { buildCampaignDailyReportWorkbookXml } from "./campaign-daily-report-workbook.js";
 import {
   type CampaignAttributionReport,
   loadCampaignAttributionReport,
@@ -114,40 +115,53 @@ function csvCell(value: string | number): string {
   return raw;
 }
 
+/** Wide CSV matching admin Daily report (ops merged + attribution). */
 export function buildCampaignDailyReportCsv(report: CampaignAttributionReport): string {
-  const lines = ["date,view,platform,parameter,package,count"];
-  for (const row of report.detailed.platformByParameter) {
-    lines.push(
-      [
-        csvCell(row.date),
-        csvCell("platform_parameter"),
-        csvCell(row.platform === "none" ? "" : row.platform),
-        csvCell(row.parameter === "none" ? "" : row.parameter),
-        csvCell(""),
-        csvCell(row.subscriptions),
-      ].join(","),
-    );
-  }
-  for (const row of report.detailed.packageByParameter) {
-    lines.push(
-      [
-        csvCell(row.date),
-        csvCell("package_parameter"),
-        csvCell(""),
-        csvCell(row.parameter === "none" ? "" : row.parameter),
-        csvCell(row.package === "none" ? "" : row.package),
-        csvCell(row.subscriptions),
-      ].join(","),
-    );
-  }
+  const platformKeys = [
+    ...new Set(
+      report.daily.flatMap((day) =>
+        Object.entries(day.byPlatform)
+          .filter(([key, count]) => count > 0 && key !== "none" && key !== "unknown")
+          .map(([key]) => key),
+      ),
+    ),
+  ].sort((left, right) => left.localeCompare(right));
+
+  const header = [
+    "date",
+    "landing_traffic",
+    "paywall_traffic",
+    "he_traffic",
+    "non_he_traffic",
+    "untagged_he",
+    "jazzcash_paywall_traffic",
+    "mpin_count",
+    "success_count",
+    "failure_count",
+    "failure_reasons",
+    ...platformKeys.map((key) => `platform_${key}`),
+    "total_sub",
+  ];
+  const lines = [header.join(",")];
   for (const day of report.daily) {
+    const reasons =
+      day.ops.failureReasons.length === 0
+        ? "(none)"
+        : day.ops.failureReasons.map((row) => `${row.reason} (${row.count})`).join("; ");
     lines.push(
       [
         csvCell(day.date),
-        csvCell("daily_total"),
-        csvCell(""),
-        csvCell(""),
-        csvCell(""),
+        csvCell(day.ops.landingTraffic),
+        csvCell(day.ops.paywallTraffic),
+        csvCell(day.ops.heTraffic),
+        csvCell(day.ops.nonHeTraffic),
+        csvCell(day.ops.untaggedNetworkTraffic),
+        csvCell(day.ops.jazzcashPaywallTraffic),
+        csvCell(day.ops.mpinCount),
+        csvCell(day.ops.successCount),
+        csvCell(day.ops.failureCount),
+        csvCell(reasons),
+        ...platformKeys.map((key) => csvCell(day.byPlatform[key] ?? 0)),
         csvCell(day.subscriptions),
       ].join(","),
     );
@@ -158,7 +172,13 @@ export function buildCampaignDailyReportCsv(report: CampaignAttributionReport): 
 export function buildCampaignDailyReportEmail(
   report: CampaignAttributionReport,
   reportDate: string,
-): Readonly<{ subject: string; text: string; html: string; csv: string }> {
+): Readonly<{
+  subject: string;
+  text: string;
+  html: string;
+  csv: string;
+  workbookXml: string;
+}> {
   const rangeLabel = `${report.effectiveRange.from.slice(0, 10)} → ${report.effectiveRange.to.slice(0, 10)}`;
   const subject = `SkillUp campaign daily report — ${reportDate} (PKT)`;
 
@@ -166,13 +186,7 @@ export function buildCampaignDailyReportEmail(
     const platforms = Object.entries(row.byPlatform)
       .map(([key, count]) => `${label(key)}=${count}`)
       .join(", ");
-    const packages = Object.entries(row.byPackage)
-      .map(([key, count]) => `${label(key)}=${count}`)
-      .join(", ");
-    const parameters = Object.entries(row.byParameter)
-      .map(([key, count]) => `${label(key)}=${count}`)
-      .join(", ");
-    return `${row.date}: ${row.subscriptions} subs | platforms: ${platforms || "—"} | plans: ${packages || "—"} | params: ${parameters || "—"}`;
+    return `${row.date}: landing=${row.ops.landingTraffic} paywall=${row.ops.paywallTraffic} HE=${row.ops.heTraffic} NONHE=${row.ops.nonHeTraffic} untagged=${row.ops.untaggedNetworkTraffic} jazzcash=${row.ops.jazzcashPaywallTraffic} mpin=${row.ops.mpinCount} success=${row.ops.successCount} fail=${row.ops.failureCount} | subs=${row.subscriptions} | platforms: ${platforms || "—"}`;
   });
 
   const detailedPlatformLines = report.detailed.platformByParameter.map(
@@ -189,7 +203,7 @@ export function buildCampaignDailyReportEmail(
     `Range: ${rangeLabel}`,
     `Total subscriptions: ${report.totals.subscriptions}`,
     "",
-    "Daily report",
+    "Daily report (ops + attribution)",
     ...(dailyLines.length > 0 ? dailyLines : ["(no rows)"]),
     "",
     "Detailed view — Platform × Parameter",
@@ -198,14 +212,22 @@ export function buildCampaignDailyReportEmail(
     "Detailed view — Plan × Parameter",
     ...(detailedPackageLines.length > 0 ? detailedPackageLines : ["(no rows)"]),
     "",
-    "CSV attached.",
+    "Excel + CSV attached (same structure as admin Daily report).",
   ].join("\n");
 
   const dailyRowsHtml =
     report.daily.length === 0
-      ? "<tr><td colspan='2'>(no rows)</td></tr>"
+      ? "<tr><td colspan='11'>(no rows)</td></tr>"
       : report.daily
-          .map((row) => `<tr><td>${escapeHtml(row.date)}</td><td>${row.subscriptions}</td></tr>`)
+          .map((row) => {
+            const reasons =
+              row.ops.failureReasons.length === 0
+                ? "(none)"
+                : row.ops.failureReasons
+                    .map((item) => `${item.reason} (${item.count})`)
+                    .join("; ");
+            return `<tr><td>${escapeHtml(row.date)}</td><td>${row.ops.landingTraffic}</td><td>${row.ops.paywallTraffic}</td><td>${row.ops.heTraffic}</td><td>${row.ops.nonHeTraffic}</td><td>${row.ops.jazzcashPaywallTraffic}</td><td>${row.ops.mpinCount}</td><td>${row.ops.successCount}</td><td>${row.ops.failureCount}</td><td>${escapeHtml(reasons)}</td><td>${row.subscriptions}</td></tr>`;
+          })
           .join("");
 
   const platformRowsHtml =
@@ -229,11 +251,11 @@ export function buildCampaignDailyReportEmail(
           .join("");
 
   const html = [
-    '<div style="font-family:Arial,sans-serif;color:#0f172a;max-width:720px">',
+    '<div style="font-family:Arial,sans-serif;color:#0f172a;max-width:960px">',
     `<h1 style="font-size:20px">SkillUp campaign daily report</h1>`,
     `<p>Send day (PKT): <strong>${escapeHtml(reportDate)}</strong><br/>Range: ${escapeHtml(rangeLabel)}<br/>Total subscriptions: <strong>${report.totals.subscriptions}</strong></p>`,
-    '<h2 style="font-size:16px">Daily report</h2>',
-    "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%'><thead><tr><th>Date</th><th>Subs</th></tr></thead>",
+    '<h2 style="font-size:16px">Daily report (ops + attribution)</h2>',
+    "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th>Date</th><th>Landing</th><th>Paywall</th><th>HE</th><th>NON HE</th><th>JazzCash</th><th>MPIN</th><th>Success</th><th>Failure</th><th>Failure reasons</th><th>Total Sub</th></tr></thead>",
     `<tbody>${dailyRowsHtml}</tbody></table>`,
     '<h2 style="font-size:16px">Detailed view — Platform × Parameter</h2>',
     "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%'><thead><tr><th>Date</th><th>Platform</th><th>Parameter</th><th>Total</th></tr></thead>",
@@ -241,7 +263,7 @@ export function buildCampaignDailyReportEmail(
     '<h2 style="font-size:16px">Detailed view — Plan × Parameter</h2>',
     "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%'><thead><tr><th>Date</th><th>Plan ID</th><th>Parameter</th><th>Total</th></tr></thead>",
     `<tbody>${packageRowsHtml}</tbody></table>`,
-    "<p style='color:#64748b;font-size:12px'>CSV attached. Source of truth: succeeded payment attribution (not GA4).</p>",
+    "<p style='color:#64748b;font-size:12px'>Excel attached matches admin Daily report. Subs SoT: succeeded payment attribution (not GA4). Landing prefers landing_view; HE needs he= on URLs.</p>",
     "</div>",
   ].join("");
 
@@ -250,6 +272,7 @@ export function buildCampaignDailyReportEmail(
     text,
     html,
     csv: buildCampaignDailyReportCsv(report),
+    workbookXml: buildCampaignDailyReportWorkbookXml(report),
   };
 }
 
@@ -371,6 +394,11 @@ export function createCampaignDailyReportEmailTask(
       text: message.text,
       html: message.html,
       attachments: [
+        {
+          filename: `skillup-campaign-daily-${reportDate}.xls`,
+          content: message.workbookXml,
+          contentType: "application/vnd.ms-excel; charset=utf-8",
+        },
         {
           filename: `skillup-campaign-daily-${reportDate}.csv`,
           content: message.csv,

@@ -2,11 +2,12 @@
 
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
+import { downloadCampaignAttributionSpreadsheet } from "./campaign-attribution-xlsx";
+import { EMPTY_OPS, OPS_COLUMN_LABELS, opsValues } from "./campaign-daily-report-model";
 import {
   buildCampaignDetailedPivotTables,
   dailyReportPlatformLabel,
 } from "./campaign-detailed-view";
-import { downloadCampaignAttributionSpreadsheet } from "./campaign-attribution-xlsx";
 import styles from "./premium.module.css";
 
 type Tab =
@@ -95,6 +96,18 @@ type CampaignAttributionReport = Readonly<{
     byPlatform: Readonly<Record<string, number>>;
     byPackage: Readonly<Record<string, number>>;
     byParameter: Readonly<Record<string, number>>;
+    ops?: Readonly<{
+      landingTraffic: number;
+      paywallTraffic: number;
+      heTraffic: number;
+      nonHeTraffic: number;
+      untaggedNetworkTraffic: number;
+      jazzcashPaywallTraffic: number;
+      mpinCount: number;
+      successCount: number;
+      failureCount: number;
+      failureReasons: readonly Readonly<{ reason: string; count: number }>[];
+    }>;
   }>[];
 }>;
 
@@ -432,19 +445,21 @@ function CampaignDailyAndDetailedReports({
   const hasPlatforms = dims.platforms.length > 0;
   const hasPackages = dims.packages.length > 0;
   const hasParameters = dims.parameters.length > 0;
+  const opsColSpan = OPS_COLUMN_LABELS.length;
   const platformHeaderCols = platformKeys.length + 1;
   const packageHeaderCols = packageKeys.length;
   const parameterHeaderCols = parameterKeys.length;
-  const subsColSpan = platformHeaderCols + packageHeaderCols + parameterHeaderCols;
+  const attributionColSpan = platformHeaderCols + packageHeaderCols + parameterHeaderCols;
+  const totalColSpan = 1 + opsColSpan + attributionColSpan;
   const rangeLabel = `${campaign.effectiveRange.from.slice(0, 10)} to ${campaign.effectiveRange.to.slice(0, 10)}`;
 
   return (
     <>
       <section aria-labelledby="campaign-daily-report">
         <p className={styles["campaignStructureHint"]}>
-          Daily report structure: Date → Subs (Platform / Plan IDs / Parameter-UTM). Columns are
-          live attribution values. Total Subs in range: {campaign.totals.subscriptions} —{" "}
-          {rangeLabel} — {campaign.timezone}
+          Daily report (merged): Date → Ops logs (landing / HE / JazzCash / MPIN / success-failure)
+          → Subs (Platform / Plan IDs / Parameter). Total Subs in range:{" "}
+          {campaign.totals.subscriptions} — {rangeLabel} — {campaign.timezone}
         </p>
         <div className={styles["campaignReport"]}>
           <h2 className={styles["campaignBanner"]} id="campaign-daily-report">
@@ -455,14 +470,19 @@ function CampaignDailyAndDetailedReports({
               <thead>
                 <tr>
                   <th rowSpan={3}>Date</th>
-                  <th colSpan={subsColSpan}>Subs</th>
+                  <th colSpan={opsColSpan}>Ops logs</th>
+                  <th colSpan={attributionColSpan}>Subs</th>
                 </tr>
                 <tr>
+                  <th colSpan={opsColSpan}>Landing / HE / JazzCash / outcomes</th>
                   <th colSpan={platformHeaderCols}>Platform</th>
                   <th colSpan={packageHeaderCols}>Plan IDs</th>
                   <th colSpan={parameterHeaderCols}>Parameter/UTM</th>
                 </tr>
                 <tr>
+                  {OPS_COLUMN_LABELS.map((label) => (
+                    <th key={`ops-h-${label}`}>{label}</th>
+                  ))}
                   {platformKeys.map((platform) => (
                     <th key={`p-${platform}`}>{dailyReportPlatformLabel(platform)}</th>
                   ))}
@@ -478,32 +498,36 @@ function CampaignDailyAndDetailedReports({
               <tbody>
                 {campaign.daily.length === 0 ? (
                   <tr>
-                    <td colSpan={1 + subsColSpan}>
-                      No completed campaign payments match this range.
-                    </td>
+                    <td colSpan={totalColSpan}>No rows for this range.</td>
                   </tr>
                 ) : null}
-                {campaign.daily.map((row) => (
-                  <tr key={`daily-report:${row.date}`}>
-                    <td className={styles["dateCell"]}>{row.date}</td>
-                    {platformKeys.map((platform) => (
-                      <td key={`${row.date}:plat:${platform}`}>
-                        {hasPlatforms ? (row.byPlatform[platform] ?? 0) : 0}
-                      </td>
-                    ))}
-                    <td>{row.subscriptions}</td>
-                    {packageKeys.map((pkg) => (
-                      <td key={`${row.date}:pkg:${pkg}`}>
-                        {hasPackages ? (row.byPackage[pkg] ?? 0) : 0}
-                      </td>
-                    ))}
-                    {parameterKeys.map((parameter) => (
-                      <td key={`${row.date}:param:${parameter}`}>
-                        {hasParameters ? (row.byParameter[parameter] ?? 0) : 0}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {campaign.daily.map((row) => {
+                  const ops = row.ops ?? EMPTY_OPS;
+                  return (
+                    <tr key={`daily-report:${row.date}`}>
+                      <td className={styles["dateCell"]}>{row.date}</td>
+                      {opsValues(ops).map((value, index) => (
+                        <td key={`${row.date}:ops:${OPS_COLUMN_LABELS[index]}`}>{value}</td>
+                      ))}
+                      {platformKeys.map((platform) => (
+                        <td key={`${row.date}:plat:${platform}`}>
+                          {hasPlatforms ? (row.byPlatform[platform] ?? 0) : 0}
+                        </td>
+                      ))}
+                      <td>{row.subscriptions}</td>
+                      {packageKeys.map((pkg) => (
+                        <td key={`${row.date}:pkg:${pkg}`}>
+                          {hasPackages ? (row.byPackage[pkg] ?? 0) : 0}
+                        </td>
+                      ))}
+                      {parameterKeys.map((parameter) => (
+                        <td key={`${row.date}:param:${parameter}`}>
+                          {hasParameters ? (row.byParameter[parameter] ?? 0) : 0}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

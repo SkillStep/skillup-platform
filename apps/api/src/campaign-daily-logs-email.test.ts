@@ -11,6 +11,7 @@ import type { ApiConfig } from "./config.js";
 const sampleOps: CampaignOpsDailyMetrics = {
   date: "2026-10-14",
   landingTraffic: 40,
+  paywallTraffic: 40,
   heTraffic: 25,
   nonHeTraffic: 10,
   untaggedNetworkTraffic: 5,
@@ -123,38 +124,35 @@ describe("createCampaignDailyLogsEmailTask", () => {
         if (sql.includes("from commercial_events") && sql.includes("event_name in")) {
           return {
             rows: [
-              { event_name: "paywall_viewed", count: "40" },
-              { event_name: "add_to_cart", count: "18" },
+              { date: "2026-10-14", event_name: "landing_view", count: "40" },
+              { date: "2026-10-14", event_name: "paywall_viewed", count: "40" },
             ],
           };
         }
         if (sql.includes("he_tag")) {
           return {
             rows: [
-              { he_tag: "1", count: "25" },
-              { he_tag: "0", count: "10" },
-              { he_tag: null, count: "5" },
+              { date: "2026-10-14", event_name: "landing_view", he_tag: "1", count: "25" },
+              { date: "2026-10-14", event_name: "landing_view", he_tag: "0", count: "10" },
+              { date: "2026-10-14", event_name: "landing_view", he_tag: null, count: "5" },
             ],
           };
         }
         if (sql.includes("from jazzcash_wallet_link_intents")) {
           return {
             rows: [
-              { status: "completed", count: "12" },
-              { status: "pending", count: "6" },
+              { date: "2026-10-14", status: "completed", count: "12" },
+              { date: "2026-10-14", status: "pending", count: "6" },
             ],
           };
         }
-        if (sql.includes("from payment_orders") && sql.includes("status in")) {
-          return {
-            rows: [
-              { status: "succeeded", count: "7" },
-              { status: "failed", count: "3" },
-            ],
-          };
+        if (sql.includes("from payment_orders") && sql.includes("status = 'succeeded'")) {
+          return { rows: [{ date: "2026-10-14", count: "7" }] };
         }
         if (sql.includes("failure_message")) {
-          return { rows: [{ reason: "Wallet not found", count: "2" }] };
+          return {
+            rows: [{ date: "2026-10-14", reason: "Wallet not found", count: "2" }],
+          };
         }
         if (sql.includes("insert into privileged_audit_events")) {
           return { rows: [] };
