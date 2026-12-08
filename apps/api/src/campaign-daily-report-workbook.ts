@@ -52,11 +52,13 @@ function collectKeys(
   return [...keys].sort((left, right) => left.localeCompare(right));
 }
 
-function sheetRowsXml(headers: readonly string[], rows: readonly (readonly (string | number)[])[]): string {
+function sheetRowsXml(
+  headers: readonly string[],
+  rows: readonly (readonly (string | number)[])[],
+): string {
   const headerXml = `<Row>${headers
     .map(
-      (cell) =>
-        `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(cell)}</Data></Cell>`,
+      (cell) => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(cell)}</Data></Cell>`,
     )
     .join("")}</Row>`;
   const bodyXml = rows
