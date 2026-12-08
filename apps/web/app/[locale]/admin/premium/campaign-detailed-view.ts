@@ -41,6 +41,14 @@ export function landingDetailedTitle(platform: string): string {
   return `Landing (${raw})`;
 }
 
+/** Display label for Daily report Platform columns (codes stay as data keys). */
+export function dailyReportPlatformLabel(platform: string): string {
+  const normalized = platform.trim().toLowerCase();
+  if (normalized === "d" || normalized === "default") return "Default";
+  if (normalized === "t" || normalized === "tiktok") return "TikTok";
+  return platform.trim() || "—";
+}
+
 function buildPivotForPlatform(
   rows: readonly PlatformParameterRow[],
   platform: string,
