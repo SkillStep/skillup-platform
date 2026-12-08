@@ -334,7 +334,9 @@ function CampaignDetailedPivotCard({
     <div className={styles["campaignReport"]}>
       <h3 className={styles["campaignBanner"]}>{title}</h3>
       <div className={styles["campaignTableWrap"]}>
-        <table className={`${styles["campaignTable"] ?? ""} ${styles["campaignDetailedTable"] ?? ""}`}>
+        <table
+          className={`${styles["campaignTable"] ?? ""} ${styles["campaignDetailedTable"] ?? ""}`}
+        >
           <thead>
             <tr>
               <th>Date</th>
