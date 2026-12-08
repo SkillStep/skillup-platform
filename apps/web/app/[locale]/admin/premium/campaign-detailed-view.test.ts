@@ -11,7 +11,7 @@ describe("campaign detailed view pivots", () => {
     expect(adNetworkDetailedTitle("T")).toBe("TikTok");
     expect(adNetworkDetailedTitle("D")).toBeNull();
     expect(landingDetailedTitle("D")).toBe("Landing (Default)");
-    expect(landingDetailedTitle("T")).toBe("Landing (T)");
+    expect(landingDetailedTitle("T")).toBe("Landing 2 (T)");
   });
 
   it("builds left TikTok + right Landing pivots from platform×parameter rows", () => {
@@ -23,14 +23,14 @@ describe("campaign detailed view pivots", () => {
     ]);
 
     expect(left.map((table) => table.title)).toEqual(["TikTok"]);
-    expect(right.map((table) => table.title)).toEqual(["Landing (Default)", "Landing (T)"]);
+    expect(right.map((table) => table.title)).toEqual(["Landing (Default)", "Landing 2 (T)"]);
 
     const tiktok = left[0];
     expect(tiktok?.parameters).toEqual(["scotty"]);
     expect(tiktok?.cells["2026-12-08"]?.["scotty"]).toBe(2);
     expect(tiktok?.totals["2026-12-08"]).toBe(2);
 
-    const landingT = right.find((table) => table.title === "Landing (T)");
+    const landingT = right.find((table) => table.title === "Landing 2 (T)");
     expect(landingT?.cells["2026-12-08"]?.["scotty"]).toBe(2);
     expect(landingT?.totals["2026-12-07"]).toBe(1);
 
