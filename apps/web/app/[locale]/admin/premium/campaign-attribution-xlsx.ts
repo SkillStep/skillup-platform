@@ -31,11 +31,13 @@ function escapeXml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-function sheetRowsXml(headers: readonly string[], rows: readonly (readonly (string | number)[])[]): string {
+function sheetRowsXml(
+  headers: readonly string[],
+  rows: readonly (readonly (string | number)[])[],
+): string {
   const headerXml = `<Row>${headers
     .map(
-      (cell) =>
-        `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(cell)}</Data></Cell>`,
+      (cell) => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(cell)}</Data></Cell>`,
     )
     .join("")}</Row>`;
   const bodyXml = rows
@@ -72,7 +74,9 @@ function detailedSheetRows(
 /**
  * SpreadsheetML workbook matching admin Daily report (ops merged) + Detailed View pivots.
  */
-export function buildCampaignAttributionSpreadsheetXml(campaign: CampaignSpreadsheetSource): string {
+export function buildCampaignAttributionSpreadsheetXml(
+  campaign: CampaignSpreadsheetSource,
+): string {
   const daily = buildDailyReportWideRows(campaign.daily);
   const pivots = buildCampaignDetailedPivotTables(campaign.detailed.platformByParameter);
 

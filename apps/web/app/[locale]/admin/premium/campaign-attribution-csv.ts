@@ -1,7 +1,4 @@
-import {
-  buildDailyReportWideRows,
-  type CampaignDailyRow,
-} from "./campaign-daily-report-model";
+import { buildDailyReportWideRows, type CampaignDailyRow } from "./campaign-daily-report-model";
 
 export type CampaignCsvSource = Readonly<{
   detailed: Readonly<{

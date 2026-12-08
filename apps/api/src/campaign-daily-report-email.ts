@@ -223,9 +223,7 @@ export function buildCampaignDailyReportEmail(
             const reasons =
               row.ops.failureReasons.length === 0
                 ? "(none)"
-                : row.ops.failureReasons
-                    .map((item) => `${item.reason} (${item.count})`)
-                    .join("; ");
+                : row.ops.failureReasons.map((item) => `${item.reason} (${item.count})`).join("; ");
             return `<tr><td>${escapeHtml(row.date)}</td><td>${row.ops.landingTraffic}</td><td>${row.ops.paywallTraffic}</td><td>${row.ops.heTraffic}</td><td>${row.ops.nonHeTraffic}</td><td>${row.ops.jazzcashPaywallTraffic}</td><td>${row.ops.mpinCount}</td><td>${row.ops.successCount}</td><td>${row.ops.failureCount}</td><td>${escapeHtml(reasons)}</td><td>${row.subscriptions}</td></tr>`;
           })
           .join("");

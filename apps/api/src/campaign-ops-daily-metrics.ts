@@ -74,10 +74,7 @@ function emptyDay(date: string): {
   };
 }
 
-function finalizeDay(
-  date: string,
-  day: ReturnType<typeof emptyDay>,
-): CampaignOpsDailyMetrics {
+function finalizeDay(date: string, day: ReturnType<typeof emptyDay>): CampaignOpsDailyMetrics {
   const landingTraffic = day.landingViews > 0 ? day.landingViews : day.paywallViews;
   return {
     date,
