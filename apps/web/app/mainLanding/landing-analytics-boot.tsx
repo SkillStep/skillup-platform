@@ -16,6 +16,11 @@ export function LandingAnalyticsBoot({
   useEffect(() => {
     trackLandingView(buildLandingAnalyticsContext(campaign, { landing }));
     void postPremiumFunnelEvent({
+      event: "landing_view",
+      campaign,
+      landing,
+    });
+    void postPremiumFunnelEvent({
       event: "paywall_viewed",
       campaign,
       landing,

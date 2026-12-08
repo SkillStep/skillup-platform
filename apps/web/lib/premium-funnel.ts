@@ -2,7 +2,11 @@ import type { LandingCampaign } from "./landing-campaign";
 import { planCodeForLanding } from "./landing-campaign";
 import { attributionForBilling, type PremiumAttribution } from "./utm-attribution";
 
-export type ClientFunnelEventName = "paywall_viewed" | "plan_selected" | "add_to_cart";
+export type ClientFunnelEventName =
+  | "landing_view"
+  | "paywall_viewed"
+  | "plan_selected"
+  | "add_to_cart";
 
 /** Best-effort ops funnel POST. Never throws; does not block checkout. */
 export async function postPremiumFunnelEvent(

@@ -49,6 +49,19 @@ const sampleReport: CampaignAttributionReport = {
       byPlatform: { T: 2, none: 1 },
       byPackage: { "2": 2, none: 1 },
       byParameter: { "20percentoff": 2, none: 1 },
+      ops: {
+        date: "2026-10-14",
+        landingTraffic: 40,
+        paywallTraffic: 38,
+        heTraffic: 25,
+        nonHeTraffic: 10,
+        untaggedNetworkTraffic: 5,
+        jazzcashPaywallTraffic: 18,
+        mpinCount: 12,
+        successCount: 3,
+        failureCount: 2,
+        failureReasons: [{ reason: "Timeout", count: 2 }],
+      },
     },
   ],
   exportRows: [],
@@ -117,17 +130,19 @@ describe("campaign daily report schedule (Asia/Karachi)", () => {
 });
 
 describe("campaign daily report email content", () => {
-  it("builds subject, tables and CSV for Daily + Detailed views only", () => {
+  it("builds subject, tables, CSV and Excel for merged Daily + Detailed views", () => {
     const message = buildCampaignDailyReportEmail(sampleReport, "2026-10-15");
     expect(message.subject).toContain("2026-10-15");
-    expect(message.subject).not.toMatch(/Logs/i);
     expect(message.text).toContain("Detailed view — Platform × Parameter");
     expect(message.text).toContain("T | 20percentoff | 2");
-    expect(message.text).not.toContain("Traffic on landing page");
-    expect(message.html).not.toContain("Ops funnel");
-    expect(message.html).toContain("Daily report");
-    expect(message.csv).toContain("platform_parameter");
-    expect(message.csv).toContain("2026-10-14,platform_parameter,T,20percentoff,,2");
+    expect(message.text).toContain("landing=40");
+    expect(message.html).toContain("Daily report (ops + attribution)");
+    expect(message.html).toContain("<th>Landing</th>");
+    expect(message.csv).toContain("landing_traffic");
+    expect(message.csv).toContain("2026-10-14,40,38,25,10,5,18,12,3,2");
+    expect(message.workbookXml).toContain("Daily report");
+    expect(message.workbookXml).toContain("Traffic on landing page");
+    expect(message.workbookXml).toContain("TikTok");
   });
 });
 
