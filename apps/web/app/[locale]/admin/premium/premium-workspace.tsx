@@ -2,7 +2,10 @@
 
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
-import { buildCampaignDetailedPivotTables } from "./campaign-detailed-view";
+import {
+  buildCampaignDetailedPivotTables,
+  dailyReportPlatformLabel,
+} from "./campaign-detailed-view";
 import { downloadCampaignAttributionSpreadsheet } from "./campaign-attribution-xlsx";
 import styles from "./premium.module.css";
 
@@ -461,7 +464,7 @@ function CampaignDailyAndDetailedReports({
                 </tr>
                 <tr>
                   {platformKeys.map((platform) => (
-                    <th key={`p-${platform}`}>{platform}</th>
+                    <th key={`p-${platform}`}>{dailyReportPlatformLabel(platform)}</th>
                   ))}
                   <th>Total Sub</th>
                   {packageKeys.map((pkg) => (

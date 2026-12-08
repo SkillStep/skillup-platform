@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   adNetworkDetailedTitle,
   buildCampaignDetailedPivotTables,
+  dailyReportPlatformLabel,
   landingDetailedTitle,
 } from "./campaign-detailed-view";
 
@@ -12,6 +13,8 @@ describe("campaign detailed view pivots", () => {
     expect(adNetworkDetailedTitle("D")).toBeNull();
     expect(landingDetailedTitle("D")).toBe("Landing (Default)");
     expect(landingDetailedTitle("T")).toBe("Landing 2 (T)");
+    expect(dailyReportPlatformLabel("D")).toBe("Default");
+    expect(dailyReportPlatformLabel("T")).toBe("TikTok");
   });
 
   it("builds left TikTok + right Landing pivots from platform×parameter rows", () => {
