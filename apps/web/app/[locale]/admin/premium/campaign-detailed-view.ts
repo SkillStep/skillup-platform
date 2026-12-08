@@ -37,6 +37,7 @@ export function landingDetailedTitle(platform: string): string {
   const raw = platform.trim();
   if (!meaningfulDim(raw)) return "Landing (—)";
   if (raw.toLowerCase() === "d" || raw.toLowerCase() === "default") return "Landing (Default)";
+  if (raw.toLowerCase() === "t") return "Landing 2 (T)";
   return `Landing (${raw})`;
 }
 
@@ -79,7 +80,7 @@ function buildPivotForPlatform(
 /**
  * Maidan-style Detailed View:
  * - Left: ad-network pivots (TikTok / Meta / …)
- * - Right: Landing (code) pivots for every platform (D → Landing (Default), T → Landing (T), …)
+ * - Right: Landing (code) pivots for every platform (D → Landing (Default), T → Landing 2 (T), …)
  */
 export function buildCampaignDetailedPivotTables(
   rows: readonly PlatformParameterRow[],
