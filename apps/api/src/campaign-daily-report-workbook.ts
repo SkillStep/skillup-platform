@@ -108,9 +108,7 @@ function workbookXml(sheets: readonly Readonly<{ name: string; xml: string }>[])
 }
 
 /** Email 1 workbook: ops funnel + Daily attribution (platforms / Total Sub). */
-export function buildCampaignOpsAttributionWorkbookXml(
-  report: CampaignAttributionReport,
-): string {
+export function buildCampaignOpsAttributionWorkbookXml(report: CampaignAttributionReport): string {
   const platforms = collectKeys(report.daily, "byPlatform");
   const packages = collectKeys(report.daily, "byPackage");
   const parameters = collectKeys(report.daily, "byParameter");
@@ -146,9 +144,7 @@ export function buildCampaignOpsAttributionWorkbookXml(
     ];
   });
 
-  return workbookXml([
-    { name: "Ops + Attribution", xml: sheetRowsXml(dailyHeaders, dailyRows) },
-  ]);
+  return workbookXml([{ name: "Ops + Attribution", xml: sheetRowsXml(dailyHeaders, dailyRows) }]);
 }
 
 /** Email 2 workbook: Basic View + Detailed pivots only. */
