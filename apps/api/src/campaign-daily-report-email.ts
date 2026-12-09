@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 
 import type { DatabaseClient } from "@skillup/database";
 import type { Transporter } from "nodemailer";
-
+import { buildCampaignDailyReportWorkbookXml } from "./campaign-daily-report-workbook.js";
+import {
+  buildTikTokClientDailyReportCsv,
+  buildTikTokClientDailyReportWorkbookXml,
+} from "./campaign-tiktok-client-daily-report.js";
 import type { ApiConfig } from "./config.js";
 import { createSmtpTransport } from "./email-delivery.js";
-import { buildCampaignDailyReportWorkbookXml } from "./campaign-daily-report-workbook.js";
 import {
   type CampaignAttributionReport,
   loadCampaignAttributionReport,
@@ -139,6 +142,7 @@ export function buildCampaignDailyReportCsv(report: CampaignAttributionReport): 
     "success_count",
     "failure_count",
     "failure_reasons",
+    "insufficient_balance_count",
     ...platformKeys.map((key) => `platform_${key}`),
     "total_sub",
   ];
@@ -161,6 +165,7 @@ export function buildCampaignDailyReportCsv(report: CampaignAttributionReport): 
         csvCell(day.ops.successCount),
         csvCell(day.ops.failureCount),
         csvCell(reasons),
+        csvCell(day.ops.insufficientBalanceCount),
         ...platformKeys.map((key) => csvCell(day.byPlatform[key] ?? 0)),
         csvCell(day.subscriptions),
       ].join(","),
@@ -178,6 +183,8 @@ export function buildCampaignDailyReportEmail(
   html: string;
   csv: string;
   workbookXml: string;
+  tiktokClientCsv: string;
+  tiktokClientWorkbookXml: string;
 }> {
   const rangeLabel = `${report.effectiveRange.from.slice(0, 10)} → ${report.effectiveRange.to.slice(0, 10)}`;
   const subject = `SkillUp campaign daily report — ${reportDate} (PKT)`;
@@ -186,8 +193,9 @@ export function buildCampaignDailyReportEmail(
     const platforms = Object.entries(row.byPlatform)
       .map(([key, count]) => `${label(key)}=${count}`)
       .join(", ");
-    return `${row.date}: landing=${row.ops.landingTraffic} paywall=${row.ops.paywallTraffic} HE=${row.ops.heTraffic} NONHE=${row.ops.nonHeTraffic} untagged=${row.ops.untaggedNetworkTraffic} jazzcash=${row.ops.jazzcashPaywallTraffic} mpin=${row.ops.mpinCount} success=${row.ops.successCount} fail=${row.ops.failureCount} | subs=${row.subscriptions} | platforms: ${platforms || "—"}`;
+    return `${row.date}: landing=${row.ops.landingTraffic} paywall=${row.ops.paywallTraffic} HE=${row.ops.heTraffic} NONHE=${row.ops.nonHeTraffic} untagged=${row.ops.untaggedNetworkTraffic} jazzcash=${row.ops.jazzcashPaywallTraffic} mpin=${row.ops.mpinCount} success(wallet-link)=${row.ops.successCount} fail(wallet-link)=${row.ops.failureCount} insufficient_balance=${row.ops.insufficientBalanceCount} | subs=${row.subscriptions} | platforms: ${platforms || "—"}`;
   });
+  const tiktokPaidOps = report.daily.map((row) => row.tiktokPaidOps);
 
   const detailedPlatformLines = report.detailed.platformByParameter.map(
     (row) =>
@@ -212,19 +220,20 @@ export function buildCampaignDailyReportEmail(
     "Detailed view — Plan × Parameter",
     ...(detailedPackageLines.length > 0 ? detailedPackageLines : ["(no rows)"]),
     "",
-    "Excel + CSV attached (same structure as admin Daily report).",
+    "Attachments: admin Daily report (.xls + .csv) and TikTok paid-campaign client Daily (.xls + .csv; ttclid only).",
+    "Success = successful JazzCash wallet link (Rs. 0). Insufficient balance is payment failure, not wallet-link failure.",
   ].join("\n");
 
   const dailyRowsHtml =
     report.daily.length === 0
-      ? "<tr><td colspan='11'>(no rows)</td></tr>"
+      ? "<tr><td colspan='12'>(no rows)</td></tr>"
       : report.daily
           .map((row) => {
             const reasons =
               row.ops.failureReasons.length === 0
                 ? "(none)"
                 : row.ops.failureReasons.map((item) => `${item.reason} (${item.count})`).join("; ");
-            return `<tr><td>${escapeHtml(row.date)}</td><td>${row.ops.landingTraffic}</td><td>${row.ops.paywallTraffic}</td><td>${row.ops.heTraffic}</td><td>${row.ops.nonHeTraffic}</td><td>${row.ops.jazzcashPaywallTraffic}</td><td>${row.ops.mpinCount}</td><td>${row.ops.successCount}</td><td>${row.ops.failureCount}</td><td>${escapeHtml(reasons)}</td><td>${row.subscriptions}</td></tr>`;
+            return `<tr><td>${escapeHtml(row.date)}</td><td>${row.ops.landingTraffic}</td><td>${row.ops.paywallTraffic}</td><td>${row.ops.heTraffic}</td><td>${row.ops.nonHeTraffic}</td><td>${row.ops.jazzcashPaywallTraffic}</td><td>${row.ops.mpinCount}</td><td>${row.ops.successCount}</td><td>${row.ops.failureCount}</td><td>${escapeHtml(reasons)}</td><td>${row.ops.insufficientBalanceCount}</td><td>${row.subscriptions}</td></tr>`;
           })
           .join("");
 
@@ -253,7 +262,7 @@ export function buildCampaignDailyReportEmail(
     `<h1 style="font-size:20px">SkillUp campaign daily report</h1>`,
     `<p>Send day (PKT): <strong>${escapeHtml(reportDate)}</strong><br/>Range: ${escapeHtml(rangeLabel)}<br/>Total subscriptions: <strong>${report.totals.subscriptions}</strong></p>`,
     '<h2 style="font-size:16px">Daily report (ops + attribution)</h2>',
-    "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th>Date</th><th>Landing</th><th>Paywall</th><th>HE</th><th>NON HE</th><th>JazzCash</th><th>MPIN</th><th>Success</th><th>Failure</th><th>Failure reasons</th><th>Total Sub</th></tr></thead>",
+    "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th>Date</th><th>Landing</th><th>Paywall</th><th>HE</th><th>NON HE</th><th>JazzCash</th><th>MPIN</th><th>Success</th><th>Failure</th><th>Failure reasons</th><th>Insufficient balance</th><th>Total Sub</th></tr></thead>",
     `<tbody>${dailyRowsHtml}</tbody></table>`,
     '<h2 style="font-size:16px">Detailed view — Platform × Parameter</h2>',
     "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%'><thead><tr><th>Date</th><th>Platform</th><th>Parameter</th><th>Total</th></tr></thead>",
@@ -261,7 +270,7 @@ export function buildCampaignDailyReportEmail(
     '<h2 style="font-size:16px">Detailed view — Plan × Parameter</h2>',
     "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%'><thead><tr><th>Date</th><th>Plan ID</th><th>Parameter</th><th>Total</th></tr></thead>",
     `<tbody>${packageRowsHtml}</tbody></table>`,
-    "<p style='color:#64748b;font-size:12px'>Excel attached matches admin Daily report. Subs SoT: succeeded payment attribution (not GA4). Landing prefers landing_view; HE needs he= on URLs.</p>",
+    "<p style='color:#64748b;font-size:12px'>Admin Excel matches Campaign Daily (all traffic). TikTok client Excel includes only visits with <code>ttclid</code>. Success = wallet-link completed; insufficient balance is separate.</p>",
     "</div>",
   ].join("");
 
@@ -271,6 +280,8 @@ export function buildCampaignDailyReportEmail(
     html,
     csv: buildCampaignDailyReportCsv(report),
     workbookXml: buildCampaignDailyReportWorkbookXml(report),
+    tiktokClientCsv: buildTikTokClientDailyReportCsv(tiktokPaidOps),
+    tiktokClientWorkbookXml: buildTikTokClientDailyReportWorkbookXml(tiktokPaidOps),
   };
 }
 
@@ -400,6 +411,16 @@ export function createCampaignDailyReportEmailTask(
         {
           filename: `skillup-campaign-daily-${reportDate}.csv`,
           content: message.csv,
+          contentType: "text/csv; charset=utf-8",
+        },
+        {
+          filename: `skillup-tiktok-client-daily-${reportDate}.xls`,
+          content: message.tiktokClientWorkbookXml,
+          contentType: "application/vnd.ms-excel; charset=utf-8",
+        },
+        {
+          filename: `skillup-tiktok-client-daily-${reportDate}.csv`,
+          content: message.tiktokClientCsv,
           contentType: "text/csv; charset=utf-8",
         },
       ],

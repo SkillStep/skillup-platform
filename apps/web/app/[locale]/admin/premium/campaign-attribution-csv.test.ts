@@ -27,15 +27,17 @@ describe("buildCampaignAttributionCsv", () => {
             successCount: 2,
             failureCount: 0,
             failureReasons: [],
+            insufficientBalanceCount: 1,
           },
         },
       ],
     });
 
     expect(csv).toContain("Traffic on landing page");
+    expect(csv).toContain("Insufficient balance");
     expect(csv).toContain("TikTok");
     expect(csv).toContain("Total Sub");
-    expect(csv).toContain("2026-10-08,10,9,4,3,3,5,2,2,0");
+    expect(csv).toContain("2026-10-08,10,9,4,3,3,5,2,2,0,(none),1");
     expect(csv).not.toContain(",none,");
   });
 });

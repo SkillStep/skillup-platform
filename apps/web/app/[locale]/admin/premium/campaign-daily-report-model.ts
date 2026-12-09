@@ -11,6 +11,8 @@ export type CampaignDailyOps = Readonly<{
   successCount: number;
   failureCount: number;
   failureReasons: readonly Readonly<{ reason: string; count: number }>[];
+  /** Payment debit failures after a successful Rs. 0 wallet link. */
+  insufficientBalanceCount: number;
 }>;
 
 export type CampaignDailyRow = Readonly<{
@@ -20,6 +22,8 @@ export type CampaignDailyRow = Readonly<{
   byPackage: Readonly<Record<string, number>>;
   byParameter: Readonly<Record<string, number>>;
   ops?: CampaignDailyOps | undefined;
+  /** Paid TikTok click traffic only (`ttclid`) — client Excel source of truth. */
+  tiktokPaidOps?: CampaignDailyOps | undefined;
 }>;
 
 export const EMPTY_OPS: CampaignDailyOps = {
@@ -33,6 +37,7 @@ export const EMPTY_OPS: CampaignDailyOps = {
   successCount: 0,
   failureCount: 0,
   failureReasons: [],
+  insufficientBalanceCount: 0,
 };
 
 export const OPS_COLUMN_LABELS = [
@@ -46,6 +51,20 @@ export const OPS_COLUMN_LABELS = [
   "Success count",
   "Failure count",
   "Failure reasons",
+  "Insufficient balance",
+] as const;
+
+/** Client-facing TikTok paid-campaign columns (single sheet; `ttclid` only). */
+export const TIKTOK_CLIENT_DAILY_HEADERS = [
+  "Date",
+  "Traffic on Landing Page",
+  "HE Traffic",
+  "Non-HE Traffic",
+  "Traffic on JazzCash Paywall",
+  "MPIN Count",
+  "Success Count",
+  "Failure Count",
+  "Failure Reasons",
 ] as const;
 
 export function formatFailureReasons(
@@ -67,7 +86,27 @@ export function opsValues(ops: CampaignDailyOps): readonly (string | number)[] {
     ops.successCount,
     ops.failureCount,
     formatFailureReasons(ops.failureReasons),
+    ops.insufficientBalanceCount ?? 0,
   ];
+}
+
+export function tiktokClientDailyRows(
+  daily: readonly CampaignDailyRow[],
+): readonly (readonly (string | number)[])[] {
+  return daily.map((day) => {
+    const ops = day.tiktokPaidOps ?? EMPTY_OPS;
+    return [
+      day.date,
+      ops.landingTraffic,
+      ops.heTraffic,
+      ops.nonHeTraffic,
+      ops.jazzcashPaywallTraffic,
+      ops.mpinCount,
+      ops.successCount,
+      ops.failureCount,
+      formatFailureReasons(ops.failureReasons),
+    ];
+  });
 }
 
 export function collectDailyDims(daily: readonly CampaignDailyRow[]): Readonly<{

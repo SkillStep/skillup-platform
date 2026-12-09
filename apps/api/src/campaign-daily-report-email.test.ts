@@ -10,8 +10,40 @@ import {
 import type { ApiConfig } from "./config.js";
 import type { CampaignAttributionReport } from "./premium-campaign-attribution-report.js";
 
+const sampleOps = {
+  date: "2026-10-14",
+  landingTraffic: 40,
+  paywallTraffic: 38,
+  heTraffic: 25,
+  nonHeTraffic: 10,
+  untaggedNetworkTraffic: 5,
+  jazzcashPaywallTraffic: 18,
+  mpinCount: 12,
+  successCount: 3,
+  failureCount: 2,
+  failureReasons: [{ reason: "Incorrect MPIN", count: 2 }],
+  insufficientBalanceCount: 4,
+  trafficFilter: "all" as const,
+};
+
+const sampleTikTokOps = {
+  ...sampleOps,
+  landingTraffic: 22,
+  paywallTraffic: 22,
+  heTraffic: 15,
+  nonHeTraffic: 5,
+  untaggedNetworkTraffic: 2,
+  jazzcashPaywallTraffic: 10,
+  mpinCount: 8,
+  successCount: 2,
+  failureCount: 1,
+  failureReasons: [{ reason: "Incorrect MPIN", count: 1 }],
+  insufficientBalanceCount: 1,
+  trafficFilter: "tiktok_paid" as const,
+};
+
 const sampleReport: CampaignAttributionReport = {
-  reportSchemaVersion: "premium-campaign-attribution.v1",
+  reportSchemaVersion: "premium-campaign-attribution.v3",
   timezone: "Asia/Karachi",
   effectiveRange: {
     from: "2026-10-13T19:00:00.000Z",
@@ -49,19 +81,8 @@ const sampleReport: CampaignAttributionReport = {
       byPlatform: { T: 2, none: 1 },
       byPackage: { "2": 2, none: 1 },
       byParameter: { "20percentoff": 2, none: 1 },
-      ops: {
-        date: "2026-10-14",
-        landingTraffic: 40,
-        paywallTraffic: 38,
-        heTraffic: 25,
-        nonHeTraffic: 10,
-        untaggedNetworkTraffic: 5,
-        jazzcashPaywallTraffic: 18,
-        mpinCount: 12,
-        successCount: 3,
-        failureCount: 2,
-        failureReasons: [{ reason: "Timeout", count: 2 }],
-      },
+      ops: sampleOps,
+      tiktokPaidOps: sampleTikTokOps,
     },
   ],
   exportRows: [],
@@ -136,13 +157,21 @@ describe("campaign daily report email content", () => {
     expect(message.text).toContain("Detailed view — Platform × Parameter");
     expect(message.text).toContain("T | 20percentoff | 2");
     expect(message.text).toContain("landing=40");
+    expect(message.text).toContain("success(wallet-link)=3");
+    expect(message.text).toContain("insufficient_balance=4");
     expect(message.html).toContain("Daily report (ops + attribution)");
     expect(message.html).toContain("<th>Landing</th>");
+    expect(message.html).toContain("<th>Insufficient balance</th>");
     expect(message.csv).toContain("landing_traffic");
+    expect(message.csv).toContain("insufficient_balance_count");
     expect(message.csv).toContain("2026-10-14,40,38,25,10,5,18,12,3,2");
     expect(message.workbookXml).toContain("Daily report");
     expect(message.workbookXml).toContain("Traffic on landing page");
+    expect(message.workbookXml).toContain("Insufficient balance");
     expect(message.workbookXml).toContain("TikTok");
+    expect(message.tiktokClientWorkbookXml).toContain("TikTok Daily");
+    expect(message.tiktokClientWorkbookXml).toContain("Traffic on Landing Page");
+    expect(message.tiktokClientCsv).toContain("22,15,5,10,8,2,1");
   });
 });
 

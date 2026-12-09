@@ -62,7 +62,7 @@ export function buildPremiumAttribution(
     if (typeof raw !== "string") continue;
     const trimmed = raw.trim();
     if (!trimmed) continue;
-    out[key] = clip(trimmed, key === "landingPath" ? 120 : 80);
+    out[key] = clip(trimmed, key === "landingPath" ? 120 : key === "ttclid" ? 256 : 80);
   }
   if (out["utm"] && !out["utm_source"]) {
     out["utm_source"] = out["utm"];
@@ -103,6 +103,27 @@ export function attributionFromLandingCampaign(
       : null;
   const heFromUrl = options.he ?? search?.get("he") ?? null;
   const ttclidFromUrl = search?.get("ttclid")?.trim() || undefined;
+  // Prefer live URL click id; fall back to last-touch stored attribution / ttclid jar.
+  const stored = readStored()?.attribution;
+  let storedTtclid: string | undefined;
+  try {
+    if (typeof window !== "undefined") {
+      const raw = window.localStorage.getItem("skillup_ttclid");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { value?: string; expiresAt?: number };
+        if (
+          typeof parsed?.value === "string" &&
+          parsed.value.trim() &&
+          typeof parsed.expiresAt === "number" &&
+          parsed.expiresAt > Date.now()
+        ) {
+          storedTtclid = parsed.value.trim();
+        }
+      }
+    }
+  } catch {
+    storedTtclid = undefined;
+  }
   return buildPremiumAttribution({
     utm: campaign.utm,
     package: campaign.package,
@@ -111,7 +132,7 @@ export function attributionFromLandingCampaign(
     landing: options.landing,
     landingPath: path,
     he: normalizeHeQueryValue(heFromUrl),
-    ttclid: ttclidFromUrl,
+    ttclid: ttclidFromUrl || stored?.ttclid || storedTtclid,
   });
 }
 

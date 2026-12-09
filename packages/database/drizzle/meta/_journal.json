@@ -253,6 +253,13 @@
       "when": 1794820000000,
       "tag": "0035_skill_completion_certificates",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795000000000,
+      "tag": "0036_wallet_link_intent_failure",
+      "breakpoints": true
     }
   ]
 }

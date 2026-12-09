@@ -1,9 +1,11 @@
-import { buildCampaignDetailedPivotTables } from "./campaign-detailed-view";
 import {
   buildDailyReportWideRows,
   type CampaignDailyOps,
   type CampaignDailyRow,
+  TIKTOK_CLIENT_DAILY_HEADERS,
+  tiktokClientDailyRows,
 } from "./campaign-daily-report-model";
+import { buildCampaignDetailedPivotTables } from "./campaign-detailed-view";
 
 export type CampaignSpreadsheetSource = Readonly<{
   detailed: Readonly<{
@@ -67,7 +69,7 @@ function detailedSheetRows(
     ...parameters.map((parameter) => cells[date]?.[parameter] ?? 0),
     totals[date] ?? 0,
   ]);
-  const safeName = title.replaceAll(/[\\/*?:\[\]]/g, "-").slice(0, 31) || "Detailed";
+  const safeName = title.replaceAll(/[\\/*?:[\]]/g, "-").slice(0, 31) || "Detailed";
   return { name: safeName, xml: sheetRowsXml(headers, rows) };
 }
 
@@ -131,11 +133,7 @@ export function buildCampaignAttributionSpreadsheetXml(
 `;
 }
 
-export function downloadCampaignAttributionSpreadsheet(
-  campaign: CampaignSpreadsheetSource,
-  filename = "premium-campaign-attribution.xls",
-): void {
-  const xml = buildCampaignAttributionSpreadsheetXml(campaign);
+function triggerSpreadsheetDownload(xml: string, filename: string): void {
   const blob = new Blob([xml], { type: "application/vnd.ms-excel;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -146,6 +144,50 @@ export function downloadCampaignAttributionSpreadsheet(
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+export function downloadCampaignAttributionSpreadsheet(
+  campaign: CampaignSpreadsheetSource,
+  filename = "premium-campaign-attribution.xls",
+): void {
+  triggerSpreadsheetDownload(buildCampaignAttributionSpreadsheetXml(campaign), filename);
+}
+
+/** Single-sheet client Excel: paid TikTok traffic only (`ttclid`). */
+export function buildTikTokClientDailySpreadsheetXml(daily: readonly CampaignDailyRow[]): string {
+  const rows = tiktokClientDailyRows(daily);
+  const worksheetXml = `<Worksheet ss:Name="TikTok Daily"><Table>${sheetRowsXml(
+    TIKTOK_CLIENT_DAILY_HEADERS,
+    rows,
+  )}</Table></Worksheet>`;
+  return `<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Styles>
+  <Style ss:ID="Header">
+   <Font ss:Bold="1" ss:Color="#FFFFFF"/>
+   <Interior ss:Color="#181B20" ss:Pattern="Solid"/>
+  </Style>
+  <Style ss:ID="Odd">
+   <Interior ss:Color="#FFFFFF" ss:Pattern="Solid"/>
+  </Style>
+  <Style ss:ID="Even">
+   <Interior ss:Color="#E8EAED" ss:Pattern="Solid"/>
+  </Style>
+ </Styles>
+ ${worksheetXml}
+</Workbook>
+`;
+}
+
+export function downloadTikTokClientDailySpreadsheet(
+  daily: readonly CampaignDailyRow[],
+  filename = "skillup-tiktok-client-daily.xls",
+): void {
+  triggerSpreadsheetDownload(buildTikTokClientDailySpreadsheetXml(daily), filename);
 }
 
 export type { CampaignDailyOps };
