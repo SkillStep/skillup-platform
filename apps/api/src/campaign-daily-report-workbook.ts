@@ -76,8 +76,41 @@ function sheetRowsXml(
   return `${headerXml}${bodyXml}`;
 }
 
-/** Excel workbook matching admin Daily report (ops merged) + Detailed platform×parameter. */
-export function buildCampaignDailyReportWorkbookXml(report: CampaignAttributionReport): string {
+function workbookXml(sheets: readonly Readonly<{ name: string; xml: string }>[]): string {
+  const worksheetXml = sheets
+    .map(
+      (sheet) =>
+        `<Worksheet ss:Name="${escapeXml(sheet.name)}"><Table>${sheet.xml}</Table></Worksheet>`,
+    )
+    .join("");
+
+  return `<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Styles>
+  <Style ss:ID="Header">
+   <Font ss:Bold="1" ss:Color="#FFFFFF"/>
+   <Interior ss:Color="#181B20" ss:Pattern="Solid"/>
+  </Style>
+  <Style ss:ID="Odd">
+   <Interior ss:Color="#FFFFFF" ss:Pattern="Solid"/>
+  </Style>
+  <Style ss:ID="Even">
+   <Interior ss:Color="#E8EAED" ss:Pattern="Solid"/>
+  </Style>
+ </Styles>
+ ${worksheetXml}
+</Workbook>
+`;
+}
+
+/** Email 1 workbook: ops funnel + Daily attribution (platforms / Total Sub). */
+export function buildCampaignOpsAttributionWorkbookXml(
+  report: CampaignAttributionReport,
+): string {
   const platforms = collectKeys(report.daily, "byPlatform");
   const packages = collectKeys(report.daily, "byPackage");
   const parameters = collectKeys(report.daily, "byParameter");
@@ -113,6 +146,13 @@ export function buildCampaignDailyReportWorkbookXml(report: CampaignAttributionR
     ];
   });
 
+  return workbookXml([
+    { name: "Ops + Attribution", xml: sheetRowsXml(dailyHeaders, dailyRows) },
+  ]);
+}
+
+/** Email 2 workbook: Basic View + Detailed pivots only. */
+export function buildCampaignBasicDetailedWorkbookXml(report: CampaignAttributionReport): string {
   const basicHeaders = ["Date", "Platform", "Plan ID", "Parameter", "Total Sub"];
   const basicRows = report.basic.map((row) => [
     row.date,
@@ -138,39 +178,9 @@ export function buildCampaignDailyReportWorkbookXml(report: CampaignAttributionR
     row.subscriptions,
   ]);
 
-  const sheets = [
+  return workbookXml([
     { name: "Basic View", xml: sheetRowsXml(basicHeaders, basicRows) },
-    { name: "Daily report", xml: sheetRowsXml(dailyHeaders, dailyRows) },
     { name: "Detailed Platform", xml: sheetRowsXml(detailedHeaders, detailedRows) },
     { name: "Plan x Parameter", xml: sheetRowsXml(planHeaders, planRows) },
-  ];
-
-  const worksheetXml = sheets
-    .map(
-      (sheet) =>
-        `<Worksheet ss:Name="${escapeXml(sheet.name)}"><Table>${sheet.xml}</Table></Worksheet>`,
-    )
-    .join("");
-
-  return `<?xml version="1.0"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:o="urn:schemas-microsoft-com:office:office"
- xmlns:x="urn:schemas-microsoft-com:office:excel"
- xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
- <Styles>
-  <Style ss:ID="Header">
-   <Font ss:Bold="1" ss:Color="#FFFFFF"/>
-   <Interior ss:Color="#181B20" ss:Pattern="Solid"/>
-  </Style>
-  <Style ss:ID="Odd">
-   <Interior ss:Color="#FFFFFF" ss:Pattern="Solid"/>
-  </Style>
-  <Style ss:ID="Even">
-   <Interior ss:Color="#E8EAED" ss:Pattern="Solid"/>
-  </Style>
- </Styles>
- ${worksheetXml}
-</Workbook>
-`;
+  ]);
 }
