@@ -548,10 +548,28 @@ button:disabled {
   font-weight: 650;
 }
 
+.campaignDetailedHeading {
+  margin: 1.25rem 0 0.75rem;
+  color: #181b20;
+  font-size: 1.05rem;
+  font-weight: 750;
+}
+
 .campaignDetailedGrid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
   gap: 1rem;
+  align-items: start;
+}
+
+.campaignDetailedStack {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.campaignDetailedTable {
+  min-width: 280px;
 }
 
 .campaignStructureHint {

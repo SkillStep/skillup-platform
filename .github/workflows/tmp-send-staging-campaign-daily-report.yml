@@ -111,6 +111,11 @@ jobs:
               html: message.html,
               attachments: [
                 {
+                  filename: `skillup-campaign-daily-${reportDate}.xls`,
+                  content: message.workbookXml,
+                  contentType: "application/vnd.ms-excel; charset=utf-8",
+                },
+                {
                   filename: `skillup-campaign-daily-${reportDate}.csv`,
                   content: message.csv,
                   contentType: "text/csv; charset=utf-8",

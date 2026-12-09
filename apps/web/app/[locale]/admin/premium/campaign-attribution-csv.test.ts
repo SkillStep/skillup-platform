@@ -3,32 +3,39 @@ import { describe, expect, it } from "vitest";
 import { buildCampaignAttributionCsv } from "./campaign-attribution-csv";
 
 describe("buildCampaignAttributionCsv", () => {
-  it("emits Maidan-style date/view/platform/parameter/package/count rows", () => {
+  it("emits wide Daily report rows with ops + platform labels", () => {
     const csv = buildCampaignAttributionCsv({
       detailed: {
-        platformByParameter: [
-          { date: "2026-10-08", platform: "T", parameter: "20percentoff", subscriptions: 2 },
-        ],
-        packageByParameter: [
-          { date: "2026-10-08", package: "2", parameter: "20percentoff", subscriptions: 2 },
-        ],
+        platformByParameter: [],
+        packageByParameter: [],
       },
       daily: [
         {
           date: "2026-10-08",
-          byPlatform: { T: 2, none: 1 },
+          subscriptions: 2,
+          byPlatform: { T: 2 },
           byPackage: { "2": 2 },
-          byParameter: { "20percentoff": 2 },
+          byParameter: { scotty: 2 },
+          ops: {
+            landingTraffic: 10,
+            paywallTraffic: 9,
+            heTraffic: 4,
+            nonHeTraffic: 3,
+            untaggedNetworkTraffic: 3,
+            jazzcashPaywallTraffic: 5,
+            mpinCount: 2,
+            successCount: 2,
+            failureCount: 0,
+            failureReasons: [],
+          },
         },
       ],
     });
 
-    expect(csv).toContain("date,view,platform,parameter,package,count");
-    expect(csv).toContain("2026-10-08,platform_parameter,T,20percentoff,,2");
-    expect(csv).toContain("2026-10-08,package_parameter,,20percentoff,2,2");
-    expect(csv).toContain("2026-10-08,platform,T,,,2");
-    expect(csv).toContain("2026-10-08,package,,,2,2");
-    expect(csv).toContain("2026-10-08,parameter,,20percentoff,,2");
+    expect(csv).toContain("Traffic on landing page");
+    expect(csv).toContain("TikTok");
+    expect(csv).toContain("Total Sub");
+    expect(csv).toContain("2026-10-08,10,9,4,3,3,5,2,2,0");
     expect(csv).not.toContain(",none,");
   });
 });

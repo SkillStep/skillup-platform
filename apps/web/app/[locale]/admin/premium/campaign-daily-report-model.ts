@@ -1,0 +1,131 @@
+import { dailyReportPlatformLabel } from "./campaign-detailed-view";
+
+export type CampaignDailyOps = Readonly<{
+  landingTraffic: number;
+  paywallTraffic: number;
+  heTraffic: number;
+  nonHeTraffic: number;
+  untaggedNetworkTraffic: number;
+  jazzcashPaywallTraffic: number;
+  mpinCount: number;
+  successCount: number;
+  failureCount: number;
+  failureReasons: readonly Readonly<{ reason: string; count: number }>[];
+}>;
+
+export type CampaignDailyRow = Readonly<{
+  date: string;
+  subscriptions: number;
+  byPlatform: Readonly<Record<string, number>>;
+  byPackage: Readonly<Record<string, number>>;
+  byParameter: Readonly<Record<string, number>>;
+  ops?: CampaignDailyOps | undefined;
+}>;
+
+export const EMPTY_OPS: CampaignDailyOps = {
+  landingTraffic: 0,
+  paywallTraffic: 0,
+  heTraffic: 0,
+  nonHeTraffic: 0,
+  untaggedNetworkTraffic: 0,
+  jazzcashPaywallTraffic: 0,
+  mpinCount: 0,
+  successCount: 0,
+  failureCount: 0,
+  failureReasons: [],
+};
+
+export const OPS_COLUMN_LABELS = [
+  "Traffic on landing page",
+  "Traffic on SkillUp paywall",
+  "HE traffic",
+  "NON HE traffic",
+  "Untagged HE",
+  "Traffic on JazzCash paywall",
+  "MPIN count",
+  "Success count",
+  "Failure count",
+  "Failure reasons",
+] as const;
+
+export function formatFailureReasons(
+  reasons: readonly Readonly<{ reason: string; count: number }>[],
+): string {
+  if (reasons.length === 0) return "(none)";
+  return reasons.map((row) => `${row.reason} (${row.count})`).join("; ");
+}
+
+export function opsValues(ops: CampaignDailyOps): readonly (string | number)[] {
+  return [
+    ops.landingTraffic,
+    ops.paywallTraffic,
+    ops.heTraffic,
+    ops.nonHeTraffic,
+    ops.untaggedNetworkTraffic,
+    ops.jazzcashPaywallTraffic,
+    ops.mpinCount,
+    ops.successCount,
+    ops.failureCount,
+    formatFailureReasons(ops.failureReasons),
+  ];
+}
+
+export function collectDailyDims(daily: readonly CampaignDailyRow[]): Readonly<{
+  platforms: readonly string[];
+  packages: readonly string[];
+  parameters: readonly string[];
+}> {
+  const platforms = new Set<string>();
+  const packages = new Set<string>();
+  const parameters = new Set<string>();
+  for (const day of daily) {
+    for (const [key, count] of Object.entries(day.byPlatform)) {
+      if (count > 0 && key !== "none" && key !== "unknown" && key.trim()) platforms.add(key);
+    }
+    for (const [key, count] of Object.entries(day.byPackage)) {
+      if (count > 0 && key !== "none" && key !== "unknown" && key.trim()) packages.add(key);
+    }
+    for (const [key, count] of Object.entries(day.byParameter)) {
+      if (count > 0 && key !== "none" && key !== "unknown" && key.trim()) parameters.add(key);
+    }
+  }
+  return {
+    platforms: [...platforms].sort((left, right) => left.localeCompare(right)),
+    packages: [...packages].sort((left, right) => left.localeCompare(right)),
+    parameters: [...parameters].sort((left, right) => left.localeCompare(right)),
+  };
+}
+
+/** Wide Daily report rows matching the admin table (including merged ops). */
+export function buildDailyReportWideRows(daily: readonly CampaignDailyRow[]): {
+  headers: readonly string[];
+  rows: readonly (readonly (string | number)[])[];
+} {
+  const dims = collectDailyDims(daily);
+  const platformKeys = dims.platforms.length > 0 ? dims.platforms : [];
+  const packageKeys = dims.packages.length > 0 ? dims.packages : [];
+  const parameterKeys = dims.parameters.length > 0 ? dims.parameters : [];
+
+  const headers = [
+    "Date",
+    ...OPS_COLUMN_LABELS,
+    ...platformKeys.map((platform) => dailyReportPlatformLabel(platform)),
+    "Total Sub",
+    ...packageKeys.map((pkg) => `Plan ${pkg}`),
+    ...parameterKeys.map((parameter) => `Param ${parameter}`),
+  ];
+
+  const rows = daily.map((day) => {
+    const ops = day.ops ?? EMPTY_OPS;
+    return [
+      day.date,
+      ...opsValues(ops),
+      ...platformKeys.map((platform) => day.byPlatform[platform] ?? 0),
+      day.subscriptions,
+      ...packageKeys.map((pkg) => day.byPackage[pkg] ?? 0),
+      ...parameterKeys.map((parameter) => day.byParameter[parameter] ?? 0),
+    ];
+  });
+
+  return { headers, rows };
+}

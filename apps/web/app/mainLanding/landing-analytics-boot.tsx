@@ -3,10 +3,7 @@
 import { useEffect } from "react";
 
 import type { LandingCampaign } from "../../lib/landing-campaign";
-import {
-  buildLandingAnalyticsContext,
-  trackLandingView,
-} from "../../lib/landing-analytics";
+import { buildLandingAnalyticsContext, trackLandingView } from "../../lib/landing-analytics";
 import { postPremiumFunnelEvent } from "../../lib/premium-funnel";
 import { activateTikTokSubscribeForEventsManager } from "../../lib/tiktok-pixel";
 
@@ -29,6 +26,11 @@ export function LandingAnalyticsBoot({
       currency: context.currency,
       traffic_source: context.traffic_source,
       landing: context.landing,
+    });
+    void postPremiumFunnelEvent({
+      event: "landing_view",
+      campaign,
+      landing,
     });
     void postPremiumFunnelEvent({
       event: "paywall_viewed",

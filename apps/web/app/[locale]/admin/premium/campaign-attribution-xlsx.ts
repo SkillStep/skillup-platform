@@ -1,59 +1,111 @@
-import type { CampaignCsvSource } from "./campaign-attribution-csv";
-import { buildCampaignAttributionCsv } from "./campaign-attribution-csv";
+import { buildCampaignDetailedPivotTables } from "./campaign-detailed-view";
+import {
+  buildDailyReportWideRows,
+  type CampaignDailyOps,
+  type CampaignDailyRow,
+} from "./campaign-daily-report-model";
+
+export type CampaignSpreadsheetSource = Readonly<{
+  detailed: Readonly<{
+    platformByParameter: readonly Readonly<{
+      date: string;
+      platform: string;
+      parameter: string;
+      subscriptions: number;
+    }>[];
+    packageByParameter: readonly Readonly<{
+      date: string;
+      package: string;
+      parameter: string;
+      subscriptions: number;
+    }>[];
+  }>;
+  daily: readonly CampaignDailyRow[];
+}>;
+
+function escapeXml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function sheetRowsXml(
+  headers: readonly string[],
+  rows: readonly (readonly (string | number)[])[],
+): string {
+  const headerXml = `<Row>${headers
+    .map(
+      (cell) => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(cell)}</Data></Cell>`,
+    )
+    .join("")}</Row>`;
+  const bodyXml = rows
+    .map((cells, index) => {
+      const style = index % 2 === 0 ? "Odd" : "Even";
+      return `<Row>${cells
+        .map((cell) => {
+          const isNumber = typeof cell === "number";
+          return `<Cell ss:StyleID="${style}"><Data ss:Type="${isNumber ? "Number" : "String"}">${escapeXml(String(cell))}</Data></Cell>`;
+        })
+        .join("")}</Row>`;
+    })
+    .join("");
+  return `${headerXml}${bodyXml}`;
+}
+
+function detailedSheetRows(
+  title: string,
+  parameters: readonly string[],
+  dates: readonly string[],
+  cells: Readonly<Record<string, Readonly<Record<string, number>>>>,
+  totals: Readonly<Record<string, number>>,
+): { name: string; xml: string } {
+  const headers = ["Date", ...parameters, "Total"];
+  const rows = dates.map((date) => [
+    date,
+    ...parameters.map((parameter) => cells[date]?.[parameter] ?? 0),
+    totals[date] ?? 0,
+  ]);
+  const safeName = title.replaceAll(/[\\/*?:\[\]]/g, "-").slice(0, 31) || "Detailed";
+  return { name: safeName, xml: sheetRowsXml(headers, rows) };
+}
 
 /**
- * Build a SpreadsheetML workbook Excel opens as .xls with alternating grey/white rows.
- * Avoids a heavyweight Excel dependency while preserving visible formatting.
+ * SpreadsheetML workbook matching admin Daily report (ops merged) + Detailed View pivots.
  */
-export function buildCampaignAttributionSpreadsheetXml(campaign: CampaignCsvSource): string {
-  const csv = buildCampaignAttributionCsv(campaign);
-  const rows = csv
-    .trimEnd()
-    .split("\n")
-    .map((line) => {
-      const cells: string[] = [];
-      let current = "";
-      let inQuotes = false;
-      for (let i = 0; i < line.length; i += 1) {
-        const char = line[i] ?? "";
-        if (char === '"') {
-          if (inQuotes && line[i + 1] === '"') {
-            current += '"';
-            i += 1;
-          } else {
-            inQuotes = !inQuotes;
-          }
-          continue;
-        }
-        if (char === "," && !inQuotes) {
-          cells.push(current);
-          current = "";
-          continue;
-        }
-        current += char;
-      }
-      cells.push(current);
-      return cells;
-    });
+export function buildCampaignAttributionSpreadsheetXml(
+  campaign: CampaignSpreadsheetSource,
+): string {
+  const daily = buildDailyReportWideRows(campaign.daily);
+  const pivots = buildCampaignDetailedPivotTables(campaign.detailed.platformByParameter);
 
-  const escapeXml = (value: string) =>
-    value
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;");
+  const sheets: { name: string; xml: string }[] = [
+    { name: "Daily report", xml: sheetRowsXml(daily.headers, daily.rows) },
+  ];
 
-  const xmlRows = rows
-    .map((cells, index) => {
-      const style = index === 0 ? "Header" : index % 2 === 0 ? "Even" : "Odd";
-      const cellXml = cells
-        .map(
-          (cell) =>
-            `<Cell ss:StyleID="${style}"><Data ss:Type="String">${escapeXml(cell)}</Data></Cell>`,
-        )
-        .join("");
-      return `<Row>${cellXml}</Row>`;
-    })
+  for (const table of [...pivots.left, ...pivots.right]) {
+    sheets.push(
+      detailedSheetRows(table.title, table.parameters, table.dates, table.cells, table.totals),
+    );
+  }
+
+  if (campaign.detailed.packageByParameter.length > 0) {
+    const headers = ["Date", "Plan ID", "Parameter", "Total"];
+    const rows = campaign.detailed.packageByParameter.map((row) => [
+      row.date,
+      row.package,
+      row.parameter,
+      row.subscriptions,
+    ]);
+    sheets.push({ name: "Plan x Parameter", xml: sheetRowsXml(headers, rows) });
+  }
+
+  const worksheetXml = sheets
+    .map(
+      (sheet) =>
+        `<Worksheet ss:Name="${escapeXml(sheet.name)}"><Table>${sheet.xml}</Table></Worksheet>`,
+    )
     .join("");
 
   return `<?xml version="1.0"?>
@@ -74,15 +126,13 @@ export function buildCampaignAttributionSpreadsheetXml(campaign: CampaignCsvSour
    <Interior ss:Color="#E8EAED" ss:Pattern="Solid"/>
   </Style>
  </Styles>
- <Worksheet ss:Name="Campaign">
-  <Table>${xmlRows}</Table>
- </Worksheet>
+ ${worksheetXml}
 </Workbook>
 `;
 }
 
 export function downloadCampaignAttributionSpreadsheet(
-  campaign: CampaignCsvSource,
+  campaign: CampaignSpreadsheetSource,
   filename = "premium-campaign-attribution.xls",
 ): void {
   const xml = buildCampaignAttributionSpreadsheetXml(campaign);
@@ -97,3 +147,5 @@ export function downloadCampaignAttributionSpreadsheet(
   anchor.remove();
   URL.revokeObjectURL(url);
 }
+
+export type { CampaignDailyOps };

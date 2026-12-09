@@ -50,8 +50,10 @@ function metricRows(
   return [
     { label: "Date", value: ops.date },
     { label: "Traffic on landing page", value: String(ops.landingTraffic) },
+    { label: "Traffic on SkillUp paywall", value: String(ops.paywallTraffic) },
     { label: "HE traffic", value: String(ops.heTraffic) },
     { label: "NON HE traffic", value: String(ops.nonHeTraffic) },
+    { label: "Untagged HE", value: String(ops.untaggedNetworkTraffic) },
     { label: "Traffic on JazzCash paywall", value: String(ops.jazzcashPaywallTraffic) },
     { label: "MPIN count", value: String(ops.mpinCount) },
     { label: "Success count", value: String(ops.successCount) },

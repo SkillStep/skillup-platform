@@ -1,12 +1,17 @@
 import type { DatabaseClient } from "@skillup/database";
 
 import {
+  type CampaignOpsDailyMetrics,
+  emptyCampaignOpsDailyMetrics,
+  loadCampaignOpsDailyMetricsByDateRange,
+} from "./campaign-ops-daily-metrics.js";
+import {
   PREMIUM_REPORT_TIMEZONE,
   type PremiumReportQuery,
   resolvePremiumReportRange,
 } from "./premium-reporting-contract.js";
 
-export const CAMPAIGN_ATTRIBUTION_SCHEMA_VERSION = "premium-campaign-attribution.v1";
+export const CAMPAIGN_ATTRIBUTION_SCHEMA_VERSION = "premium-campaign-attribution.v2";
 
 export type CampaignAttributionFact = Readonly<{
   date: string;
@@ -47,6 +52,7 @@ export type CampaignAttributionReport = Readonly<{
     byPlatform: Readonly<Record<string, number>>;
     byPackage: Readonly<Record<string, number>>;
     byParameter: Readonly<Record<string, number>>;
+    ops: CampaignOpsDailyMetrics;
   }>[];
   exportRows: readonly Readonly<Record<string, string | number>>[];
 }>;
@@ -132,6 +138,7 @@ export function buildCampaignAttributionReport(
       byPlatform: Record<string, number>;
       byPackage: Record<string, number>;
       byParameter: Record<string, number>;
+      ops: CampaignOpsDailyMetrics;
     }
   >();
 
@@ -173,6 +180,7 @@ export function buildCampaignAttributionReport(
       byPlatform: {},
       byPackage: {},
       byParameter: {},
+      ops: emptyCampaignOpsDailyMetrics(row.date),
     };
     day.subscriptions += row.subscriptions;
     day.amountMinor += row.amountMinor;
@@ -321,8 +329,34 @@ export async function loadCampaignAttributionReport(
   query: PremiumReportQuery,
   now: Date = new Date(),
 ): Promise<CampaignAttributionReport> {
-  const facts = await loadCampaignAttributionFacts(pool, query, now);
-  return buildCampaignAttributionReport(facts, query, now);
+  const range = resolvePremiumReportRange(query, now);
+  const [facts, opsRows] = await Promise.all([
+    loadCampaignAttributionFacts(pool, query, now),
+    loadCampaignOpsDailyMetricsByDateRange(pool, { from: range.from, to: range.to }),
+  ]);
+  const report = buildCampaignAttributionReport(facts, query, now);
+  const opsByDate = new Map(opsRows.map((row) => [row.date, row]));
+
+  const dates = new Set<string>([
+    ...report.daily.map((row) => row.date),
+    ...opsRows.map((row) => row.date),
+  ]);
+  const daily = [...dates]
+    .sort((left, right) => left.localeCompare(right))
+    .map((date) => {
+      const existing = report.daily.find((row) => row.date === date);
+      return {
+        date,
+        subscriptions: existing?.subscriptions ?? 0,
+        amountMinor: existing?.amountMinor ?? 0,
+        byPlatform: existing?.byPlatform ?? {},
+        byPackage: existing?.byPackage ?? {},
+        byParameter: existing?.byParameter ?? {},
+        ops: opsByDate.get(date) ?? emptyCampaignOpsDailyMetrics(date),
+      };
+    });
+
+  return { ...report, daily };
 }
 
 /** Test helper: collapse duplicate fact keys the same way SQL group-by would. */

@@ -31,6 +31,7 @@ describe("premium funnel route wiring", () => {
     const source = readFileSync(new URL("./premium-funnel-events.ts", import.meta.url), "utf8");
     expect(source).toContain('"/v1/premium/analytics/events"');
     expect(source).toContain('"/v1/premium/events"');
+    expect(source).toContain("landing_view");
     expect(source).toContain("paywall_viewed");
     expect(source).toContain("plan_selected");
     expect(source).toContain("add_to_cart");
