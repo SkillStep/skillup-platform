@@ -1348,11 +1348,13 @@ export function PremiumWorkspace() {
             <p className={styles["hint"]}>
               Admin shows Basic / Daily / Detailed attribution only (Total Sub = wallet-link Success
               at Rs. 0). Ops funnel logs are delivered in daily emails, not this panel. TikTok
-              campaign Excel includes <code>ttclid</code> daily ops plus campaign-wise
+              campaign Excel includes <code>ttclid</code> daily ops (recovered from{" "}
+              <code>landingPath</code> when the dedicated field was missing) plus campaign-wise
               Basic/Detailed history from <strong>2026-12-04</strong> through today (auto-extends).
-              GA4 and ad pixels are not used here. Platform / package / parameter come from checkout
-              UTM (empty → “— (no UTM)”). Rows flagged <code>omitFromCampaignReport</code> are
-              excluded. Prefer omit over deleting rows. Landing URL examples:{" "}
+              Unrecoverable gap metrics show “Tracking Data Unavailable”. Success = wallet link at
+              Rs. 0. GA4 and ad pixels are not used here. Platform / package / parameter come from
+              checkout UTM (empty → “— (no UTM)”). Rows flagged <code>omitFromCampaignReport</code>{" "}
+              are excluded. Prefer omit over deleting rows. Landing URL examples:{" "}
               <code>docs/product/PREMIUM_CAMPAIGN_LANDING_URLS.md</code>.
             </p>
             <div className={styles["kpiGrid"]}>

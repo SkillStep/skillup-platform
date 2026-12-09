@@ -90,10 +90,44 @@ describe("campaign attribution spreadsheet", () => {
       ],
     });
     expect(xml).toContain("TikTok Daily");
+    expect(xml).toContain("Recovery Notes");
     expect(xml).toContain("Campaign Basic");
     expect(xml).toContain("Traffic on Landing Page");
     expect(xml).toContain("scotty");
     expect(xml).toContain("Landing 2 (T)");
     expect(xml).not.toContain("Landing (Default)");
+  });
+
+  it("marks unrecovered pre-ttclid-field days as Tracking Data Unavailable for landing", () => {
+    const xml = buildTikTokClientDailySpreadsheetXml({
+      basic: [],
+      detailed: { platformByParameter: [], packageByParameter: [] },
+      daily: [
+        {
+          date: "2026-12-09",
+          subscriptions: 0,
+          byPlatform: {},
+          byPackage: {},
+          byParameter: {},
+          tiktokPaidOps: {
+            landingTraffic: 10,
+            paywallTraffic: 10,
+            heTraffic: 0,
+            nonHeTraffic: 0,
+            untaggedNetworkTraffic: 10,
+            jazzcashPaywallTraffic: 2,
+            mpinCount: 2,
+            successCount: 2,
+            failureCount: 0,
+            failureReasons: [],
+            insufficientBalanceCount: 0,
+          },
+        },
+      ],
+    });
+    expect(xml).toContain("2026-12-04");
+    expect(xml).toContain("2026-12-05");
+    expect(xml).toContain("2026-12-06");
+    expect(xml).toContain("Tracking Data Unavailable");
   });
 });

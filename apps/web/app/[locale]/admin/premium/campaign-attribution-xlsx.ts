@@ -2,8 +2,11 @@ import {
   buildDailyReportWideRows,
   type CampaignDailyOps,
   type CampaignDailyRow,
+  EMPTY_OPS,
   TIKTOK_CAMPAIGN_HISTORY_START_DATE,
   TIKTOK_CLIENT_DAILY_HEADERS,
+  TIKTOK_TTCLID_FIELD_LIVE_DATE,
+  TRACKING_DATA_UNAVAILABLE,
   tiktokClientDailyRows,
 } from "./campaign-daily-report-model";
 import { buildCampaignDetailedPivotTables } from "./campaign-detailed-view";
@@ -170,12 +173,62 @@ export function downloadCampaignAttributionSpreadsheet(
   triggerSpreadsheetDownload(buildCampaignAttributionSpreadsheetXml(campaign), filename);
 }
 
+/** Inclusive YYYY-MM-DD range in calendar days (PKT date strings). */
+function enumerateDateStrings(fromDate: string, toDate: string): string[] {
+  const out: string[] = [];
+  const [fy, fm, fd] = fromDate.split("-").map(Number) as [number, number, number];
+  const [ty, tm, td] = toDate.split("-").map(Number) as [number, number, number];
+  let cursor = Date.UTC(fy, fm - 1, fd);
+  const end = Date.UTC(ty, tm - 1, td);
+  while (cursor <= end) {
+    const d = new Date(cursor);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(d.getUTCDate()).padStart(2, "0");
+    out.push(`${y}-${m}-${day}`);
+    cursor += 24 * 60 * 60 * 1000;
+  }
+  return out;
+}
+
+function padTikTokDailyHistory(
+  daily: readonly CampaignDailyRow[],
+  startDate: string = TIKTOK_CAMPAIGN_HISTORY_START_DATE,
+): CampaignDailyRow[] {
+  if (daily.length === 0) {
+    return enumerateDateStrings(startDate, startDate).map((date) => ({
+      date,
+      subscriptions: 0,
+      byPlatform: {},
+      byPackage: {},
+      byParameter: {},
+      tiktokPaidOps: { ...EMPTY_OPS },
+    }));
+  }
+  const byDate = new Map(daily.map((row) => [row.date, row]));
+  const last = [...byDate.keys()].sort((a, b) => a.localeCompare(b)).at(-1) ?? startDate;
+  const endDate = last < startDate ? startDate : last;
+  return enumerateDateStrings(startDate, endDate).map((date) => {
+    const existing = byDate.get(date);
+    if (existing) return existing;
+    return {
+      date,
+      subscriptions: 0,
+      byPlatform: {},
+      byPackage: {},
+      byParameter: {},
+      tiktokPaidOps: { ...EMPTY_OPS },
+    };
+  });
+}
+
 /**
  * TikTok client Excel: paid daily ops (`ttclid`) + campaign-wise Basic/Detailed history
  * from {@link TIKTOK_CAMPAIGN_HISTORY_START_DATE} through the report range (auto-extends).
  */
 export function buildTikTokClientDailySpreadsheetXml(campaign: CampaignSpreadsheetSource): string {
-  const opsRows = tiktokClientDailyRows(campaign.daily);
+  const paddedDaily = padTikTokDailyHistory(campaign.daily);
+  const opsRows = tiktokClientDailyRows(paddedDaily);
   const basicRows = (campaign.basic ?? [])
     .filter((row) => isTikTokPlatform(row.platform))
     .map((row) => [row.date, row.platform, row.package, row.parameter, row.subscriptions] as const);
@@ -190,10 +243,36 @@ export function buildTikTokClientDailySpreadsheetXml(campaign: CampaignSpreadshe
   });
   const pivots = buildCampaignDetailedPivotTables(detailedPlatform);
 
+  const recoveryNotes: (readonly (string | number)[])[] = [
+    ["Item", "Detail"],
+    ["Campaign live (PM)", TIKTOK_CAMPAIGN_HISTORY_START_DATE],
+    ["attribution.ttclid field live (prod)", TIKTOK_TTCLID_FIELD_LIVE_DATE],
+    [
+      "Landing recovery",
+      "ttclid recovered from commercial_events.attribution.landingPath query + nginx access logs; Preview click ids excluded",
+    ],
+    [
+      "Wallet / Success Dec 4-6",
+      "Verified: zero jazzcash_wallet_link_intents and zero payment_orders — Success=0 is accurate (not unavailable)",
+    ],
+    [
+      "HE / Non-HE",
+      "TikTok campaign URLs did not include he= tags; HE split remains 0 when untagged",
+    ],
+    ["Success definition", "Completed JazzCash wallet link at Rs. 0"],
+    ["Excluded", "Direct URL without ttclid; Events Manager Preview ttclid; internal test traffic"],
+    ["Payments / subscriptions", "Not modified"],
+    ["Unavailable label", TRACKING_DATA_UNAVAILABLE],
+  ];
+
   const sheets: { name: string; xml: string }[] = [
     {
       name: "TikTok Daily",
       xml: sheetRowsXml(TIKTOK_CLIENT_DAILY_HEADERS, opsRows),
+    },
+    {
+      name: "Recovery Notes",
+      xml: sheetRowsXml(["Item", "Detail"], recoveryNotes.slice(1)),
     },
     {
       name: "Campaign Basic",
