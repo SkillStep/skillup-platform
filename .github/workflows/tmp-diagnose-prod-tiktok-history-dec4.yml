@@ -63,18 +63,29 @@ jobs:
           cd "$APP_DIR"
           echo "APP_DIR=$(pwd)"
 
+          # Live skillupshop.com still uses legacy *-staging-container names on the prod host.
           API_CTN=""
-          if docker ps --format '{{.Names}}' | grep -qx 'skillup-api-production-container'; then
-            API_CTN="skillup-api-production-container"
-          fi
-          test -n "$API_CTN" || { echo "production API container missing"; docker ps --format '{{.Names}}' | head; exit 1; }
+          for name in skillup-api-production-container skillup-api-staging-container; do
+            if docker ps --format '{{.Names}}' | grep -qx "$name"; then
+              API_CTN="$name"
+              break
+            fi
+          done
+          echo "API_CTN=${API_CTN:-none}"
+          docker ps --format 'table {{.Names}}\t{{.Status}}' | head -n 30 || true
 
           strip_db_url() {
             local v="$1"
             v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
             printf '%s' "$v"
           }
-          DATABASE_URL="$(strip_db_url "$(docker exec "$API_CTN" printenv DATABASE_URL 2>/dev/null || true)")"
+          DATABASE_URL=""
+          if [ -n "$API_CTN" ]; then
+            DATABASE_URL="$(strip_db_url "$(docker exec "$API_CTN" printenv DATABASE_URL 2>/dev/null || true)")"
+          fi
+          if [ -z "${DATABASE_URL:-}" ] && [ -f .env ]; then
+            DATABASE_URL="$(strip_db_url "$(docker run --rm -v "$APP_DIR/.env:/env:ro" alpine:3.20 sh -c "grep -m1 '^DATABASE_URL=' /env | cut -d= -f2-" 2>/dev/null || true)")"
+          fi
           test -n "${DATABASE_URL:-}" || { echo "DATABASE_URL missing"; exit 1; }
           echo "DATABASE_URL present (len=${#DATABASE_URL})"
 
@@ -83,8 +94,13 @@ jobs:
             local sql="$2"
             echo
             echo "======== ${title} ========"
-            docker run --rm --network container:"$API_CTN" postgres:16-alpine \
-              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -c "$sql"
+            if [ -n "$API_CTN" ]; then
+              docker run --rm --network container:"$API_CTN" postgres:16-alpine \
+                psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -c "$sql"
+            else
+              docker run --rm --network host postgres:16-alpine \
+                psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -c "$sql"
+            fi
           }
 
           # PKT window: 2026-12-04 00:00 → 2026-12-10 00:00
