@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 10
     environment: ${{ inputs.target_environment }}
     steps:
-      - name: Apply missing wallet-link failure columns then dump logs
+      - name: Tail recent errors from web+api
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
@@ -67,85 +67,6 @@ jobs:
           echo "web=$WEB_CTN api=$API_CTN"
           test -n "$API_CTN"
 
-          apply_js="/tmp/skillup-apply-wallet-link-failure.mjs"
-          cat > "$apply_js" <<'NODE'
-          import { createRequire } from "node:module";
-          const require = createRequire("/app/package.json");
-          const pg = require("pg");
-
-          const url = process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.SKILLUP_DATABASE_URL;
-          if (!url) {
-            throw new Error("DATABASE_URL missing in API container");
-          }
-
-          const client = new pg.Client({ connectionString: url });
-          await client.connect();
-
-          const before = await client.query(`
-            SELECT column_name
-              FROM information_schema.columns
-             WHERE table_name = 'jazzcash_wallet_link_intents'
-               AND column_name IN ('failure_code', 'failure_message')
-             ORDER BY 1`);
-          console.log("columns_before", JSON.stringify(before.rows));
-
-          await client.query(`
-            alter table jazzcash_wallet_link_intents
-              add column if not exists failure_code text;
-            alter table jazzcash_wallet_link_intents
-              add column if not exists failure_message text;
-            alter table jazzcash_wallet_link_intents
-              drop constraint if exists jazzcash_wallet_link_intents_failure_code_length;
-            alter table jazzcash_wallet_link_intents
-              add constraint jazzcash_wallet_link_intents_failure_code_length
-              check (failure_code is null or char_length(failure_code) between 1 and 80);
-            alter table jazzcash_wallet_link_intents
-              drop constraint if exists jazzcash_wallet_link_intents_failure_message_length;
-            alter table jazzcash_wallet_link_intents
-              add constraint jazzcash_wallet_link_intents_failure_message_length
-              check (failure_message is null or char_length(failure_message) between 1 and 240);
-          `);
-
-          const after = await client.query(`
-            SELECT column_name, data_type
-              FROM information_schema.columns
-             WHERE table_name = 'jazzcash_wallet_link_intents'
-               AND column_name IN ('failure_code', 'failure_message')
-             ORDER BY 1`);
-          console.log("columns_after", JSON.stringify(after.rows));
-
-          const smoke = await client.query(`
-            SELECT coalesce(nullif(trim(failure_message), ''), nullif(trim(failure_code), ''), 'wallet_link_failed') AS reason, count(*)::int AS count
-              FROM jazzcash_wallet_link_intents
-             WHERE status = 'failed'
-             GROUP BY 1
-             ORDER BY 2 DESC
-             LIMIT 10`);
-          console.log("failure_reasons", JSON.stringify(smoke.rows));
-
-          try {
-            const migrations = await client.query(`
-              SELECT id, hash, created_at
-                FROM drizzle.__drizzle_migrations
-               ORDER BY created_at DESC
-               LIMIT 10`);
-            console.log("drizzle_migrations", JSON.stringify(migrations.rows));
-          } catch (error) {
-            console.log("drizzle_migrations_error", String(error));
-          }
-
-          await client.end();
-          console.log("APPLY_OK");
-          NODE
-
-          echo "=== apply 0036 via API container pg ==="
-          docker cp "$apply_js" "$API_CTN":/tmp/skillup-apply-wallet-link-failure.mjs
-          docker exec -w /app -e NODE_PATH=/app/node_modules "$API_CTN" \
-            node /tmp/skillup-apply-wallet-link-failure.mjs
-
-          echo "=== packaged 0036 in api image ==="
-          docker exec "$API_CTN" sh -lc 'ls -la node_modules/@skillup/database/drizzle/0036_wallet_link_intent_failure.sql 2>/dev/null || ls -la /app/node_modules/@skillup/database/drizzle/0036_wallet_link_intent_failure.sql 2>/dev/null || echo MISSING_0036_SQL'
-
           digits="$(printf '%s' "${PHONE_LOCAL:-}" | tr -cd '0-9')"
           last10=""
           e164=""
@@ -154,13 +75,21 @@ jobs:
             e164="+92${last10}"
           fi
 
-          FILTER='error|Error|ERROR|exception|Exception|stack|ECONN|ENOTFOUND|timeout|500|unexpected|jazzcash|JazzCash|link/start|otp|auth|challenge|wallet|payment|campaign|premium|tiktok|TikTok|events.api|03125434745|3125434745|42703|errorMissingColumn'
+          FILTER='error|Error|ERROR|exception|Exception|stack|ECONN|ENOTFOUND|timeout|500|unexpected|jazzcash|JazzCash|link/start|otp|auth|challenge|wallet|payment|campaign|premium|tiktok|TikTok|events.api|03125434745|3125434745'
           if [ -n "$digits" ]; then
             FILTER="${FILTER}|${digits}|${last10}|${e164}"
           fi
 
           echo "=== api logs (filtered) ==="
-          docker logs --since "${SINCE_MINUTES}m" "$API_CTN" 2>&1 | grep -E "$FILTER" | tail -n 80 || true
+          docker logs --since "${SINCE_MINUTES}m" "$API_CTN" 2>&1 | grep -E "$FILTER" | tail -n 200 || true
+
+          echo "=== api logs (last 80 raw) ==="
+          docker logs --tail 80 "$API_CTN" 2>&1 || true
+
+          if [ -n "$WEB_CTN" ]; then
+            echo "=== web logs (filtered) ==="
+            docker logs --since "${SINCE_MINUTES}m" "$WEB_CTN" 2>&1 | grep -E "$FILTER" | tail -n 120 || true
+          fi
 
           echo "=== DONE ==="
           REMOTE
