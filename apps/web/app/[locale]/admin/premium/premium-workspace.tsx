@@ -5,6 +5,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import {
   downloadCampaignAttributionSpreadsheet,
   downloadTikTokClientDailySpreadsheet,
+  tiktokCampaignHistoryQueryParams,
 } from "./campaign-attribution-xlsx";
 import {
   buildCampaignDetailedPivotTables,
@@ -1320,23 +1321,38 @@ export function PremiumWorkspace() {
               <button
                 type="button"
                 className={styles["campaignCsvButton"]}
-                onClick={() =>
-                  downloadTikTokClientDailySpreadsheet(
-                    campaign.daily,
-                    `skillup-tiktok-client-daily-${campaign.effectiveRange.preset}.xls`,
-                  )
-                }
+                onClick={() => {
+                  void (async () => {
+                    try {
+                      const { fromIso, toIso, startDate } = tiktokCampaignHistoryQueryParams();
+                      const history = await requestJson<CampaignAttributionReport>(
+                        `/admin/reports/premium/campaign-attribution?preset=custom&aggregation=daily&from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`,
+                      );
+                      downloadTikTokClientDailySpreadsheet(
+                        history,
+                        `skillup-tiktok-campaign-history-${startDate}-to-present.xls`,
+                      );
+                    } catch (error) {
+                      setError(
+                        error instanceof Error
+                          ? error.message
+                          : "TikTok campaign history download failed.",
+                      );
+                    }
+                  })();
+                }}
               >
-                Download TikTok client daily
+                Download TikTok campaign Excel
               </button>
             </div>
             <p className={styles["hint"]}>
               Admin shows Basic / Daily / Detailed attribution only (Total Sub = wallet-link Success
               at Rs. 0). Ops funnel logs are delivered in daily emails, not this panel. TikTok
-              client daily Excel is <code>ttclid</code>-only (paid ad clicks). GA4 and ad pixels are
-              not used here. Platform / package / parameter come from checkout UTM (empty → “— (no
-              UTM)”). Rows flagged <code>omitFromCampaignReport</code> are excluded. Prefer omit
-              over deleting rows. Landing URL examples:{" "}
+              campaign Excel includes <code>ttclid</code> daily ops plus campaign-wise
+              Basic/Detailed history from <strong>2026-12-04</strong> through today (auto-extends).
+              GA4 and ad pixels are not used here. Platform / package / parameter come from checkout
+              UTM (empty → “— (no UTM)”). Rows flagged <code>omitFromCampaignReport</code> are
+              excluded. Prefer omit over deleting rows. Landing URL examples:{" "}
               <code>docs/product/PREMIUM_CAMPAIGN_LANDING_URLS.md</code>.
             </p>
             <div className={styles["kpiGrid"]}>

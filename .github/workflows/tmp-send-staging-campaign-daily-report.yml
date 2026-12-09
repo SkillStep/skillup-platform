@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       recipient:
-        description: Email recipient(s) for the campaign daily detailed report (comma-separated OK)
+        description: Email recipient(s) for the split campaign daily reports (comma-separated OK)
         required: true
         default: m.abdullah73111@gmail.com,moizkhalid2000@gmail.com,fatima@digisphere.com.pk
         type: string
@@ -14,12 +14,12 @@ permissions:
 
 jobs:
   send:
-    name: Force-send campaign daily report on staging
+    name: Force-send campaign daily reports on staging
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: staging
     steps:
-      - name: SSH to staging and send report now
+      - name: SSH to staging and send both report emails now
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
@@ -51,11 +51,6 @@ jobs:
           set -euo pipefail
           cd /opt/skillup
 
-          echo "=== SMTP flags (redacted) ==="
-          grep -E '^(EMAIL_PROVIDER|EMAIL_FROM|SMTP_HOST|SMTP_PORT|SMTP_SECURE|SMTP_REQUIRE_TLS|SMTP_USERNAME|CAMPAIGN_DAILY_REPORT_)=' .env \
-            | sed -E 's/^(SMTP_USERNAME=).*/\1[redacted]/; s/^(EMAIL_FROM=).*/\1[redacted]/' || true
-          if grep -q '^SMTP_PASSWORD=.' .env; then echo "SMTP_PASSWORD=[set]"; else echo "SMTP_PASSWORD=[missing]"; fi
-
           docker compose -f docker-compose.staging.yml exec -T \
             -e CAMPAIGN_DAILY_REPORT_FORCE_SEND=I_UNDERSTAND_SEND_NOW \
             -e CAMPAIGN_DAILY_REPORT_TO="$REPORT_TO" \
@@ -63,8 +58,10 @@ jobs:
           import { randomUUID } from "node:crypto";
           import { createDatabaseClient } from "@skillup/database";
           import {
-            buildCampaignDailyReportEmail,
-            CAMPAIGN_DAILY_REPORT_EMAIL_ACTION,
+            buildCampaignBasicDetailedDailyEmail,
+            buildCampaignOpsAttributionDailyEmail,
+            CAMPAIGN_DAILY_BASIC_DETAILED_EMAIL_ACTION,
+            CAMPAIGN_DAILY_OPS_ATTRIBUTION_EMAIL_ACTION,
             karachiCalendarDate,
           } from "./dist/campaign-daily-report-email.js";
           import { readApiConfig } from "./dist/config.js";
@@ -101,51 +98,79 @@ jobs:
               aggregation: "daily",
             });
             const report = await loadCampaignAttributionReport(database.pool, query, now);
-            const message = buildCampaignDailyReportEmail(report, reportDate);
+            const opsMessage = buildCampaignOpsAttributionDailyEmail(report, reportDate);
+            const basicMessage = buildCampaignBasicDetailedDailyEmail(report, reportDate);
             const transport = createSmtpTransport(config);
-            const info = await transport.sendMail({
+
+            const opsInfo = await transport.sendMail({
               from: config.EMAIL_FROM,
               to: recipient,
-              subject: `[FORCE] ${message.subject}`,
-              text: message.text,
-              html: message.html,
+              subject: `[FORCE] ${opsMessage.subject}`,
+              text: opsMessage.text,
+              html: opsMessage.html,
               attachments: [
                 {
-                  filename: `skillup-campaign-daily-${reportDate}.xls`,
-                  content: message.workbookXml,
+                  filename: `skillup-campaign-ops-attribution-${reportDate}.xls`,
+                  content: opsMessage.workbookXml,
                   contentType: "application/vnd.ms-excel; charset=utf-8",
                 },
                 {
-                  filename: `skillup-campaign-daily-${reportDate}.csv`,
-                  content: message.csv,
+                  filename: `skillup-campaign-ops-attribution-${reportDate}.csv`,
+                  content: opsMessage.csv,
                   contentType: "text/csv; charset=utf-8",
                 },
               ],
             });
 
-            await database.pool.query(
-              `insert into privileged_audit_events (
-                 actor_user_id, actor_role, action, target_type, target_id, result,
-                 reason, correlation_id, release_sha, metadata
-               ) values (
-                 null, 'ops_force_send', $1, 'campaign_report', $2, 'succeeded',
-                 $3, $4, $5, $6::jsonb
-               )`,
-              [
-                CAMPAIGN_DAILY_REPORT_EMAIL_ACTION,
-                `${reportDate}-force`,
-                "Manual force-send of campaign daily detailed report",
-                randomUUID(),
-                config.RELEASE_SHA,
-                JSON.stringify({
-                  reportDate,
-                  recipient,
-                  subscriptions: report.totals.subscriptions,
-                  force: true,
-                  messageId: info?.messageId ?? null,
-                }),
+            const basicInfo = await transport.sendMail({
+              from: config.EMAIL_FROM,
+              to: recipient,
+              subject: `[FORCE] ${basicMessage.subject}`,
+              text: basicMessage.text,
+              html: basicMessage.html,
+              attachments: [
+                {
+                  filename: `skillup-campaign-basic-detailed-${reportDate}.xls`,
+                  content: basicMessage.workbookXml,
+                  contentType: "application/vnd.ms-excel; charset=utf-8",
+                },
+                {
+                  filename: `skillup-campaign-basic-detailed-${reportDate}.csv`,
+                  content: basicMessage.csv,
+                  contentType: "text/csv; charset=utf-8",
+                },
               ],
-            );
+            });
+
+            for (const [action, part, info] of [
+              [CAMPAIGN_DAILY_OPS_ATTRIBUTION_EMAIL_ACTION, "ops_attribution", opsInfo],
+              [CAMPAIGN_DAILY_BASIC_DETAILED_EMAIL_ACTION, "basic_detailed", basicInfo],
+            ]) {
+              await database.pool.query(
+                `insert into privileged_audit_events (
+                   actor_user_id, actor_role, action, target_type, target_id, result,
+                   reason, correlation_id, release_sha, metadata
+                 ) values (
+                   null, 'ops_force_send', $1, 'campaign_report', $2, 'succeeded',
+                   $3, $4, $5, $6::jsonb
+                 )`,
+                [
+                  action,
+                  `${reportDate}-force:${part}`,
+                  `Manual force-send of campaign daily ${part}`,
+                  randomUUID(),
+                  config.RELEASE_SHA,
+                  JSON.stringify({
+                    reportDate,
+                    recipient,
+                    subscriptions: report.totals.subscriptions,
+                    force: true,
+                    part,
+                    messageId: info?.messageId ?? null,
+                  }),
+                ],
+              );
+            }
 
             console.log(
               JSON.stringify({
@@ -153,7 +178,8 @@ jobs:
                 reportDate,
                 recipient,
                 subscriptions: report.totals.subscriptions,
-                messageId: info?.messageId ?? null,
+                parts: ["ops_attribution", "basic_detailed"],
+                messageIds: [opsInfo?.messageId ?? null, basicInfo?.messageId ?? null],
               }),
             );
           } finally {

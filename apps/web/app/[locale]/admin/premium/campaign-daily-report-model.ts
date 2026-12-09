@@ -1,5 +1,8 @@
 import { dailyReportPlatformLabel } from "./campaign-detailed-view";
 
+/** TikTok Campaign Excel history starts on this Karachi calendar day (inclusive). */
+export const TIKTOK_CAMPAIGN_HISTORY_START_DATE = "2026-12-04";
+
 export type CampaignDailyOps = Readonly<{
   landingTraffic: number;
   paywallTraffic: number;

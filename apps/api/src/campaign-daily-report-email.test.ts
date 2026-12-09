@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  buildCampaignDailyReportEmail,
+  buildCampaignBasicDetailedDailyEmail,
+  buildCampaignOpsAttributionDailyEmail,
   createCampaignDailyReportEmailTask,
   karachiCalendarDate,
   resolveCampaignDailyReportRecipient,
@@ -52,7 +53,16 @@ const sampleReport: CampaignAttributionReport = {
   },
   aggregation: "daily",
   totals: { subscriptions: 3, amountMinor: 1797 },
-  basic: [],
+  basic: [
+    {
+      date: "2026-10-14",
+      platform: "T",
+      package: "2",
+      parameter: "20percentoff",
+      subscriptions: 2,
+      amountMinor: 1198,
+    },
+  ],
   detailed: {
     platformByParameter: [
       {
@@ -151,30 +161,34 @@ describe("campaign daily report schedule (Asia/Karachi)", () => {
 });
 
 describe("campaign daily report email content", () => {
-  it("builds overall email with Basic + Detailed; no TikTok client attachment payload", () => {
-    const message = buildCampaignDailyReportEmail(sampleReport, "2026-10-15");
-    expect(message.subject).toContain("overall");
-    expect(message.subject).toContain("2026-10-15");
-    expect(message.text).toContain("Basic View — Platform | Plan ID | Parameter | Total Sub");
-    expect(message.text).toContain("Detailed view — Platform × Parameter");
-    expect(message.text).toContain("T | 20percentoff | 2");
-    expect(message.text).toContain("landing=40");
-    expect(message.text).toContain("success(wallet-link)=3");
-    expect(message.text).toContain("insufficient_balance=4");
-    expect(message.text).toContain("separate email");
-    expect(message.html).toContain("Basic View");
-    expect(message.html).toContain("Daily report (ops + attribution)");
-    expect(message.html).toContain("<th>Landing</th>");
-    expect(message.html).toContain("<th>Insufficient balance</th>");
-    expect(message.csv).toContain("landing_traffic");
-    expect(message.csv).toContain("insufficient_balance_count");
-    expect(message.csv).toContain("2026-10-14,40,38,25,10,5,18,12,3,2");
-    expect(message.workbookXml).toContain("Basic View");
-    expect(message.workbookXml).toContain("Daily report");
-    expect(message.workbookXml).toContain("Traffic on landing page");
-    expect(message.workbookXml).toContain("Insufficient balance");
-    expect(message.workbookXml).toContain("TikTok");
-    expect(message).not.toHaveProperty("tiktokClientCsv");
+  it("splits Ops+Attribution and Basic+Detailed into separate emails", () => {
+    const ops = buildCampaignOpsAttributionDailyEmail(sampleReport, "2026-10-15");
+    expect(ops.subject).toContain("Ops + Attribution");
+    expect(ops.subject).toContain("2026-10-15");
+    expect(ops.text).toContain("landing=40");
+    expect(ops.text).toContain("success(wallet-link)=3");
+    expect(ops.text).toContain("insufficient_balance=4");
+    expect(ops.text).toContain("separate email");
+    expect(ops.text).not.toContain("Basic View — Platform");
+    expect(ops.html).toContain("Daily report (ops + attribution)");
+    expect(ops.html).not.toContain(">Basic View<");
+    expect(ops.csv).toContain("landing_traffic");
+    expect(ops.workbookXml).toContain("Ops + Attribution");
+    expect(ops.workbookXml).toContain("Traffic on landing page");
+    expect(ops.workbookXml).not.toContain("Basic View");
+
+    const basic = buildCampaignBasicDetailedDailyEmail(sampleReport, "2026-10-15");
+    expect(basic.subject).toContain("Basic + Detailed");
+    expect(basic.text).toContain("Basic View — Platform | Plan ID | Parameter | Total Sub");
+    expect(basic.text).toContain("Detailed view — Platform × Parameter");
+    expect(basic.text).toContain("2026-10-14 | T | 20percentoff | 2");
+    expect(basic.text).not.toContain("landing=40");
+    expect(basic.html).toContain("Basic View");
+    expect(basic.html).not.toContain("<th>Landing</th>");
+    expect(basic.csv).toContain("basic,");
+    expect(basic.workbookXml).toContain("Basic View");
+    expect(basic.workbookXml).toContain("Detailed Platform");
+    expect(basic.workbookXml).not.toContain("Traffic on landing page");
   });
 });
 
@@ -202,7 +216,7 @@ describe("resolveCampaignDailyReportRecipient", () => {
 });
 
 describe("createCampaignDailyReportEmailTask", () => {
-  it("skips before send hour and when already sent; sends once after 06:00 PKT", async () => {
+  it("skips before send hour; sends both split emails after 06:00 PKT", async () => {
     type MailPayload = Readonly<{
       to: string;
       subject: string;
@@ -212,30 +226,17 @@ describe("createCampaignDailyReportEmailTask", () => {
       sent.push(message);
       return { messageId: "1" };
     });
-    const queries: unknown[][] = [];
+    const sentActions = new Set<string>();
     const pool = {
       query: vi.fn(async (sql: string, params?: unknown[]) => {
-        queries.push([sql, params]);
         if (sql.includes("exists(")) {
-          const already =
-            queries.filter((entry) => String(entry[0]).includes("exists(")).length > 1;
-          return { rows: [{ exists: already }] };
-        }
-        if (sql.includes("from payment_orders")) {
-          return {
-            rows: [
-              {
-                date: "2026-10-14",
-                platform: "T",
-                package: "2",
-                parameter: "20percentoff",
-                subscriptions: 2,
-                amountMinor: 1198,
-              },
-            ],
-          };
+          const action = String(params?.[0] ?? "");
+          return { rows: [{ exists: sentActions.has(`${action}:${params?.[1] ?? ""}`) }] };
         }
         if (sql.includes("insert into privileged_audit_events")) {
+          const action = String(params?.[0] ?? "");
+          const meta = JSON.parse(String(params?.[5] ?? "{}")) as { reportDate?: string };
+          sentActions.add(`${action}:${meta.reportDate ?? ""}`);
           return { rows: [] };
         }
         return { rows: [] };
@@ -257,15 +258,18 @@ describe("createCampaignDailyReportEmailTask", () => {
       mailer: { sendMail },
       now: () => new Date("2026-10-14T01:05:00.000Z"),
     });
-    expect(await afterSix()).toEqual({ status: "sent", reportDate: "2026-10-14" });
-    expect(sendMail).toHaveBeenCalledOnce();
+    const first = await afterSix();
+    expect(first.status).toBe("sent");
+    expect(first.reportDate).toBe("2026-10-14");
+    expect(sendMail).toHaveBeenCalledTimes(2);
     expect(sent[0]?.to).toBe("m.abdullah73111@gmail.com");
-    expect(sent[0]?.subject).toContain("2026-10-14");
+    expect(sent.some((row) => row.subject.includes("Ops + Attribution"))).toBe(true);
+    expect(sent.some((row) => row.subject.includes("Basic + Detailed"))).toBe(true);
 
     expect(await afterSix()).toEqual({
       status: "skipped_already_sent",
       reportDate: "2026-10-14",
     });
-    expect(sendMail).toHaveBeenCalledOnce();
+    expect(sendMail).toHaveBeenCalledTimes(2);
   });
 });
