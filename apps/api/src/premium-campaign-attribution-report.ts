@@ -11,7 +11,7 @@ import {
   resolvePremiumReportRange,
 } from "./premium-reporting-contract.js";
 
-export const CAMPAIGN_ATTRIBUTION_SCHEMA_VERSION = "premium-campaign-attribution.v3";
+export const CAMPAIGN_ATTRIBUTION_SCHEMA_VERSION = "premium-campaign-attribution.v4";
 
 export type CampaignAttributionFact = Readonly<{
   date: string;
@@ -70,7 +70,7 @@ function asNumber(value: unknown): number {
   return 0;
 }
 
-/** Missing UTM dims show as "none" (payment succeeded without campaign attribution). */
+/** Missing UTM dims show as "none" (wallet-link completed without campaign attribution). */
 function dim(value: unknown): string {
   if (typeof value !== "string") return "none";
   const trimmed = value.trim();
@@ -279,6 +279,11 @@ export function buildCampaignAttributionReport(
   };
 }
 
+/**
+ * Basic / Detailed / Total Sub facts.
+ * SoT = successful JazzCash wallet linking at Rs. 0 (`jazzcash_wallet_link_intents.status = completed`).
+ * Subsequent payment debit does not change these counts. amountMinor is 0 (link is Rs. 0).
+ */
 export async function loadCampaignAttributionFacts(
   pool: DatabaseClient["pool"],
   query: PremiumReportQuery,
@@ -287,36 +292,36 @@ export async function loadCampaignAttributionFacts(
   const range = resolvePremiumReportRange(query, now);
   const result = await pool.query<Record<string, unknown>>(
     `select
-       to_char(date_trunc('day', o.completed_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as date,
+       to_char(
+         date_trunc('day', coalesce(i.updated_at, i.created_at) at time zone 'Asia/Karachi'),
+         'YYYY-MM-DD'
+       ) as date,
        coalesce(
-         nullif(btrim(o.attribution->>'utm'), ''),
-         nullif(btrim(o.attribution->>'utm_source'), ''),
+         nullif(btrim(i.attribution->>'utm'), ''),
+         nullif(btrim(i.attribution->>'utm_source'), ''),
          'none'
        ) as platform,
-       coalesce(nullif(btrim(o.attribution->>'package'), ''), 'none') as package,
-       coalesce(nullif(btrim(o.attribution->>'parameter'), ''), 'none') as parameter,
+       coalesce(
+         nullif(btrim(i.attribution->>'package'), ''),
+         case i.plan_code
+           when 'premium-yearly' then '2'
+           when 'premium-monthly' then 'default'
+           else null
+         end,
+         'none'
+       ) as package,
+       coalesce(nullif(btrim(i.attribution->>'parameter'), ''), 'none') as parameter,
        count(*)::integer as subscriptions,
-       coalesce(sum(o.amount_minor), 0)::bigint as "amountMinor"
-     from payment_orders o
-     join commercial_plan_versions v on v.id = o.plan_version_id
-     join commercial_plans p on p.id = v.plan_id
-    where o.status = 'succeeded'
-      and o.completed_at is not null
-      and o.completed_at >= $1
-      and o.completed_at < $2
-      and coalesce(o.attribution->>'omitFromCampaignReport', 'false') <> 'true'
-      and ($3::text is null or p.code = $3)
-      and ($4::uuid is null or o.plan_version_id = $4)
-      and ($5::text is null or o.payment_purpose = $5)
+       0::bigint as "amountMinor"
+     from jazzcash_wallet_link_intents i
+    where i.status = 'completed'
+      and coalesce(i.updated_at, i.created_at) >= $1
+      and coalesce(i.updated_at, i.created_at) < $2
+      and coalesce(i.attribution->>'omitFromCampaignReport', 'false') <> 'true'
+      and ($3::text is null or i.plan_code = $3)
     group by 1, 2, 3, 4
     order by 1, 2, 3, 4`,
-    [
-      range.from,
-      range.to,
-      query.planCode ?? null,
-      query.planVersionId ?? null,
-      query.paymentPurpose ?? null,
-    ],
+    [range.from, range.to, query.planCode ?? null],
   );
 
   return result.rows.map((row) => ({

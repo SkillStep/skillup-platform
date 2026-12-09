@@ -320,6 +320,7 @@ jobs:
                 'NEXT_PUBLIC_TIKTOK_PIXEL_ID': 'DBU5QHBC77UCDH70PUAG',
                 # Client campaign daily report + Logs emails at 06:00 Asia/Karachi (requires EMAIL_PROVIDER=smtp).
                 'CAMPAIGN_DAILY_REPORT_TO': 'm.abdullah73111@gmail.com,moizkhalid2000@gmail.com,fatima@digisphere.com.pk',
+                'CAMPAIGN_TIKTOK_REPORT_TO': 'fatima@digisphere.com.pk,moizkhalid2000@gmail.com',
                 'CAMPAIGN_DAILY_REPORT_HOUR_PKT': '6',
             }
             # TikTok Events API: server-only access token (never commit the value; GitHub Actions secret).
