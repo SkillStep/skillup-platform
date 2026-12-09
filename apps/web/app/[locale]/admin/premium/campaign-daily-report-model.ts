@@ -135,7 +135,10 @@ export function collectDailyDims(daily: readonly CampaignDailyRow[]): Readonly<{
   };
 }
 
-/** Wide Daily report rows matching the admin table (including merged ops). */
+/**
+ * Admin Daily spreadsheet rows: attribution only (no ops funnel columns).
+ * Ops logs stay on email workbooks / TikTok client Excel.
+ */
 export function buildDailyReportWideRows(daily: readonly CampaignDailyRow[]): {
   headers: readonly string[];
   rows: readonly (readonly (string | number)[])[];
@@ -147,24 +150,19 @@ export function buildDailyReportWideRows(daily: readonly CampaignDailyRow[]): {
 
   const headers = [
     "Date",
-    ...OPS_COLUMN_LABELS,
     ...platformKeys.map((platform) => dailyReportPlatformLabel(platform)),
     "Total Sub",
     ...packageKeys.map((pkg) => `Plan ${pkg}`),
     ...parameterKeys.map((parameter) => `Param ${parameter}`),
   ];
 
-  const rows = daily.map((day) => {
-    const ops = day.ops ?? EMPTY_OPS;
-    return [
-      day.date,
-      ...opsValues(ops),
-      ...platformKeys.map((platform) => day.byPlatform[platform] ?? 0),
-      day.subscriptions,
-      ...packageKeys.map((pkg) => day.byPackage[pkg] ?? 0),
-      ...parameterKeys.map((parameter) => day.byParameter[parameter] ?? 0),
-    ];
-  });
+  const rows = daily.map((day) => [
+    day.date,
+    ...platformKeys.map((platform) => day.byPlatform[platform] ?? 0),
+    day.subscriptions,
+    ...packageKeys.map((pkg) => day.byPackage[pkg] ?? 0),
+    ...parameterKeys.map((parameter) => day.byParameter[parameter] ?? 0),
+  ]);
 
   return { headers, rows };
 }
