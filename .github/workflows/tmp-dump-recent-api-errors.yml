@@ -60,21 +60,24 @@ jobs:
             "SINCE_MINUTES=$(printf '%q' "$SINCE_MINUTES") PHONE_LOCAL=$(printf '%q' "$PHONE_LOCAL") TARGET_ENV=$(printf '%q' "$TARGET_ENV") bash -s" <<'REMOTE'
           set -euo pipefail
           echo "target=${TARGET_ENV} since=${SINCE_MINUTES}m phone=${PHONE_LOCAL}"
-          cd /opt/skillup
-          set -a
-          # shellcheck disable=SC1091
-          source .env
-          set +a
+          docker ps --format 'table {{.Names}}\t{{.Status}}' | grep -E 'skillup|NAMES' || docker ps --format 'table {{.Names}}\t{{.Status}}' | head -n 40
 
-          export PGUSER="${POSTGRES_USER:-skillup_staging}"
-          export PGDATABASE="${POSTGRES_DB:-skillup_staging}"
-          export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}"
-          PG_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E 'skillup-postgres' | head -n1)"
           WEB_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-web' | head -n1 || true)"
           API_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-api' | head -n1 || true)"
+          PG_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E 'skillup-postgres' | head -n1 || true)"
           echo "web=$WEB_CTN api=$API_CTN pg=$PG_CONTAINER"
           test -n "$API_CTN"
           test -n "$PG_CONTAINER"
+
+          export PGUSER
+          export PGDATABASE
+          export PGPASSWORD
+          PGUSER="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$PG_CONTAINER" | sed -n 's/^POSTGRES_USER=//p' | head -n1)"
+          PGDATABASE="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$PG_CONTAINER" | sed -n 's/^POSTGRES_DB=//p' | head -n1)"
+          PGPASSWORD="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$PG_CONTAINER" | sed -n 's/^POSTGRES_PASSWORD=//p' | head -n1)"
+          PGUSER="${PGUSER:-skillup_staging}"
+          PGDATABASE="${PGDATABASE:-skillup_staging}"
+          test -n "${PGPASSWORD:-}"
 
           psql_q() {
             docker exec -e PGPASSWORD -i "$PG_CONTAINER" \
