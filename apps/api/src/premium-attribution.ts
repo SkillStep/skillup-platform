@@ -93,3 +93,22 @@ export function sanitizePremiumAttribution(input: unknown): PremiumAttribution {
 export function premiumAttributionJson(attribution: PremiumAttribution): string {
   return JSON.stringify(sanitizePremiumAttribution(attribution));
 }
+
+/**
+ * Paid TikTok ad click (not a direct landing open).
+ * Primary signal: non-empty `ttclid` from the ad redirect.
+ */
+export function hasPaidTikTokClickId(attribution: unknown): boolean {
+  const sanitized = sanitizePremiumAttribution(attribution);
+  return Boolean(sanitized.ttclid?.trim());
+}
+
+/** SQL predicate fragment for commercial_events.properties JSON. */
+export const COMMERCIAL_EVENT_PAID_TIKTOK_SQL = `nullif(trim(coalesce(
+  properties #>> '{attribution,ttclid}',
+  properties #>> '{ttclid}',
+  ''
+)), '') is not null`;
+
+/** SQL predicate fragment for jsonb attribution columns (intents / payment_orders). */
+export const ATTRIBUTION_PAID_TIKTOK_SQL = `nullif(trim(coalesce(attribution->>'ttclid', '')), '') is not null`;

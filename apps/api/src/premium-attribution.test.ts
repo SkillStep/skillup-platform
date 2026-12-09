@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  hasPaidTikTokClickId,
   PremiumAttributionInputSchema,
   sanitizePremiumAttribution,
 } from "./premium-attribution.js";
@@ -114,5 +115,11 @@ describe("PremiumAttributionInputSchema", () => {
       utm_source: "T",
       ttclid: "e2e_subscribe_listen",
     });
+  });
+
+  it("detects paid TikTok clicks via ttclid only", () => {
+    expect(hasPaidTikTokClickId({ ttclid: "E.C.P.abc" })).toBe(true);
+    expect(hasPaidTikTokClickId({ utm: "T", package: "2" })).toBe(false);
+    expect(hasPaidTikTokClickId({ ttclid: "   " })).toBe(false);
   });
 });

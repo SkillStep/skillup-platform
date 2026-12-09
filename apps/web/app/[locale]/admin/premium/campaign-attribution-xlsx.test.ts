@@ -32,6 +32,7 @@ describe("campaign attribution spreadsheet", () => {
             successCount: 3,
             failureCount: 1,
             failureReasons: [{ reason: "Timeout", count: 1 }],
+            insufficientBalanceCount: 4,
           },
         },
       ],
@@ -40,6 +41,7 @@ describe("campaign attribution spreadsheet", () => {
     expect(xml).toContain('ss:Color="#E8EAED"');
     expect(xml).toContain("Daily report");
     expect(xml).toContain("Traffic on landing page");
+    expect(xml).toContain("Insufficient balance");
     expect(xml).toContain("TikTok");
     expect(xml).toContain("Default");
     expect(xml).toContain("Landing 2 (T)");

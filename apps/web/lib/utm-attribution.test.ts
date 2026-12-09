@@ -55,6 +55,38 @@ describe("utm attribution", () => {
     });
   });
 
+  it("captures ttclid from the landing URL for paid TikTok attribution", () => {
+    const store = new Map<string, string>();
+    const localStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    };
+    vi.stubGlobal("window", {
+      localStorage,
+      location: {
+        pathname: "/landing2",
+        search: "?utm=T&package=2&parameter=scotty&payment=jazzcash&ttclid=E.C.P.paid1&he=1",
+      },
+    });
+    vi.stubGlobal("localStorage", localStorage);
+
+    expect(
+      attributionFromLandingCampaign(
+        { utm: "T", package: "2", parameter: "scotty", payment: "jazzcash" },
+        { landing: "landing2" },
+      ),
+    ).toMatchObject({
+      ttclid: "E.C.P.paid1",
+      he: "1",
+      landing: "landing2",
+    });
+  });
+
   it("persists and reads attribution from localStorage within TTL", () => {
     const store = new Map<string, string>();
     const localStorage = {

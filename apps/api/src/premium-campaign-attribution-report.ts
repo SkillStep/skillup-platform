@@ -11,7 +11,7 @@ import {
   resolvePremiumReportRange,
 } from "./premium-reporting-contract.js";
 
-export const CAMPAIGN_ATTRIBUTION_SCHEMA_VERSION = "premium-campaign-attribution.v2";
+export const CAMPAIGN_ATTRIBUTION_SCHEMA_VERSION = "premium-campaign-attribution.v3";
 
 export type CampaignAttributionFact = Readonly<{
   date: string;
@@ -52,7 +52,10 @@ export type CampaignAttributionReport = Readonly<{
     byPlatform: Readonly<Record<string, number>>;
     byPackage: Readonly<Record<string, number>>;
     byParameter: Readonly<Record<string, number>>;
+    /** All traffic (admin). Success = wallet-link completed. */
     ops: CampaignOpsDailyMetrics;
+    /** Paid TikTok click traffic only (`ttclid`). For client daily Excel. */
+    tiktokPaidOps: CampaignOpsDailyMetrics;
   }>[];
   exportRows: readonly Readonly<Record<string, string | number>>[];
 }>;
@@ -139,6 +142,7 @@ export function buildCampaignAttributionReport(
       byPackage: Record<string, number>;
       byParameter: Record<string, number>;
       ops: CampaignOpsDailyMetrics;
+      tiktokPaidOps: CampaignOpsDailyMetrics;
     }
   >();
 
@@ -180,7 +184,8 @@ export function buildCampaignAttributionReport(
       byPlatform: {},
       byPackage: {},
       byParameter: {},
-      ops: emptyCampaignOpsDailyMetrics(row.date),
+      ops: emptyCampaignOpsDailyMetrics(row.date, "all"),
+      tiktokPaidOps: emptyCampaignOpsDailyMetrics(row.date, "tiktok_paid"),
     };
     day.subscriptions += row.subscriptions;
     day.amountMinor += row.amountMinor;
@@ -330,16 +335,27 @@ export async function loadCampaignAttributionReport(
   now: Date = new Date(),
 ): Promise<CampaignAttributionReport> {
   const range = resolvePremiumReportRange(query, now);
-  const [facts, opsRows] = await Promise.all([
+  const [facts, opsRows, tiktokPaidOpsRows] = await Promise.all([
     loadCampaignAttributionFacts(pool, query, now),
-    loadCampaignOpsDailyMetricsByDateRange(pool, { from: range.from, to: range.to }),
+    loadCampaignOpsDailyMetricsByDateRange(pool, {
+      from: range.from,
+      to: range.to,
+      trafficFilter: "all",
+    }),
+    loadCampaignOpsDailyMetricsByDateRange(pool, {
+      from: range.from,
+      to: range.to,
+      trafficFilter: "tiktok_paid",
+    }),
   ]);
   const report = buildCampaignAttributionReport(facts, query, now);
   const opsByDate = new Map(opsRows.map((row) => [row.date, row]));
+  const tiktokPaidOpsByDate = new Map(tiktokPaidOpsRows.map((row) => [row.date, row]));
 
   const dates = new Set<string>([
     ...report.daily.map((row) => row.date),
     ...opsRows.map((row) => row.date),
+    ...tiktokPaidOpsRows.map((row) => row.date),
   ]);
   const daily = [...dates]
     .sort((left, right) => left.localeCompare(right))
@@ -352,7 +368,9 @@ export async function loadCampaignAttributionReport(
         byPlatform: existing?.byPlatform ?? {},
         byPackage: existing?.byPackage ?? {},
         byParameter: existing?.byParameter ?? {},
-        ops: opsByDate.get(date) ?? emptyCampaignOpsDailyMetrics(date),
+        ops: opsByDate.get(date) ?? emptyCampaignOpsDailyMetrics(date, "all"),
+        tiktokPaidOps:
+          tiktokPaidOpsByDate.get(date) ?? emptyCampaignOpsDailyMetrics(date, "tiktok_paid"),
       };
     });
 

@@ -1,6 +1,12 @@
 import type { DatabaseClient } from "@skillup/database";
 
+import {
+  ATTRIBUTION_PAID_TIKTOK_SQL,
+  COMMERCIAL_EVENT_PAID_TIKTOK_SQL,
+} from "./premium-attribution.js";
 import { PREMIUM_REPORT_TIMEZONE } from "./premium-reporting-contract.js";
+
+export type CampaignOpsTrafficFilter = "all" | "tiktok_paid";
 
 export type CampaignOpsFailureReason = Readonly<{ reason: string; count: number }>;
 
@@ -14,12 +20,27 @@ export type CampaignOpsDailyMetrics = Readonly<{
   nonHeTraffic: number;
   /** Visits without `he` on the URL / event — reported so HE + NON HE + untagged ≈ landing traffic. */
   untaggedNetworkTraffic: number;
+  /** Users who reached JazzCash wallet-link (intent created). */
   jazzcashPaywallTraffic: number;
+  /**
+   * Users who submitted an MPIN/OTP attempt (wallet-link completed or failed).
+   * Pending/expired abandoned intents are excluded.
+   */
   mpinCount: number;
-  /** Campaign-aligned succeeded payment_orders (omitFromCampaignReport excluded). */
+  /**
+   * Successful JazzCash wallet linking at Rs. 0 (intent status completed).
+   * Subsequent payment debit / retries do not change this count.
+   */
   successCount: number;
+  /** Wallet-link failures only (wrong MPIN/OTP / unmatched wallet) — not payment debit failures. */
   failureCount: number;
   failureReasons: readonly CampaignOpsFailureReason[];
+  /**
+   * Payment-time insufficient balance (or similar debit failures) after a successful wallet link.
+   * Tracked separately from wallet-link Failure.
+   */
+  insufficientBalanceCount: number;
+  trafficFilter: CampaignOpsTrafficFilter;
 }>;
 
 function asNumber(value: unknown): number {
@@ -48,7 +69,7 @@ function normalizeHeTag(raw: unknown): "he" | "nonhe" | "untagged" {
   return "untagged";
 }
 
-function emptyDay(date: string): {
+function emptyDay(_date: string): {
   landingViews: number;
   paywallViews: number;
   heTraffic: number;
@@ -59,6 +80,7 @@ function emptyDay(date: string): {
   successCount: number;
   failureCount: number;
   failureReasons: CampaignOpsFailureReason[];
+  insufficientBalanceCount: number;
 } {
   return {
     landingViews: 0,
@@ -71,10 +93,15 @@ function emptyDay(date: string): {
     successCount: 0,
     failureCount: 0,
     failureReasons: [],
+    insufficientBalanceCount: 0,
   };
 }
 
-function finalizeDay(date: string, day: ReturnType<typeof emptyDay>): CampaignOpsDailyMetrics {
+function finalizeDay(
+  date: string,
+  day: ReturnType<typeof emptyDay>,
+  trafficFilter: CampaignOpsTrafficFilter,
+): CampaignOpsDailyMetrics {
   const landingTraffic = day.landingViews > 0 ? day.landingViews : day.paywallViews;
   return {
     date,
@@ -88,27 +115,48 @@ function finalizeDay(date: string, day: ReturnType<typeof emptyDay>): CampaignOp
     successCount: day.successCount,
     failureCount: day.failureCount,
     failureReasons: [...day.failureReasons].sort((left, right) => right.count - left.count),
+    insufficientBalanceCount: day.insufficientBalanceCount,
+    trafficFilter,
   };
+}
+
+function isInsufficientBalanceFailure(reason: string): boolean {
+  const value = reason.toLocaleLowerCase("en-US");
+  return (
+    value.includes("insufficient") ||
+    value.includes("low balance") ||
+    value.includes("not enough balance") ||
+    value.includes("balance is low")
+  );
 }
 
 /**
  * Ops funnel metrics by Asia/Karachi day.
- * - Landing traffic: `landing_view` (page open), else legacy `paywall_viewed`
- * - HE/NON-HE/untagged: from landing_view when present, else paywall_viewed
- * - JazzCash paywall / MPIN: wallet-link intents
- * - Success: campaign-aligned succeeded orders (completed_at)
- * - Failure: failed orders (created_at) + top reasons
+ * - Landing / HE: commercial_events
+ * - JazzCash paywall / MPIN / Success / wallet-link Failure: jazzcash_wallet_link_intents
+ * - Insufficient balance: payment_orders debit failures (excluded from wallet-link Failure)
+ * - trafficFilter=tiktok_paid: only rows with non-empty attribution/event ttclid
  */
 export async function loadCampaignOpsDailyMetricsByDateRange(
   pool: DatabaseClient["pool"],
-  options: Readonly<{ from: Date; to: Date }>,
+  options: Readonly<{
+    from: Date;
+    to: Date;
+    trafficFilter?: CampaignOpsTrafficFilter;
+  }>,
 ): Promise<readonly CampaignOpsDailyMetrics[]> {
   const fromIso = options.from.toISOString();
   const toIso = options.to.toISOString();
+  const trafficFilter: CampaignOpsTrafficFilter = options.trafficFilter ?? "all";
+  const eventTikTokClause =
+    trafficFilter === "tiktok_paid" ? `and ${COMMERCIAL_EVENT_PAID_TIKTOK_SQL}` : "";
+  const attributionTikTokClause =
+    trafficFilter === "tiktok_paid" ? `and ${ATTRIBUTION_PAID_TIKTOK_SQL}` : "";
 
-  const [funnel, network, intents, successes, failures] = await Promise.all([
-    pool.query<{ date: string; event_name: string; count: string }>(
-      `select
+  const [funnel, network, paywallIntents, linkOutcomes, walletFailures, insufficientBalance] =
+    await Promise.all([
+      pool.query<{ date: string; event_name: string; count: string }>(
+        `select
           to_char(date_trunc('day', occurred_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as date,
           event_name,
           count(*)::text as count
@@ -116,11 +164,12 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
         where occurred_at >= $1::timestamptz
           and occurred_at < $2::timestamptz
           and event_name in ('landing_view', 'paywall_viewed')
+          ${eventTikTokClause}
         group by 1, 2`,
-      [fromIso, toIso],
-    ),
-    pool.query<{ date: string; event_name: string; he_tag: string | null; count: string }>(
-      `select
+        [fromIso, toIso],
+      ),
+      pool.query<{ date: string; event_name: string; he_tag: string | null; count: string }>(
+        `select
           to_char(date_trunc('day', occurred_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as date,
           event_name,
           coalesce(
@@ -132,46 +181,70 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
         where occurred_at >= $1::timestamptz
           and occurred_at < $2::timestamptz
           and event_name in ('landing_view', 'paywall_viewed')
+          ${eventTikTokClause}
         group by 1, 2, 3`,
-      [fromIso, toIso],
-    ),
-    pool.query<{ date: string; status: string; count: string }>(
-      `select
+        [fromIso, toIso],
+      ),
+      // JazzCash paywall = intent created (user redirected / form started).
+      pool.query<{ date: string; count: string }>(
+        `select
           to_char(date_trunc('day', created_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as date,
-          status,
           count(*)::text as count
          from jazzcash_wallet_link_intents
         where created_at >= $1::timestamptz
           and created_at < $2::timestamptz
-        group by 1, 2`,
-      [fromIso, toIso],
-    ),
-    pool.query<{ date: string; count: string }>(
-      `select
-          to_char(date_trunc('day', completed_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as date,
-          count(*)::text as count
-         from payment_orders
-        where status = 'succeeded'
-          and completed_at is not null
-          and completed_at >= $1::timestamptz
-          and completed_at < $2::timestamptz
-          and coalesce(attribution->>'omitFromCampaignReport', 'false') <> 'true'
+          ${attributionTikTokClause}
         group by 1`,
-      [fromIso, toIso],
-    ),
-    pool.query<{ date: string; reason: string; count: string }>(
-      `select
+        [fromIso, toIso],
+      ),
+      // Wallet-link Success / MPIN / Failure outcomes — day of status change.
+      pool.query<{ date: string; status: string; count: string }>(
+        `select
+          to_char(date_trunc('day', coalesce(updated_at, created_at) at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as date,
+          status,
+          count(*)::text as count
+         from jazzcash_wallet_link_intents
+        where coalesce(updated_at, created_at) >= $1::timestamptz
+          and coalesce(updated_at, created_at) < $2::timestamptz
+          and status in ('completed', 'failed')
+          ${attributionTikTokClause}
+        group by 1, 2`,
+        [fromIso, toIso],
+      ),
+      pool.query<{ date: string; reason: string; count: string }>(
+        `select
+          to_char(date_trunc('day', coalesce(updated_at, created_at) at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as date,
+          coalesce(
+            nullif(trim(failure_message), ''),
+            nullif(trim(failure_code), ''),
+            'wallet_link_failed'
+          ) as reason,
+          count(*)::text as count
+         from jazzcash_wallet_link_intents
+        where coalesce(updated_at, created_at) >= $1::timestamptz
+          and coalesce(updated_at, created_at) < $2::timestamptz
+          and status = 'failed'
+          ${attributionTikTokClause}
+        group by 1, 2`,
+        [fromIso, toIso],
+      ),
+      pool.query<{ date: string; count: string }>(
+        `select
           to_char(date_trunc('day', created_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as date,
-          coalesce(nullif(trim(failure_message), ''), nullif(trim(failure_code), ''), 'unknown') as reason,
           count(*)::text as count
          from payment_orders
         where created_at >= $1::timestamptz
           and created_at < $2::timestamptz
           and status = 'failed'
-        group by 1, 2`,
-      [fromIso, toIso],
-    ),
-  ]);
+          and (
+            coalesce(failure_message, '') ~* 'insufficient|low balance|not enough balance'
+            or coalesce(failure_code, '') ~* 'insufficient'
+          )
+          ${attributionTikTokClause}
+        group by 1`,
+        [fromIso, toIso],
+      ),
+    ]);
 
   const byDate = new Map<string, ReturnType<typeof emptyDay>>();
   const ensure = (date: string) => {
@@ -190,7 +263,6 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
     if (row.event_name === "paywall_viewed") day.paywallViews += count;
   }
 
-  // Prefer HE split from landing_view; if a day has no landing_view rows, use paywall_viewed.
   const heSourceByDate = new Map<string, "landing_view" | "paywall_viewed">();
   for (const row of network.rows) {
     if (row.event_name === "landing_view") heSourceByDate.set(row.date, "landing_view");
@@ -211,42 +283,74 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
     else day.untaggedNetworkTraffic += count;
   }
 
-  for (const row of intents.rows) {
-    const day = ensure(row.date);
-    const count = asNumber(row.count);
-    day.jazzcashPaywallTraffic += count;
-    if (row.status === "completed") day.mpinCount += count;
+  for (const row of paywallIntents.rows) {
+    ensure(row.date).jazzcashPaywallTraffic += asNumber(row.count);
   }
 
-  for (const row of successes.rows) {
-    ensure(row.date).successCount += asNumber(row.count);
-  }
-
-  for (const row of failures.rows) {
+  for (const row of linkOutcomes.rows) {
     const day = ensure(row.date);
     const count = asNumber(row.count);
-    day.failureCount += count;
-    day.failureReasons.push({ reason: row.reason || "unknown", count });
+    if (row.status === "completed") {
+      day.successCount += count;
+      day.mpinCount += count;
+    } else if (row.status === "failed") {
+      day.mpinCount += count;
+      day.failureCount += count;
+    }
+  }
+
+  for (const row of walletFailures.rows) {
+    const day = ensure(row.date);
+    const count = asNumber(row.count);
+    const reason = row.reason?.trim() || "wallet_link_failed";
+    day.failureReasons.push({ reason, count });
+  }
+
+  for (const row of insufficientBalance.rows) {
+    ensure(row.date).insufficientBalanceCount += asNumber(row.count);
+  }
+
+  // Guard: if a reason looked like insufficient balance was somehow on wallet intents, move it.
+  for (const day of byDate.values()) {
+    const kept: CampaignOpsFailureReason[] = [];
+    for (const item of day.failureReasons) {
+      if (isInsufficientBalanceFailure(item.reason)) {
+        day.insufficientBalanceCount += item.count;
+        day.failureCount = Math.max(0, day.failureCount - item.count);
+        continue;
+      }
+      kept.push(item);
+    }
+    day.failureReasons = kept;
   }
 
   return [...byDate.keys()]
     .sort((left, right) => left.localeCompare(right))
-    .map((date) => finalizeDay(date, byDate.get(date) ?? emptyDay(date)));
+    .map((date) => finalizeDay(date, byDate.get(date) ?? emptyDay(date), trafficFilter));
 }
 
 export async function loadCampaignOpsDailyMetrics(
   pool: DatabaseClient["pool"],
-  options: Readonly<{ fromIso: string; toIso: string; reportDate: string }>,
+  options: Readonly<{
+    fromIso: string;
+    toIso: string;
+    reportDate: string;
+    trafficFilter?: CampaignOpsTrafficFilter;
+  }>,
 ): Promise<CampaignOpsDailyMetrics> {
+  const trafficFilter = options.trafficFilter ?? "all";
   const rows = await loadCampaignOpsDailyMetricsByDateRange(pool, {
     from: new Date(options.fromIso),
     to: new Date(options.toIso),
+    trafficFilter,
   });
   const match = rows.find((row) => row.date === options.reportDate);
   if (match) return match;
-  // Aggregate across the window when the explicit reportDate slice is empty but other days exist.
-  if (rows.length === 1) return rows[0]!;
-  if (rows.length === 0) return emptyCampaignOpsDailyMetrics(options.reportDate);
+  if (rows.length === 1) {
+    const only = rows[0];
+    if (only) return only;
+  }
+  if (rows.length === 0) return emptyCampaignOpsDailyMetrics(options.reportDate, trafficFilter);
   return {
     date: options.reportDate,
     landingTraffic: rows.reduce((sum, row) => sum + row.landingTraffic, 0),
@@ -259,10 +363,15 @@ export async function loadCampaignOpsDailyMetrics(
     successCount: rows.reduce((sum, row) => sum + row.successCount, 0),
     failureCount: rows.reduce((sum, row) => sum + row.failureCount, 0),
     failureReasons: rows.flatMap((row) => row.failureReasons),
+    insufficientBalanceCount: rows.reduce((sum, row) => sum + row.insufficientBalanceCount, 0),
+    trafficFilter,
   };
 }
 
-export function emptyCampaignOpsDailyMetrics(reportDate: string): CampaignOpsDailyMetrics {
+export function emptyCampaignOpsDailyMetrics(
+  reportDate: string,
+  trafficFilter: CampaignOpsTrafficFilter = "all",
+): CampaignOpsDailyMetrics {
   return {
     date: reportDate,
     landingTraffic: 0,
@@ -275,6 +384,8 @@ export function emptyCampaignOpsDailyMetrics(reportDate: string): CampaignOpsDai
     successCount: 0,
     failureCount: 0,
     failureReasons: [],
+    insufficientBalanceCount: 0,
+    trafficFilter,
   };
 }
 
