@@ -120,7 +120,9 @@ export function LandingSubscribeCard({
         }
         // Include orderId so TikTok Subscribe / GA conversion can fire on return.
         const bypassOrderId = `bypass-${Date.now()}`;
-        window.location.assign(`/en?payment=succeeded&orderId=${encodeURIComponent(bypassOrderId)}`);
+        window.location.assign(
+          `/en?payment=succeeded&orderId=${encodeURIComponent(bypassOrderId)}`,
+        );
         return;
       }
 

@@ -46,9 +46,7 @@ describe("tiktok pixel", () => {
     vi.stubGlobal("document", {
       getElementById: () => null,
       querySelector: (sel: string) =>
-        sel.includes("tiktok-pixel-id")
-          ? { getAttribute: () => SKILLUP_TIKTOK_PIXEL_ID }
-          : null,
+        sel.includes("tiktok-pixel-id") ? { getAttribute: () => SKILLUP_TIKTOK_PIXEL_ID } : null,
       createElement,
       getElementsByTagName: () => [],
       head: { appendChild },
@@ -133,9 +131,7 @@ describe("tiktok pixel", () => {
     vi.stubGlobal("document", {
       getElementById: () => null,
       querySelector: (sel: string) =>
-        sel.includes("tiktok-pixel-id")
-          ? { getAttribute: () => SKILLUP_TIKTOK_PIXEL_ID }
-          : null,
+        sel.includes("tiktok-pixel-id") ? { getAttribute: () => SKILLUP_TIKTOK_PIXEL_ID } : null,
       createElement: () => ({ id: "", async: false, src: "", type: "" }),
       getElementsByTagName: () => [],
       head: { appendChild: vi.fn() },
