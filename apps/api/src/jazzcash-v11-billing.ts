@@ -6,13 +6,12 @@ import { z } from "zod";
 
 import { AuthRequestError, type AuthService } from "./auth.js";
 import { type CommercialService, jazzCashSecureHash } from "./commercial.js";
+import { type ApiConfig, isJazzCashV11CheckoutEnabled } from "./config.js";
 import {
   createExternalPaymentClient,
   ExternalPaymentRequestError,
   type ExternalWalletLink,
 } from "./external-payment-client.js";
-import { type ApiConfig, isJazzCashV11CheckoutEnabled } from "./config.js";
-import { digispherePlanCodeForLocal } from "./payment-service-plan-catalog.js";
 import { acknowledgeExternalWalletReturn, type ForwardedIpn } from "./jazzcash-ipn-forward.js";
 import {
   createJazzCashV11Client,
@@ -21,6 +20,7 @@ import {
   type JazzCashV11Fields,
   verifyJazzCashV11SecureHash,
 } from "./jazzcash-v11.js";
+import { digispherePlanCodeForLocal } from "./payment-service-plan-catalog.js";
 import {
   type PremiumAttribution,
   PremiumAttributionInputSchema,
@@ -713,22 +713,28 @@ export function createJazzCashV11BillingService(
         throw new JazzCashV11BillingError(409, "This wallet-link request already completed.");
       }
       if (responseCode !== "000" || !paymentToken) {
-        await options.pool.query(
-          `update jazzcash_wallet_link_intents
-              set status = 'failed', updated_at = now()
-            where request_id = $1`,
-          [requestId],
-        );
         const responseMessage =
           fields["pp_ResponseMessage"]?.trim() ||
           "JazzCash wallet linking failed. No Premium entitlement was granted.";
         const walletMissing = isJazzCashWalletNotRegisteredFailure(responseCode, responseMessage);
+        const failureCode = walletMissing
+          ? "jazzcash_wallet_not_found"
+          : "jazzcash_wallet_link_failed";
+        await options.pool.query(
+          `update jazzcash_wallet_link_intents
+              set status = 'failed',
+                  failure_code = $2,
+                  failure_message = left($3, 240),
+                  updated_at = now()
+            where request_id = $1`,
+          [requestId, failureCode, responseMessage],
+        );
         throw new JazzCashV11BillingError(
           402,
           walletMissing
             ? "Wallet does not exist or the provided information does not match"
             : responseMessage,
-          walletMissing ? "jazzcash_wallet_not_found" : "jazzcash_wallet_link_failed",
+          failureCode,
         );
       }
 

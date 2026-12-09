@@ -21,8 +21,10 @@ const sampleOps: CampaignOpsDailyMetrics = {
   failureCount: 3,
   failureReasons: [
     { reason: "Wallet not found", count: 2 },
-    { reason: "Timeout", count: 1 },
+    { reason: "Incorrect MPIN", count: 1 },
   ],
+  insufficientBalanceCount: 5,
+  trafficFilter: "all",
 };
 
 function baseConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
@@ -80,8 +82,9 @@ describe("campaign daily Logs email content", () => {
     expect(message.text).toContain("NON HE traffic: 10");
     expect(message.text).toContain("Traffic on JazzCash paywall: 18");
     expect(message.text).toContain("MPIN count: 12");
-    expect(message.text).toContain("Success count: 7");
-    expect(message.text).toContain("Failure count: 3");
+    expect(message.text).toContain("Success count (wallet link): 7");
+    expect(message.text).toContain("Failure count (wallet link): 3");
+    expect(message.text).toContain("Insufficient balance: 5");
     expect(message.text).toContain("Wallet not found (2)");
     expect(message.html).toContain("SkillUp daily Logs");
     expect(message.html).not.toContain("Detailed view — Platform");
@@ -96,6 +99,7 @@ describe("campaign daily Logs email content", () => {
     expect(doc).toContain("HE traffic");
     expect(doc).toContain("MPIN count");
     expect(doc).toContain("Wallet not found");
+    expect(doc).toContain("Insufficient balance");
     expect(doc).toContain("Failure reasons");
   });
 });

@@ -12,6 +12,7 @@ const OPS_HEADERS = [
   "Success count",
   "Failure count",
   "Failure reasons",
+  "Insufficient balance",
 ] as const;
 
 function escapeXml(value: string): string {
@@ -104,6 +105,7 @@ export function buildCampaignDailyReportWorkbookXml(report: CampaignAttributionR
       ops.successCount,
       ops.failureCount,
       formatFailureReasons(ops),
+      ops.insufficientBalanceCount,
       ...platforms.map((platform) => day.byPlatform[platform] ?? 0),
       day.subscriptions,
       ...packages.map((pkg) => day.byPackage[pkg] ?? 0),

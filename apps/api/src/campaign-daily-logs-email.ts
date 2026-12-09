@@ -56,8 +56,9 @@ function metricRows(
     { label: "Untagged HE", value: String(ops.untaggedNetworkTraffic) },
     { label: "Traffic on JazzCash paywall", value: String(ops.jazzcashPaywallTraffic) },
     { label: "MPIN count", value: String(ops.mpinCount) },
-    { label: "Success count", value: String(ops.successCount) },
-    { label: "Failure count", value: String(ops.failureCount) },
+    { label: "Success count (wallet link)", value: String(ops.successCount) },
+    { label: "Failure count (wallet link)", value: String(ops.failureCount) },
+    { label: "Insufficient balance", value: String(ops.insufficientBalanceCount) },
   ];
 }
 
@@ -159,7 +160,7 @@ export function buildCampaignDailyLogsEmail(
     '<h2 style="font-size:16px">Failure reasons</h2>',
     "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%'><thead><tr><th>Reason</th><th>Count</th></tr></thead>",
     `<tbody>${failureRowsHtml}</tbody></table>`,
-    "<p style='color:#64748b;font-size:12px'>Word document attached. Landing/paywall from commercial_events; MPIN from completed wallet-link intents; success/failure from payment_orders. HE/NON-HE requires <code>he</code> on landing URLs.</p>",
+    "<p style='color:#64748b;font-size:12px'>Word document attached. Landing/paywall from commercial_events. JazzCash paywall / MPIN / Success / Failure from wallet-link intents (Success = Rs. 0 link completed). Insufficient balance is a payment debit failure, not a wallet-link failure. HE/NON-HE requires <code>he</code> on landing URLs.</p>",
     "</div>",
   ].join("");
 
@@ -217,6 +218,7 @@ async function recordSend(
         landingTraffic: input.metrics.landingTraffic,
         successCount: input.metrics.successCount,
         failureCount: input.metrics.failureCount,
+        insufficientBalanceCount: input.metrics.insufficientBalanceCount,
         timezone: PREMIUM_REPORT_TIMEZONE,
       }),
     ],

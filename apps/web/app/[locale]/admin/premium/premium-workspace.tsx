@@ -2,7 +2,10 @@
 
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
-import { downloadCampaignAttributionSpreadsheet } from "./campaign-attribution-xlsx";
+import {
+  downloadCampaignAttributionSpreadsheet,
+  downloadTikTokClientDailySpreadsheet,
+} from "./campaign-attribution-xlsx";
 import { EMPTY_OPS, OPS_COLUMN_LABELS, opsValues } from "./campaign-daily-report-model";
 import {
   buildCampaignDetailedPivotTables,
@@ -107,6 +110,20 @@ type CampaignAttributionReport = Readonly<{
       successCount: number;
       failureCount: number;
       failureReasons: readonly Readonly<{ reason: string; count: number }>[];
+      insufficientBalanceCount: number;
+    }>;
+    tiktokPaidOps?: Readonly<{
+      landingTraffic: number;
+      paywallTraffic: number;
+      heTraffic: number;
+      nonHeTraffic: number;
+      untaggedNetworkTraffic: number;
+      jazzcashPaywallTraffic: number;
+      mpinCount: number;
+      successCount: number;
+      failureCount: number;
+      failureReasons: readonly Readonly<{ reason: string; count: number }>[];
+      insufficientBalanceCount: number;
     }>;
   }>[];
 }>;
@@ -457,9 +474,10 @@ function CampaignDailyAndDetailedReports({
     <>
       <section aria-labelledby="campaign-daily-report">
         <p className={styles["campaignStructureHint"]}>
-          Daily report (merged): Date → Ops logs (landing / HE / JazzCash / MPIN / success-failure)
-          → Subs (Platform / Plan IDs / Parameter). Total Subs in range:{" "}
-          {campaign.totals.subscriptions} — {rangeLabel} — {campaign.timezone}
+          Daily report (merged): Date → Ops logs (landing / HE / JazzCash / MPIN / wallet-link
+          success-failure / insufficient balance) → Subs (Platform / Plan IDs / Parameter). Success
+          = JazzCash wallet link at Rs. 0. Total Subs in range: {campaign.totals.subscriptions} —{" "}
+          {rangeLabel} — {campaign.timezone}
         </p>
         <div className={styles["campaignReport"]}>
           <h2 className={styles["campaignBanner"]} id="campaign-daily-report">
@@ -1315,12 +1333,26 @@ export function PremiumWorkspace() {
               >
                 Download spreadsheet
               </button>
+              <button
+                type="button"
+                className={styles["campaignCsvButton"]}
+                onClick={() =>
+                  downloadTikTokClientDailySpreadsheet(
+                    campaign.daily,
+                    `skillup-tiktok-client-daily-${campaign.effectiveRange.preset}.xls`,
+                  )
+                }
+              >
+                Download TikTok client daily
+              </button>
             </div>
             <p className={styles["hint"]}>
-              Official Subs count comes from succeeded payment orders with stored attribution. GA4
-              and ad pixels are not used here. Platform / package / parameter come from checkout UTM
-              (empty → “— (no UTM)”). Rows flagged <code>omitFromCampaignReport</code> are excluded.
-              Prefer omit over deleting payments. Landing URL examples:{" "}
+              Official Subs count comes from succeeded payment orders with stored attribution. Ops
+              Success = JazzCash wallet link (Rs. 0); insufficient balance is tracked separately.
+              TikTok client daily includes only visits with <code>ttclid</code> (paid ad clicks).
+              GA4 and ad pixels are not used here. Platform / package / parameter come from checkout
+              UTM (empty → “— (no UTM)”). Rows flagged <code>omitFromCampaignReport</code> are
+              excluded. Prefer omit over deleting payments. Landing URL examples:{" "}
               <code>docs/product/PREMIUM_CAMPAIGN_LANDING_URLS.md</code>.
             </p>
             <div className={styles["kpiGrid"]}>
