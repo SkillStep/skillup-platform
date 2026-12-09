@@ -40,11 +40,26 @@ describe("sanitizePremiumAttribution", () => {
   it("clips string lengths", () => {
     const result = sanitizePremiumAttribution({
       utm: "x".repeat(100),
-      landingPath: "y".repeat(200),
+      landingPath: "y".repeat(600),
     });
     expect(result.utm?.length).toBe(80);
     expect(result.utm_source?.length).toBe(80);
-    expect(result.landingPath?.length).toBe(120);
+    expect(result.landingPath?.length).toBe(512);
+  });
+
+  it("recovers ttclid from landingPath and drops Preview click ids", () => {
+    expect(
+      sanitizePremiumAttribution({
+        utm: "T",
+        landingPath:
+          "/landing2?utm=T&package=2&parameter=scotty&payment=jazzcash&ttclid=E.C.P.Ct8B_paid_click_id",
+      }).ttclid,
+    ).toBe("E.C.P.Ct8B_paid_click_id");
+    expect(
+      sanitizePremiumAttribution({
+        landingPath: "/landing2?utm=T&ttclid=E.C.P.Preview_B9gMD4PQh67VaS8eNexLH7CRFRqi0TXc9FzZdxs",
+      }).ttclid,
+    ).toBeUndefined();
   });
 
   it("preserves omitFromCampaignReport when boolean", () => {
@@ -117,9 +132,19 @@ describe("PremiumAttributionInputSchema", () => {
     });
   });
 
-  it("detects paid TikTok clicks via ttclid only", () => {
+  it("detects paid TikTok clicks via ttclid field or landingPath query", () => {
     expect(hasPaidTikTokClickId({ ttclid: "E.C.P.abc" })).toBe(true);
+    expect(
+      hasPaidTikTokClickId({
+        landingPath: "/landing2?utm=T&ttclid=E.C.P.Ct8B_from_path",
+      }),
+    ).toBe(true);
     expect(hasPaidTikTokClickId({ utm: "T", package: "2" })).toBe(false);
     expect(hasPaidTikTokClickId({ ttclid: "   " })).toBe(false);
+    expect(
+      hasPaidTikTokClickId({
+        landingPath: "/landing2?ttclid=E.C.P.Preview_test",
+      }),
+    ).toBe(false);
   });
 });

@@ -3,6 +3,15 @@ import { dailyReportPlatformLabel } from "./campaign-detailed-view";
 /** TikTok Campaign Excel history starts on this Karachi calendar day (inclusive). */
 export const TIKTOK_CAMPAIGN_HISTORY_START_DATE = "2026-12-04";
 
+/**
+ * First PKT day when production reliably persisted `attribution.ttclid` as its own field.
+ * Earlier days may still recover ttclid from `landingPath` query strings.
+ */
+export const TIKTOK_TTCLID_FIELD_LIVE_DATE = "2026-12-07";
+
+/** Shown in TikTok Daily Excel when a metric cannot be verified from recoverable history. */
+export const TRACKING_DATA_UNAVAILABLE = "Tracking Data Unavailable";
+
 export type CampaignDailyOps = Readonly<{
   landingTraffic: number;
   paywallTraffic: number;
@@ -98,11 +107,20 @@ export function tiktokClientDailyRows(
 ): readonly (readonly (string | number)[])[] {
   return daily.map((day) => {
     const ops = day.tiktokPaidOps ?? EMPTY_OPS;
+    const hasPaidSignal =
+      ops.landingTraffic > 0 ||
+      ops.jazzcashPaywallTraffic > 0 ||
+      ops.mpinCount > 0 ||
+      ops.successCount > 0 ||
+      ops.failureCount > 0;
+    // Gap days with no recoverable paid-click signal: do not imply true zeros for landing.
+    const landingUnavailable = day.date < TIKTOK_TTCLID_FIELD_LIVE_DATE && !hasPaidSignal;
     return [
       day.date,
-      ops.landingTraffic,
-      ops.heTraffic,
-      ops.nonHeTraffic,
+      landingUnavailable ? TRACKING_DATA_UNAVAILABLE : ops.landingTraffic,
+      landingUnavailable ? TRACKING_DATA_UNAVAILABLE : ops.heTraffic,
+      landingUnavailable ? TRACKING_DATA_UNAVAILABLE : ops.nonHeTraffic,
+      // Wallet funnel: Dec 4–6 verified empty in production (0 intents) → keep numeric 0.
       ops.jazzcashPaywallTraffic,
       ops.mpinCount,
       ops.successCount,
