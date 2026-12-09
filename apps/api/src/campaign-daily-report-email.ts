@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 
 import type { DatabaseClient } from "@skillup/database";
 import type { Transporter } from "nodemailer";
-import { buildCampaignDailyReportWorkbookXml } from "./campaign-daily-report-workbook.js";
+import {
+  buildCampaignBasicDetailedWorkbookXml,
+  buildCampaignOpsAttributionWorkbookXml,
+} from "./campaign-daily-report-workbook.js";
 import type { ApiConfig } from "./config.js";
 import { createSmtpTransport } from "./email-delivery.js";
 import {
@@ -11,7 +14,11 @@ import {
 } from "./premium-campaign-attribution-report.js";
 import { PREMIUM_REPORT_TIMEZONE, PremiumReportQuerySchema } from "./premium-reporting-contract.js";
 
-/** Overall (admin) daily report email — separate from TikTok client daily email. */
+/** Email 1: ops funnel + Daily attribution. */
+export const CAMPAIGN_DAILY_OPS_ATTRIBUTION_EMAIL_ACTION = "campaign.daily_ops_attribution_email";
+/** Email 2: Basic + Detailed views only. */
+export const CAMPAIGN_DAILY_BASIC_DETAILED_EMAIL_ACTION = "campaign.daily_basic_detailed_email";
+/** Legacy overall action (pre-split); still checked so old sends don't double-fire Email 1. */
 export const CAMPAIGN_DAILY_REPORT_EMAIL_ACTION = "campaign.daily_report_email";
 const DEFAULT_RECIPIENTS = [
   "m.abdullah73111@gmail.com",
@@ -115,8 +122,8 @@ function csvCell(value: string | number): string {
   return raw;
 }
 
-/** Wide CSV matching admin Daily report (ops merged + attribution). */
-export function buildCampaignDailyReportCsv(report: CampaignAttributionReport): string {
+/** CSV for Email 1 (ops + attribution Daily). */
+export function buildCampaignOpsAttributionCsv(report: CampaignAttributionReport): string {
   const platformKeys = [
     ...new Set(
       report.daily.flatMap((day) =>
@@ -171,24 +178,63 @@ export function buildCampaignDailyReportCsv(report: CampaignAttributionReport): 
   return `${lines.join("\n")}\n`;
 }
 
-/** Overall admin report email (all traffic). TikTok client report is a separate email. */
-export function buildCampaignDailyReportEmail(
-  report: CampaignAttributionReport,
-  reportDate: string,
-): Readonly<{
+/** CSV for Email 2 (Basic + Detailed). */
+export function buildCampaignBasicDetailedCsv(report: CampaignAttributionReport): string {
+  const lines = ["view,date,platform,package,parameter,count"];
+  for (const row of report.basic) {
+    lines.push(
+      [
+        csvCell("basic"),
+        csvCell(row.date),
+        csvCell(row.platform === "none" ? "" : row.platform),
+        csvCell(row.package === "none" ? "" : row.package),
+        csvCell(row.parameter === "none" ? "" : row.parameter),
+        csvCell(row.subscriptions),
+      ].join(","),
+    );
+  }
+  for (const row of report.detailed.platformByParameter) {
+    lines.push(
+      [
+        csvCell("detailed_platform_parameter"),
+        csvCell(row.date),
+        csvCell(row.platform === "none" ? "" : row.platform),
+        csvCell(""),
+        csvCell(row.parameter === "none" ? "" : row.parameter),
+        csvCell(row.subscriptions),
+      ].join(","),
+    );
+  }
+  for (const row of report.detailed.packageByParameter) {
+    lines.push(
+      [
+        csvCell("detailed_package_parameter"),
+        csvCell(row.date),
+        csvCell(""),
+        csvCell(row.package === "none" ? "" : row.package),
+        csvCell(row.parameter === "none" ? "" : row.parameter),
+        csvCell(row.subscriptions),
+      ].join(","),
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export type CampaignSplitDailyEmail = Readonly<{
   subject: string;
   text: string;
   html: string;
   csv: string;
   workbookXml: string;
-}> {
-  const rangeLabel = `${report.effectiveRange.from.slice(0, 10)} → ${report.effectiveRange.to.slice(0, 10)}`;
-  const subject = `SkillUp campaign overall daily report — ${reportDate} (PKT)`;
+}>;
 
-  const basicLines = report.basic.map(
-    (row) =>
-      `${row.date} | ${label(row.platform)} | ${label(row.package)} | ${label(row.parameter)} | ${row.subscriptions}`,
-  );
+/** Email 1: Ops logs + Daily attribution only (no Basic/Detailed tables). */
+export function buildCampaignOpsAttributionDailyEmail(
+  report: CampaignAttributionReport,
+  reportDate: string,
+): CampaignSplitDailyEmail {
+  const rangeLabel = `${report.effectiveRange.from.slice(0, 10)} → ${report.effectiveRange.to.slice(0, 10)}`;
+  const subject = `SkillUp campaign daily — Ops + Attribution — ${reportDate} (PKT)`;
 
   const dailyLines = report.daily.map((row) => {
     const platforms = Object.entries(row.byPlatform)
@@ -197,45 +243,18 @@ export function buildCampaignDailyReportEmail(
     return `${row.date}: landing=${row.ops.landingTraffic} paywall=${row.ops.paywallTraffic} HE=${row.ops.heTraffic} NONHE=${row.ops.nonHeTraffic} untagged=${row.ops.untaggedNetworkTraffic} jazzcash=${row.ops.jazzcashPaywallTraffic} mpin=${row.ops.mpinCount} success(wallet-link)=${row.ops.successCount} fail(wallet-link)=${row.ops.failureCount} insufficient_balance=${row.ops.insufficientBalanceCount} | Total Sub=${row.subscriptions} | platforms: ${platforms || "—"}`;
   });
 
-  const detailedPlatformLines = report.detailed.platformByParameter.map(
-    (row) =>
-      `${row.date} | ${label(row.platform)} | ${label(row.parameter)} | ${row.subscriptions}`,
-  );
-  const detailedPackageLines = report.detailed.packageByParameter.map(
-    (row) => `${row.date} | ${label(row.package)} | ${label(row.parameter)} | ${row.subscriptions}`,
-  );
-
   const text = [
-    `SkillUp campaign overall daily report (${PREMIUM_REPORT_TIMEZONE})`,
+    `SkillUp campaign daily — Ops + Attribution (${PREMIUM_REPORT_TIMEZONE})`,
     `Send day (PKT): ${reportDate}`,
     `Range: ${rangeLabel}`,
     `Total Sub (wallet-link Success): ${report.totals.subscriptions}`,
     "",
-    "Basic View — Platform | Plan ID | Parameter | Total Sub",
-    ...(basicLines.length > 0 ? basicLines : ["(no rows)"]),
-    "",
-    "Daily report (ops + attribution, all traffic)",
+    "Daily report (ops + attribution)",
     ...(dailyLines.length > 0 ? dailyLines : ["(no rows)"]),
     "",
-    "Detailed view — Platform × Parameter",
-    ...(detailedPlatformLines.length > 0 ? detailedPlatformLines : ["(no rows)"]),
-    "",
-    "Detailed view — Plan × Parameter",
-    ...(detailedPackageLines.length > 0 ? detailedPackageLines : ["(no rows)"]),
-    "",
-    "Attachment: overall admin workbook (.xls + .csv). TikTok paid-campaign report is sent as a separate email.",
-    "Total Sub / Success = successful JazzCash wallet link (Rs. 0). Insufficient balance is payment failure, not wallet-link failure.",
+    "Basic View / Detailed View are sent in a separate email.",
+    "Total Sub / Success = JazzCash wallet link at Rs. 0.",
   ].join("\n");
-
-  const basicRowsHtml =
-    report.basic.length === 0
-      ? "<tr><td colspan='5'>(no rows)</td></tr>"
-      : report.basic
-          .map(
-            (row) =>
-              `<tr><td>${escapeHtml(row.date)}</td><td>${escapeHtml(label(row.platform))}</td><td>${escapeHtml(label(row.package))}</td><td>${escapeHtml(label(row.parameter))}</td><td>${row.subscriptions}</td></tr>`,
-          )
-          .join("");
 
   const dailyRowsHtml =
     report.daily.length === 0
@@ -248,6 +267,74 @@ export function buildCampaignDailyReportEmail(
                 : row.ops.failureReasons.map((item) => `${item.reason} (${item.count})`).join("; ");
             return `<tr><td>${escapeHtml(row.date)}</td><td>${row.ops.landingTraffic}</td><td>${row.ops.paywallTraffic}</td><td>${row.ops.heTraffic}</td><td>${row.ops.nonHeTraffic}</td><td>${row.ops.jazzcashPaywallTraffic}</td><td>${row.ops.mpinCount}</td><td>${row.ops.successCount}</td><td>${row.ops.failureCount}</td><td>${escapeHtml(reasons)}</td><td>${row.ops.insufficientBalanceCount}</td><td>${row.subscriptions}</td></tr>`;
           })
+          .join("");
+
+  const html = [
+    '<div style="font-family:Arial,sans-serif;color:#0f172a;max-width:960px">',
+    `<h1 style="font-size:20px">SkillUp campaign daily — Ops + Attribution</h1>`,
+    `<p>Send day (PKT): <strong>${escapeHtml(reportDate)}</strong><br/>Range: ${escapeHtml(rangeLabel)}<br/>Total Sub (wallet-link Success): <strong>${report.totals.subscriptions}</strong></p>`,
+    '<h2 style="font-size:16px">Daily report (ops + attribution)</h2>',
+    "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th>Date</th><th>Landing</th><th>Paywall</th><th>HE</th><th>NON HE</th><th>JazzCash</th><th>MPIN</th><th>Success</th><th>Failure</th><th>Failure reasons</th><th>Insufficient balance</th><th>Total Sub</th></tr></thead>",
+    `<tbody>${dailyRowsHtml}</tbody></table>`,
+    "<p style='color:#64748b;font-size:12px'>Basic View and Detailed View are in a separate email. Success = wallet-link at Rs. 0.</p>",
+    "</div>",
+  ].join("");
+
+  return {
+    subject,
+    text,
+    html,
+    csv: buildCampaignOpsAttributionCsv(report),
+    workbookXml: buildCampaignOpsAttributionWorkbookXml(report),
+  };
+}
+
+/** Email 2: Basic + Detailed only (no ops funnel tables). */
+export function buildCampaignBasicDetailedDailyEmail(
+  report: CampaignAttributionReport,
+  reportDate: string,
+): CampaignSplitDailyEmail {
+  const rangeLabel = `${report.effectiveRange.from.slice(0, 10)} → ${report.effectiveRange.to.slice(0, 10)}`;
+  const subject = `SkillUp campaign daily — Basic + Detailed — ${reportDate} (PKT)`;
+
+  const basicLines = report.basic.map(
+    (row) =>
+      `${row.date} | ${label(row.platform)} | ${label(row.package)} | ${label(row.parameter)} | ${row.subscriptions}`,
+  );
+  const detailedPlatformLines = report.detailed.platformByParameter.map(
+    (row) =>
+      `${row.date} | ${label(row.platform)} | ${label(row.parameter)} | ${row.subscriptions}`,
+  );
+  const detailedPackageLines = report.detailed.packageByParameter.map(
+    (row) => `${row.date} | ${label(row.package)} | ${label(row.parameter)} | ${row.subscriptions}`,
+  );
+
+  const text = [
+    `SkillUp campaign daily — Basic + Detailed (${PREMIUM_REPORT_TIMEZONE})`,
+    `Send day (PKT): ${reportDate}`,
+    `Range: ${rangeLabel}`,
+    `Total Sub (wallet-link Success): ${report.totals.subscriptions}`,
+    "",
+    "Basic View — Platform | Plan ID | Parameter | Total Sub",
+    ...(basicLines.length > 0 ? basicLines : ["(no rows)"]),
+    "",
+    "Detailed view — Platform × Parameter",
+    ...(detailedPlatformLines.length > 0 ? detailedPlatformLines : ["(no rows)"]),
+    "",
+    "Detailed view — Plan × Parameter",
+    ...(detailedPackageLines.length > 0 ? detailedPackageLines : ["(no rows)"]),
+    "",
+    "Ops + Attribution Daily is sent in a separate email.",
+  ].join("\n");
+
+  const basicRowsHtml =
+    report.basic.length === 0
+      ? "<tr><td colspan='5'>(no rows)</td></tr>"
+      : report.basic
+          .map(
+            (row) =>
+              `<tr><td>${escapeHtml(row.date)}</td><td>${escapeHtml(label(row.platform))}</td><td>${escapeHtml(label(row.package))}</td><td>${escapeHtml(label(row.parameter))}</td><td>${row.subscriptions}</td></tr>`,
+          )
           .join("");
 
   const platformRowsHtml =
@@ -272,21 +359,18 @@ export function buildCampaignDailyReportEmail(
 
   const html = [
     '<div style="font-family:Arial,sans-serif;color:#0f172a;max-width:960px">',
-    `<h1 style="font-size:20px">SkillUp campaign overall daily report</h1>`,
+    `<h1 style="font-size:20px">SkillUp campaign daily — Basic + Detailed</h1>`,
     `<p>Send day (PKT): <strong>${escapeHtml(reportDate)}</strong><br/>Range: ${escapeHtml(rangeLabel)}<br/>Total Sub (wallet-link Success): <strong>${report.totals.subscriptions}</strong></p>`,
     '<h2 style="font-size:16px">Basic View</h2>',
     "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th>Date</th><th>Platform</th><th>Plan ID</th><th>Parameter</th><th>Total Sub</th></tr></thead>",
     `<tbody>${basicRowsHtml}</tbody></table>`,
-    '<h2 style="font-size:16px">Daily report (ops + attribution)</h2>',
-    "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th>Date</th><th>Landing</th><th>Paywall</th><th>HE</th><th>NON HE</th><th>JazzCash</th><th>MPIN</th><th>Success</th><th>Failure</th><th>Failure reasons</th><th>Insufficient balance</th><th>Total Sub</th></tr></thead>",
-    `<tbody>${dailyRowsHtml}</tbody></table>`,
     '<h2 style="font-size:16px">Detailed view — Platform × Parameter</h2>',
     "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%'><thead><tr><th>Date</th><th>Platform</th><th>Parameter</th><th>Total</th></tr></thead>",
     `<tbody>${platformRowsHtml}</tbody></table>`,
     '<h2 style="font-size:16px">Detailed view — Plan × Parameter</h2>',
     "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%'><thead><tr><th>Date</th><th>Plan ID</th><th>Parameter</th><th>Total</th></tr></thead>",
     `<tbody>${packageRowsHtml}</tbody></table>`,
-    "<p style='color:#64748b;font-size:12px'>Overall workbook matches admin (all traffic). Total Sub / Success = wallet-link completed at Rs. 0. TikTok paid-campaign Excel is a separate email.</p>",
+    "<p style='color:#64748b;font-size:12px'>Ops + Attribution Daily is a separate email.</p>",
     "</div>",
   ].join("");
 
@@ -294,13 +378,14 @@ export function buildCampaignDailyReportEmail(
     subject,
     text,
     html,
-    csv: buildCampaignDailyReportCsv(report),
-    workbookXml: buildCampaignDailyReportWorkbookXml(report),
+    csv: buildCampaignBasicDetailedCsv(report),
+    workbookXml: buildCampaignBasicDetailedWorkbookXml(report),
   };
 }
 
-async function alreadySentForDate(
+async function alreadySentForAction(
   pool: DatabaseClient["pool"],
+  action: string,
   reportDate: string,
 ): Promise<boolean> {
   const result = await pool.query<{ exists: boolean }>(
@@ -311,7 +396,7 @@ async function alreadySentForDate(
           and result = 'succeeded'
           and metadata->>'reportDate' = $2
      ) as exists`,
-    [CAMPAIGN_DAILY_REPORT_EMAIL_ACTION, reportDate],
+    [action, reportDate],
   );
   return Boolean(result.rows[0]?.exists);
 }
@@ -319,10 +404,13 @@ async function alreadySentForDate(
 async function recordSend(
   pool: DatabaseClient["pool"],
   input: Readonly<{
+    action: string;
     reportDate: string;
     recipient: string;
     releaseSha: string;
     subscriptions: number;
+    reason: string;
+    part: string;
   }>,
 ): Promise<void> {
   await pool.query(
@@ -334,9 +422,9 @@ async function recordSend(
        $3, $4, $5, $6::jsonb
      )`,
     [
-      CAMPAIGN_DAILY_REPORT_EMAIL_ACTION,
-      input.reportDate,
-      "Overall campaign daily report emailed at/after 06:00 Asia/Karachi",
+      input.action,
+      `${input.reportDate}:${input.part}`,
+      input.reason,
       randomUUID(),
       input.releaseSha,
       JSON.stringify({
@@ -344,6 +432,7 @@ async function recordSend(
         recipient: input.recipient,
         subscriptions: input.subscriptions,
         timezone: PREMIUM_REPORT_TIMEZONE,
+        part: input.part,
       }),
     ],
   );
@@ -366,7 +455,7 @@ export function createCampaignDailyReportEmailTask(
     mailer?: CampaignDailyReportMailer;
     now?: () => Date;
   }>,
-): () => Promise<Readonly<{ status: string; reportDate?: string }>> {
+): () => Promise<Readonly<{ status: string; reportDate?: string; parts?: string }>> {
   const now = options.now ?? (() => new Date());
   const hourPkt = options.config.CAMPAIGN_DAILY_REPORT_HOUR_PKT ?? 6;
 
@@ -385,7 +474,19 @@ export function createCampaignDailyReportEmailTask(
     }
 
     const reportDate = karachiCalendarDate(instant);
-    if (await alreadySentForDate(options.pool, reportDate)) {
+    const opsAlready =
+      (await alreadySentForAction(
+        options.pool,
+        CAMPAIGN_DAILY_OPS_ATTRIBUTION_EMAIL_ACTION,
+        reportDate,
+      )) ||
+      (await alreadySentForAction(options.pool, CAMPAIGN_DAILY_REPORT_EMAIL_ACTION, reportDate));
+    const basicAlready = await alreadySentForAction(
+      options.pool,
+      CAMPAIGN_DAILY_BASIC_DETAILED_EMAIL_ACTION,
+      reportDate,
+    );
+    if (opsAlready && basicAlready) {
       return { status: "skipped_already_sent", reportDate };
     }
 
@@ -394,7 +495,6 @@ export function createCampaignDailyReportEmailTask(
       aggregation: "daily",
     });
     const report = await loadCampaignAttributionReport(options.pool, query, instant);
-    const message = buildCampaignDailyReportEmail(report, reportDate);
     const from = options.config.EMAIL_FROM;
     if (!from) {
       throw new Error("EMAIL_FROM is required to send the campaign daily report.");
@@ -410,33 +510,78 @@ export function createCampaignDailyReportEmailTask(
           }),
       } satisfies CampaignDailyReportMailer);
 
-    await mailer.sendMail({
-      from,
-      to: recipient,
-      subject: message.subject,
-      text: message.text,
-      html: message.html,
-      attachments: [
-        {
-          filename: `skillup-campaign-overall-daily-${reportDate}.xls`,
-          content: message.workbookXml,
-          contentType: "application/vnd.ms-excel; charset=utf-8",
-        },
-        {
-          filename: `skillup-campaign-overall-daily-${reportDate}.csv`,
-          content: message.csv,
-          contentType: "text/csv; charset=utf-8",
-        },
-      ],
-    });
+    const sentParts: string[] = [];
 
-    await recordSend(options.pool, {
+    if (!opsAlready) {
+      const opsMessage = buildCampaignOpsAttributionDailyEmail(report, reportDate);
+      await mailer.sendMail({
+        from,
+        to: recipient,
+        subject: opsMessage.subject,
+        text: opsMessage.text,
+        html: opsMessage.html,
+        attachments: [
+          {
+            filename: `skillup-campaign-ops-attribution-${reportDate}.xls`,
+            content: opsMessage.workbookXml,
+            contentType: "application/vnd.ms-excel; charset=utf-8",
+          },
+          {
+            filename: `skillup-campaign-ops-attribution-${reportDate}.csv`,
+            content: opsMessage.csv,
+            contentType: "text/csv; charset=utf-8",
+          },
+        ],
+      });
+      await recordSend(options.pool, {
+        action: CAMPAIGN_DAILY_OPS_ATTRIBUTION_EMAIL_ACTION,
+        reportDate,
+        recipient,
+        releaseSha: options.config.RELEASE_SHA,
+        subscriptions: report.totals.subscriptions,
+        reason: "Campaign daily Ops + Attribution emailed at/after 06:00 Asia/Karachi",
+        part: "ops_attribution",
+      });
+      sentParts.push("ops_attribution");
+    }
+
+    if (!basicAlready) {
+      const basicMessage = buildCampaignBasicDetailedDailyEmail(report, reportDate);
+      await mailer.sendMail({
+        from,
+        to: recipient,
+        subject: basicMessage.subject,
+        text: basicMessage.text,
+        html: basicMessage.html,
+        attachments: [
+          {
+            filename: `skillup-campaign-basic-detailed-${reportDate}.xls`,
+            content: basicMessage.workbookXml,
+            contentType: "application/vnd.ms-excel; charset=utf-8",
+          },
+          {
+            filename: `skillup-campaign-basic-detailed-${reportDate}.csv`,
+            content: basicMessage.csv,
+            contentType: "text/csv; charset=utf-8",
+          },
+        ],
+      });
+      await recordSend(options.pool, {
+        action: CAMPAIGN_DAILY_BASIC_DETAILED_EMAIL_ACTION,
+        reportDate,
+        recipient,
+        releaseSha: options.config.RELEASE_SHA,
+        subscriptions: report.totals.subscriptions,
+        reason: "Campaign daily Basic + Detailed emailed at/after 06:00 Asia/Karachi",
+        part: "basic_detailed",
+      });
+      sentParts.push("basic_detailed");
+    }
+
+    return {
+      status: sentParts.length > 0 ? "sent" : "skipped_already_sent",
       reportDate,
-      recipient,
-      releaseSha: options.config.RELEASE_SHA,
-      subscriptions: report.totals.subscriptions,
-    });
-
-    return { status: "sent", reportDate };
+      parts: sentParts.join(","),
+    };
   };
 }
