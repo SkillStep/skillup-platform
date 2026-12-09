@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 10
     environment: ${{ inputs.target_environment }}
     steps:
-      - name: Tail recent errors from web+api
+      - name: Apply missing wallet-link failure columns then dump logs
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
@@ -60,12 +60,66 @@ jobs:
             "SINCE_MINUTES=$(printf '%q' "$SINCE_MINUTES") PHONE_LOCAL=$(printf '%q' "$PHONE_LOCAL") TARGET_ENV=$(printf '%q' "$TARGET_ENV") bash -s" <<'REMOTE'
           set -euo pipefail
           echo "target=${TARGET_ENV} since=${SINCE_MINUTES}m phone=${PHONE_LOCAL}"
-          docker ps --format 'table {{.Names}}\t{{.Status}}' | grep -E 'skillup|NAMES' || docker ps --format 'table {{.Names}}\t{{.Status}}' | head -n 40
+          cd /opt/skillup
+          set -a
+          # shellcheck disable=SC1091
+          source .env
+          set +a
 
+          export PGUSER="${POSTGRES_USER:-skillup_staging}"
+          export PGDATABASE="${POSTGRES_DB:-skillup_staging}"
+          export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}"
+          PG_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E 'skillup-postgres' | head -n1)"
           WEB_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-web' | head -n1 || true)"
           API_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-api' | head -n1 || true)"
-          echo "web=$WEB_CTN api=$API_CTN"
+          echo "web=$WEB_CTN api=$API_CTN pg=$PG_CONTAINER"
           test -n "$API_CTN"
+          test -n "$PG_CONTAINER"
+
+          psql_q() {
+            docker exec -e PGPASSWORD -i "$PG_CONTAINER" \
+              psql -U "$PGUSER" -d "$PGDATABASE" -X -v ON_ERROR_STOP=1 -P pager=off "$@" </dev/null
+          }
+
+          echo "=== columns before ==="
+          psql_q -c "SELECT column_name FROM information_schema.columns
+            WHERE table_name = 'jazzcash_wallet_link_intents'
+              AND column_name IN ('failure_code', 'failure_message')
+            ORDER BY 1;"
+
+          echo "=== apply 0036 failure columns (idempotent) ==="
+          psql_q <<'SQL'
+          alter table jazzcash_wallet_link_intents
+            add column if not exists failure_code text;
+          alter table jazzcash_wallet_link_intents
+            add column if not exists failure_message text;
+          alter table jazzcash_wallet_link_intents
+            drop constraint if exists jazzcash_wallet_link_intents_failure_code_length;
+          alter table jazzcash_wallet_link_intents
+            add constraint jazzcash_wallet_link_intents_failure_code_length
+            check (failure_code is null or char_length(failure_code) between 1 and 80);
+          alter table jazzcash_wallet_link_intents
+            drop constraint if exists jazzcash_wallet_link_intents_failure_message_length;
+          alter table jazzcash_wallet_link_intents
+            add constraint jazzcash_wallet_link_intents_failure_message_length
+            check (failure_message is null or char_length(failure_message) between 1 and 240);
+          SQL
+
+          echo "=== columns after ==="
+          psql_q -c "SELECT column_name, data_type FROM information_schema.columns
+            WHERE table_name = 'jazzcash_wallet_link_intents'
+              AND column_name IN ('failure_code', 'failure_message')
+            ORDER BY 1;"
+
+          echo "=== smoke failure reason query ==="
+          psql_q -c "SELECT coalesce(nullif(trim(failure_message), ''), nullif(trim(failure_code), ''), 'wallet_link_failed') AS reason, count(*)
+            FROM jazzcash_wallet_link_intents WHERE status = 'failed' GROUP BY 1 ORDER BY 2 DESC LIMIT 10;"
+
+          echo "=== packaged 0036 in api image ==="
+          docker exec "$API_CTN" sh -lc 'ls -la node_modules/@skillup/database/drizzle/0036_wallet_link_intent_failure.sql 2>/dev/null || ls -la /app/node_modules/@skillup/database/drizzle/0036_wallet_link_intent_failure.sql 2>/dev/null || echo MISSING_0036_SQL'
+
+          echo "=== drizzle migrations tail ==="
+          psql_q -c "SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY created_at DESC LIMIT 10;" || true
 
           digits="$(printf '%s' "${PHONE_LOCAL:-}" | tr -cd '0-9')"
           last10=""
@@ -75,21 +129,13 @@ jobs:
             e164="+92${last10}"
           fi
 
-          FILTER='error|Error|ERROR|exception|Exception|stack|ECONN|ENOTFOUND|timeout|500|unexpected|jazzcash|JazzCash|link/start|otp|auth|challenge|wallet|payment|campaign|premium|tiktok|TikTok|events.api|03125434745|3125434745'
+          FILTER='error|Error|ERROR|exception|Exception|stack|ECONN|ENOTFOUND|timeout|500|unexpected|jazzcash|JazzCash|link/start|otp|auth|challenge|wallet|payment|campaign|premium|tiktok|TikTok|events.api|03125434745|3125434745|42703|errorMissingColumn'
           if [ -n "$digits" ]; then
             FILTER="${FILTER}|${digits}|${last10}|${e164}"
           fi
 
           echo "=== api logs (filtered) ==="
-          docker logs --since "${SINCE_MINUTES}m" "$API_CTN" 2>&1 | grep -E "$FILTER" | tail -n 200 || true
-
-          echo "=== api logs (last 80 raw) ==="
-          docker logs --tail 80 "$API_CTN" 2>&1 || true
-
-          if [ -n "$WEB_CTN" ]; then
-            echo "=== web logs (filtered) ==="
-            docker logs --since "${SINCE_MINUTES}m" "$WEB_CTN" 2>&1 | grep -E "$FILTER" | tail -n 120 || true
-          fi
+          docker logs --since "${SINCE_MINUTES}m" "$API_CTN" 2>&1 | grep -E "$FILTER" | tail -n 80 || true
 
           echo "=== DONE ==="
           REMOTE
