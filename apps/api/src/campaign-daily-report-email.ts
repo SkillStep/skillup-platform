@@ -3,10 +3,6 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseClient } from "@skillup/database";
 import type { Transporter } from "nodemailer";
 import { buildCampaignDailyReportWorkbookXml } from "./campaign-daily-report-workbook.js";
-import {
-  buildTikTokClientDailyReportCsv,
-  buildTikTokClientDailyReportWorkbookXml,
-} from "./campaign-tiktok-client-daily-report.js";
 import type { ApiConfig } from "./config.js";
 import { createSmtpTransport } from "./email-delivery.js";
 import {
@@ -15,6 +11,7 @@ import {
 } from "./premium-campaign-attribution-report.js";
 import { PREMIUM_REPORT_TIMEZONE, PremiumReportQuerySchema } from "./premium-reporting-contract.js";
 
+/** Overall (admin) daily report email — separate from TikTok client daily email. */
 export const CAMPAIGN_DAILY_REPORT_EMAIL_ACTION = "campaign.daily_report_email";
 const DEFAULT_RECIPIENTS = [
   "m.abdullah73111@gmail.com",
@@ -174,6 +171,7 @@ export function buildCampaignDailyReportCsv(report: CampaignAttributionReport): 
   return `${lines.join("\n")}\n`;
 }
 
+/** Overall admin report email (all traffic). TikTok client report is a separate email. */
 export function buildCampaignDailyReportEmail(
   report: CampaignAttributionReport,
   reportDate: string,
@@ -183,19 +181,21 @@ export function buildCampaignDailyReportEmail(
   html: string;
   csv: string;
   workbookXml: string;
-  tiktokClientCsv: string;
-  tiktokClientWorkbookXml: string;
 }> {
   const rangeLabel = `${report.effectiveRange.from.slice(0, 10)} → ${report.effectiveRange.to.slice(0, 10)}`;
-  const subject = `SkillUp campaign daily report — ${reportDate} (PKT)`;
+  const subject = `SkillUp campaign overall daily report — ${reportDate} (PKT)`;
+
+  const basicLines = report.basic.map(
+    (row) =>
+      `${row.date} | ${label(row.platform)} | ${label(row.package)} | ${label(row.parameter)} | ${row.subscriptions}`,
+  );
 
   const dailyLines = report.daily.map((row) => {
     const platforms = Object.entries(row.byPlatform)
       .map(([key, count]) => `${label(key)}=${count}`)
       .join(", ");
-    return `${row.date}: landing=${row.ops.landingTraffic} paywall=${row.ops.paywallTraffic} HE=${row.ops.heTraffic} NONHE=${row.ops.nonHeTraffic} untagged=${row.ops.untaggedNetworkTraffic} jazzcash=${row.ops.jazzcashPaywallTraffic} mpin=${row.ops.mpinCount} success(wallet-link)=${row.ops.successCount} fail(wallet-link)=${row.ops.failureCount} insufficient_balance=${row.ops.insufficientBalanceCount} | subs=${row.subscriptions} | platforms: ${platforms || "—"}`;
+    return `${row.date}: landing=${row.ops.landingTraffic} paywall=${row.ops.paywallTraffic} HE=${row.ops.heTraffic} NONHE=${row.ops.nonHeTraffic} untagged=${row.ops.untaggedNetworkTraffic} jazzcash=${row.ops.jazzcashPaywallTraffic} mpin=${row.ops.mpinCount} success(wallet-link)=${row.ops.successCount} fail(wallet-link)=${row.ops.failureCount} insufficient_balance=${row.ops.insufficientBalanceCount} | Total Sub=${row.subscriptions} | platforms: ${platforms || "—"}`;
   });
-  const tiktokPaidOps = report.daily.map((row) => row.tiktokPaidOps);
 
   const detailedPlatformLines = report.detailed.platformByParameter.map(
     (row) =>
@@ -206,12 +206,15 @@ export function buildCampaignDailyReportEmail(
   );
 
   const text = [
-    `SkillUp campaign daily detailed report (${PREMIUM_REPORT_TIMEZONE})`,
+    `SkillUp campaign overall daily report (${PREMIUM_REPORT_TIMEZONE})`,
     `Send day (PKT): ${reportDate}`,
     `Range: ${rangeLabel}`,
-    `Total subscriptions: ${report.totals.subscriptions}`,
+    `Total Sub (wallet-link Success): ${report.totals.subscriptions}`,
     "",
-    "Daily report (ops + attribution)",
+    "Basic View — Platform | Plan ID | Parameter | Total Sub",
+    ...(basicLines.length > 0 ? basicLines : ["(no rows)"]),
+    "",
+    "Daily report (ops + attribution, all traffic)",
     ...(dailyLines.length > 0 ? dailyLines : ["(no rows)"]),
     "",
     "Detailed view — Platform × Parameter",
@@ -220,9 +223,19 @@ export function buildCampaignDailyReportEmail(
     "Detailed view — Plan × Parameter",
     ...(detailedPackageLines.length > 0 ? detailedPackageLines : ["(no rows)"]),
     "",
-    "Attachments: admin Daily report (.xls + .csv) and TikTok paid-campaign client Daily (.xls + .csv; ttclid only).",
-    "Success = successful JazzCash wallet link (Rs. 0). Insufficient balance is payment failure, not wallet-link failure.",
+    "Attachment: overall admin workbook (.xls + .csv). TikTok paid-campaign report is sent as a separate email.",
+    "Total Sub / Success = successful JazzCash wallet link (Rs. 0). Insufficient balance is payment failure, not wallet-link failure.",
   ].join("\n");
+
+  const basicRowsHtml =
+    report.basic.length === 0
+      ? "<tr><td colspan='5'>(no rows)</td></tr>"
+      : report.basic
+          .map(
+            (row) =>
+              `<tr><td>${escapeHtml(row.date)}</td><td>${escapeHtml(label(row.platform))}</td><td>${escapeHtml(label(row.package))}</td><td>${escapeHtml(label(row.parameter))}</td><td>${row.subscriptions}</td></tr>`,
+          )
+          .join("");
 
   const dailyRowsHtml =
     report.daily.length === 0
@@ -259,8 +272,11 @@ export function buildCampaignDailyReportEmail(
 
   const html = [
     '<div style="font-family:Arial,sans-serif;color:#0f172a;max-width:960px">',
-    `<h1 style="font-size:20px">SkillUp campaign daily report</h1>`,
-    `<p>Send day (PKT): <strong>${escapeHtml(reportDate)}</strong><br/>Range: ${escapeHtml(rangeLabel)}<br/>Total subscriptions: <strong>${report.totals.subscriptions}</strong></p>`,
+    `<h1 style="font-size:20px">SkillUp campaign overall daily report</h1>`,
+    `<p>Send day (PKT): <strong>${escapeHtml(reportDate)}</strong><br/>Range: ${escapeHtml(rangeLabel)}<br/>Total Sub (wallet-link Success): <strong>${report.totals.subscriptions}</strong></p>`,
+    '<h2 style="font-size:16px">Basic View</h2>',
+    "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th>Date</th><th>Platform</th><th>Plan ID</th><th>Parameter</th><th>Total Sub</th></tr></thead>",
+    `<tbody>${basicRowsHtml}</tbody></table>`,
     '<h2 style="font-size:16px">Daily report (ops + attribution)</h2>',
     "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th>Date</th><th>Landing</th><th>Paywall</th><th>HE</th><th>NON HE</th><th>JazzCash</th><th>MPIN</th><th>Success</th><th>Failure</th><th>Failure reasons</th><th>Insufficient balance</th><th>Total Sub</th></tr></thead>",
     `<tbody>${dailyRowsHtml}</tbody></table>`,
@@ -270,7 +286,7 @@ export function buildCampaignDailyReportEmail(
     '<h2 style="font-size:16px">Detailed view — Plan × Parameter</h2>',
     "<table border='1' cellpadding='6' cellspacing='0' style='border-collapse:collapse;width:100%'><thead><tr><th>Date</th><th>Plan ID</th><th>Parameter</th><th>Total</th></tr></thead>",
     `<tbody>${packageRowsHtml}</tbody></table>`,
-    "<p style='color:#64748b;font-size:12px'>Admin Excel matches Campaign Daily (all traffic). TikTok client Excel includes only visits with <code>ttclid</code>. Success = wallet-link completed; insufficient balance is separate.</p>",
+    "<p style='color:#64748b;font-size:12px'>Overall workbook matches admin (all traffic). Total Sub / Success = wallet-link completed at Rs. 0. TikTok paid-campaign Excel is a separate email.</p>",
     "</div>",
   ].join("");
 
@@ -280,8 +296,6 @@ export function buildCampaignDailyReportEmail(
     html,
     csv: buildCampaignDailyReportCsv(report),
     workbookXml: buildCampaignDailyReportWorkbookXml(report),
-    tiktokClientCsv: buildTikTokClientDailyReportCsv(tiktokPaidOps),
-    tiktokClientWorkbookXml: buildTikTokClientDailyReportWorkbookXml(tiktokPaidOps),
   };
 }
 
@@ -322,7 +336,7 @@ async function recordSend(
     [
       CAMPAIGN_DAILY_REPORT_EMAIL_ACTION,
       input.reportDate,
-      "Daily campaign detailed report emailed at/after 06:00 Asia/Karachi",
+      "Overall campaign daily report emailed at/after 06:00 Asia/Karachi",
       randomUUID(),
       input.releaseSha,
       JSON.stringify({
@@ -404,23 +418,13 @@ export function createCampaignDailyReportEmailTask(
       html: message.html,
       attachments: [
         {
-          filename: `skillup-campaign-daily-${reportDate}.xls`,
+          filename: `skillup-campaign-overall-daily-${reportDate}.xls`,
           content: message.workbookXml,
           contentType: "application/vnd.ms-excel; charset=utf-8",
         },
         {
-          filename: `skillup-campaign-daily-${reportDate}.csv`,
+          filename: `skillup-campaign-overall-daily-${reportDate}.csv`,
           content: message.csv,
-          contentType: "text/csv; charset=utf-8",
-        },
-        {
-          filename: `skillup-tiktok-client-daily-${reportDate}.xls`,
-          content: message.tiktokClientWorkbookXml,
-          contentType: "application/vnd.ms-excel; charset=utf-8",
-        },
-        {
-          filename: `skillup-tiktok-client-daily-${reportDate}.csv`,
-          content: message.tiktokClientCsv,
           contentType: "text/csv; charset=utf-8",
         },
       ],

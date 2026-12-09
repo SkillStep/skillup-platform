@@ -476,8 +476,8 @@ function CampaignDailyAndDetailedReports({
         <p className={styles["campaignStructureHint"]}>
           Daily report (merged): Date → Ops logs (landing / HE / JazzCash / MPIN / wallet-link
           success-failure / insufficient balance) → Subs (Platform / Plan IDs / Parameter). Success
-          = JazzCash wallet link at Rs. 0. Total Subs in range: {campaign.totals.subscriptions} —{" "}
-          {rangeLabel} — {campaign.timezone}
+          = JazzCash wallet link at Rs. 0. Total Sub (wallet-link Success) in range:{" "}
+          {campaign.totals.subscriptions} — {rangeLabel} — {campaign.timezone}
         </p>
         <div className={styles["campaignReport"]}>
           <h2 className={styles["campaignBanner"]} id="campaign-daily-report">
@@ -1347,12 +1347,12 @@ export function PremiumWorkspace() {
               </button>
             </div>
             <p className={styles["hint"]}>
-              Official Subs count comes from succeeded payment orders with stored attribution. Ops
-              Success = JazzCash wallet link (Rs. 0); insufficient balance is tracked separately.
+              Total Sub / Basic / Detailed count successful JazzCash wallet links at Rs. 0 (not
+              payment debit). Ops Success uses the same rule; insufficient balance is separate.
               TikTok client daily includes only visits with <code>ttclid</code> (paid ad clicks).
               GA4 and ad pixels are not used here. Platform / package / parameter come from checkout
               UTM (empty → “— (no UTM)”). Rows flagged <code>omitFromCampaignReport</code> are
-              excluded. Prefer omit over deleting payments. Landing URL examples:{" "}
+              excluded. Prefer omit over deleting rows. Landing URL examples:{" "}
               <code>docs/product/PREMIUM_CAMPAIGN_LANDING_URLS.md</code>.
             </p>
             <div className={styles["kpiGrid"]}>
@@ -1367,8 +1367,8 @@ export function PremiumWorkspace() {
             <section aria-labelledby="campaign-hygiene">
               <h2 id="campaign-hygiene">Campaign report hygiene</h2>
               <p className={styles["hint"]}>
-                Hide staging/test succeeded payments from Daily / Basic / Detailed without deleting
-                billing history. Uses the selected date range when match filters are set.
+                Hide staging/test traffic from Daily / Basic / Detailed without deleting billing
+                history. Uses the selected date range when match filters are set.
               </p>
               <form
                 className={styles["panelForm"]}

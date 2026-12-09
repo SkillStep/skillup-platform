@@ -41,7 +41,7 @@ const ApiConfigSchema = z
     SMTP_USERNAME: z.string().min(1).optional(),
     SMTP_PASSWORD: z.string().min(1).optional(),
     /**
-     * Recipient(s) for the Asia/Karachi 06:00 campaign daily report + Logs emails.
+     * Recipient(s) for the Asia/Karachi 06:00 overall campaign daily report + Logs emails.
      * Accepts one email or a comma-separated list.
      */
     CAMPAIGN_DAILY_REPORT_TO: z
@@ -58,6 +58,25 @@ const ApiConfigSchema = z
             .every((part) => z.string().email().safeParse(part).success);
         },
         { message: "CAMPAIGN_DAILY_REPORT_TO must be one email or a comma-separated email list." },
+      ),
+    /**
+     * Recipient(s) for the separate TikTok paid-campaign daily Excel email (ttclid only).
+     * Defaults to Fatima + Moiz on staging/production when unset.
+     */
+    CAMPAIGN_TIKTOK_REPORT_TO: z
+      .string()
+      .trim()
+      .optional()
+      .refine(
+        (value) => {
+          if (!value) return true;
+          return value
+            .split(",")
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .every((part) => z.string().email().safeParse(part).success);
+        },
+        { message: "CAMPAIGN_TIKTOK_REPORT_TO must be one email or a comma-separated email list." },
       ),
     /** Local hour in Asia/Karachi at/after which the campaign daily report may send once per day. */
     CAMPAIGN_DAILY_REPORT_HOUR_PKT: z.coerce.number().int().min(0).max(23).default(6),
@@ -407,6 +426,7 @@ type OptionalInjectedConfig =
   | "SMS_PROVIDER"
   | "SMS_REQUEST_TIMEOUT_SECONDS"
   | "CAMPAIGN_DAILY_REPORT_TO"
+  | "CAMPAIGN_TIKTOK_REPORT_TO"
   | "CAMPAIGN_DAILY_REPORT_HOUR_PKT"
   | "FEATURE_PAYMENT_SERVICE_ENABLED"
   | "FEATURE_PAYMENT_FAILURE_ACCESS_RESTRICTION"
@@ -445,6 +465,7 @@ export type ApiConfig = Omit<ParsedApiConfig, OptionalInjectedConfig> &
     SMS_PROVIDER?: "disabled" | "twilio";
     SMS_REQUEST_TIMEOUT_SECONDS?: number;
     CAMPAIGN_DAILY_REPORT_TO?: string | undefined;
+    CAMPAIGN_TIKTOK_REPORT_TO?: string | undefined;
     CAMPAIGN_DAILY_REPORT_HOUR_PKT?: number;
     FEATURE_PAYMENT_SERVICE_ENABLED?: boolean;
     FEATURE_PAYMENT_FAILURE_ACCESS_RESTRICTION?: boolean;

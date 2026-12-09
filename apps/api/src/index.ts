@@ -9,25 +9,26 @@ import { buildApi } from "./app.js";
 import { createAuthService } from "./auth.js";
 import { createCampaignDailyLogsEmailTask } from "./campaign-daily-logs-email.js";
 import { createCampaignDailyReportEmailTask } from "./campaign-daily-report-email.js";
+import { createCampaignTikTokDailyReportEmailTask } from "./campaign-tiktok-daily-report-email.js";
 import { createCapabilityService } from "./capabilities.js";
 import { createCertificateService, registerCertificateRoutes } from "./certificates.js";
 import { createCommercialService } from "./commercial.js";
-import {
-  createPublishedCourseCatalogService,
-  registerPublishedCourseCatalogRoutes,
-} from "./course-catalog.js";
 import { createCommercialAutomationService } from "./commercial-automation.js";
 import { isJazzCashV11CheckoutEnabled, readApiConfig } from "./config.js";
 import {
   createContentOperationsService,
   registerContentOperationsRoutes,
 } from "./content-operations.js";
+import {
+  createPublishedCourseCatalogService,
+  registerPublishedCourseCatalogRoutes,
+} from "./course-catalog.js";
 import { createConfiguredAuthCodeDelivery } from "./email-delivery.js";
 import { createExternalBillingService, registerExternalBillingRoutes } from "./external-billing.js";
 import { createExternalPaymentClient } from "./external-payment-client.js";
-import { postJazzCashIpn } from "./jazzcash-ipn-forward.js";
 import { createGameplayService } from "./gameplay.js";
 import { resolveJazzCashCpsClient } from "./jazzcash-cps.js";
+import { postJazzCashIpn } from "./jazzcash-ipn-forward.js";
 import { createJazzCashV11BillingService } from "./jazzcash-v11-billing.js";
 import { createMaintenanceRunner } from "./maintenance.js";
 import {
@@ -246,6 +247,13 @@ const maintenance = createMaintenanceRunner({
     {
       name: "campaign-daily-report-email",
       run: createCampaignDailyReportEmailTask({
+        pool: database.pool,
+        config,
+      }),
+    },
+    {
+      name: "campaign-tiktok-daily-report-email",
+      run: createCampaignTikTokDailyReportEmailTask({
         pool: database.pool,
         config,
       }),

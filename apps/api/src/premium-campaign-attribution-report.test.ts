@@ -14,7 +14,7 @@ describe("campaign attribution report", () => {
     aggregation: "daily",
   });
 
-  it("builds Basic, Detailed and Daily views from succeeded payment facts", () => {
+  it("builds Basic, Detailed and Daily views from wallet-link Success facts", () => {
     const report = buildCampaignAttributionReport(
       [
         {
