@@ -69,7 +69,9 @@ jobs:
 
           apply_js="/tmp/skillup-apply-wallet-link-failure.mjs"
           cat > "$apply_js" <<'NODE'
-          import pg from "pg";
+          import { createRequire } from "node:module";
+          const require = createRequire("/app/package.json");
+          const pg = require("pg");
 
           const url = process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.SKILLUP_DATABASE_URL;
           if (!url) {
@@ -138,7 +140,8 @@ jobs:
 
           echo "=== apply 0036 via API container pg ==="
           docker cp "$apply_js" "$API_CTN":/tmp/skillup-apply-wallet-link-failure.mjs
-          docker exec "$API_CTN" node /tmp/skillup-apply-wallet-link-failure.mjs
+          docker exec -w /app -e NODE_PATH=/app/node_modules "$API_CTN" \
+            node /tmp/skillup-apply-wallet-link-failure.mjs
 
           echo "=== packaged 0036 in api image ==="
           docker exec "$API_CTN" sh -lc 'ls -la node_modules/@skillup/database/drizzle/0036_wallet_link_intent_failure.sql 2>/dev/null || ls -la /app/node_modules/@skillup/database/drizzle/0036_wallet_link_intent_failure.sql 2>/dev/null || echo MISSING_0036_SQL'
