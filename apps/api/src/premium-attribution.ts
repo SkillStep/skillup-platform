@@ -68,14 +68,18 @@ function clip(value: string, max: number): string {
 export function isTikTokPreviewClickId(ttclid: string): boolean {
   const value = ttclid.trim();
   if (!value) return false;
-  return /preview/i.test(value) || /^E\.C\.P\.Preview/i.test(value) || /^E_C_P_Preview/i.test(value);
+  return (
+    /preview/i.test(value) || /^E\.C\.P\.Preview/i.test(value) || /^E_C_P_Preview/i.test(value)
+  );
 }
 
 /**
  * Recover `ttclid` from a landing URL / landingPath query string.
  * Used for historical rows where ttclid was present on the URL but not copied into attribution.ttclid.
  */
-export function extractTtclidFromLandingPath(landingPath: string | undefined | null): string | undefined {
+export function extractTtclidFromLandingPath(
+  landingPath: string | undefined | null,
+): string | undefined {
   if (!landingPath || typeof landingPath !== "string") return undefined;
   const match = /(?:^|[?&#])ttclid=([^&#]*)/i.exec(landingPath);
   if (!match?.[1]) return undefined;

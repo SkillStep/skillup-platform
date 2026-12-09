@@ -57,8 +57,7 @@ describe("sanitizePremiumAttribution", () => {
     ).toBe("E.C.P.Ct8B_paid_click_id");
     expect(
       sanitizePremiumAttribution({
-        landingPath:
-          "/landing2?utm=T&ttclid=E.C.P.Preview_B9gMD4PQh67VaS8eNexLH7CRFRqi0TXc9FzZdxs",
+        landingPath: "/landing2?utm=T&ttclid=E.C.P.Preview_B9gMD4PQh67VaS8eNexLH7CRFRqi0TXc9FzZdxs",
       }).ttclid,
     ).toBeUndefined();
   });
