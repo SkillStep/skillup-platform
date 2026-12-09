@@ -1,0 +1,75 @@
+name: Temporary Export Subscription Report Dec4
+
+# READ-ONLY: dump campaign subscription (wallet-link Total Sub) rows from Dec 4.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    name: Export subscription basic rows (prod host)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: staging
+    steps:
+      - name: SSH query
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST="$(printf '%s' "${STAGING_HOST:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          USER="$(printf '%s' "${STAGING_SSH_USER:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          [[ "$USER" == *"@"* ]] && USER="${USER%%@*}"
+          key="$RUNNER_TEMP/k"; kh="$RUNNER_TEMP/kh"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key"; chmod 600 "$key"
+          ssh-keyscan -H -T 10 "$HOST" > "$kh"; chmod 600 "$kh"
+          ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=15 -o "UserKnownHostsFile=$kh" -o StrictHostKeyChecking=yes \
+            "${USER}@${HOST}" bash -s <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          API_CTN=skillup-api-staging-container
+          DATABASE_URL="$(docker exec "$API_CTN" printenv DATABASE_URL)"
+          echo "HEALTH=$(curl -fsS --max-time 5 http://127.0.0.1:3020/api/health)"
+          docker run --rm --network container:"$API_CTN" postgres:16-alpine \
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -A -F$'\t' -c "
+          -- Subscription report SoT: completed JazzCash wallet link (Rs. 0), not payment debit.
+          select
+            to_char(date_trunc('day', coalesce(i.updated_at, i.created_at) at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as date,
+            coalesce(nullif(i.attribution->>'platform',''), nullif(i.attribution->>'utm_source',''), nullif(i.attribution->>'utm',''), '— (no UTM)') as platform,
+            coalesce(nullif(i.attribution->>'package',''), '—') as plan_id,
+            coalesce(nullif(i.attribution->>'parameter',''), '—') as parameter,
+            count(*)::int as total_sub,
+            count(*) filter (
+              where nullif(trim(coalesce(
+                i.attribution->>'ttclid',
+                substring(coalesce(i.attribution->>'landingPath','') from '(?i)(?:^|[?&#])ttclid=([^&#]*)')
+              )), '') is not null
+              and coalesce(i.attribution->>'landingPath', i.attribution->>'ttclid', '') !~* 'preview'
+            )::int as total_sub_ttclid
+          from jazzcash_wallet_link_intents i
+          where coalesce(i.updated_at, i.created_at) >= timestamptz '2026-12-03 19:00:00+00'
+            and coalesce(i.updated_at, i.created_at) < (date_trunc('day', now() at time zone 'Asia/Karachi') + interval '1 day') at time zone 'Asia/Karachi'
+            and i.status = 'completed'
+            and coalesce((i.attribution->>'omitFromCampaignReport')::boolean, false) is not true
+          group by 1, 2, 3, 4
+          order by 1, 2, 3, 4;
+          "
+          echo "==== DAILY TOTALS ===="
+          docker run --rm --network container:"$API_CTN" postgres:16-alpine \
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -c "
+          select
+            to_char(date_trunc('day', coalesce(updated_at, created_at) at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as date,
+            count(*) as total_sub
+          from jazzcash_wallet_link_intents
+          where coalesce(updated_at, created_at) >= timestamptz '2026-12-03 19:00:00+00'
+            and status = 'completed'
+            and coalesce((attribution->>'omitFromCampaignReport')::boolean, false) is not true
+          group by 1
+          order by 1;
+          "
+          REMOTE
