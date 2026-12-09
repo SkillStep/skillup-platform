@@ -43,7 +43,7 @@ const sampleTikTokOps = {
 };
 
 const sampleReport: CampaignAttributionReport = {
-  reportSchemaVersion: "premium-campaign-attribution.v3",
+  reportSchemaVersion: "premium-campaign-attribution.v4",
   timezone: "Asia/Karachi",
   effectiveRange: {
     from: "2026-10-13T19:00:00.000Z",
@@ -151,27 +151,30 @@ describe("campaign daily report schedule (Asia/Karachi)", () => {
 });
 
 describe("campaign daily report email content", () => {
-  it("builds subject, tables, CSV and Excel for merged Daily + Detailed views", () => {
+  it("builds overall email with Basic + Detailed; no TikTok client attachment payload", () => {
     const message = buildCampaignDailyReportEmail(sampleReport, "2026-10-15");
+    expect(message.subject).toContain("overall");
     expect(message.subject).toContain("2026-10-15");
+    expect(message.text).toContain("Basic View — Platform | Plan ID | Parameter | Total Sub");
     expect(message.text).toContain("Detailed view — Platform × Parameter");
     expect(message.text).toContain("T | 20percentoff | 2");
     expect(message.text).toContain("landing=40");
     expect(message.text).toContain("success(wallet-link)=3");
     expect(message.text).toContain("insufficient_balance=4");
+    expect(message.text).toContain("separate email");
+    expect(message.html).toContain("Basic View");
     expect(message.html).toContain("Daily report (ops + attribution)");
     expect(message.html).toContain("<th>Landing</th>");
     expect(message.html).toContain("<th>Insufficient balance</th>");
     expect(message.csv).toContain("landing_traffic");
     expect(message.csv).toContain("insufficient_balance_count");
     expect(message.csv).toContain("2026-10-14,40,38,25,10,5,18,12,3,2");
+    expect(message.workbookXml).toContain("Basic View");
     expect(message.workbookXml).toContain("Daily report");
     expect(message.workbookXml).toContain("Traffic on landing page");
     expect(message.workbookXml).toContain("Insufficient balance");
     expect(message.workbookXml).toContain("TikTok");
-    expect(message.tiktokClientWorkbookXml).toContain("TikTok Daily");
-    expect(message.tiktokClientWorkbookXml).toContain("Traffic on Landing Page");
-    expect(message.tiktokClientCsv).toContain("22,15,5,10,8,2,1");
+    expect(message).not.toHaveProperty("tiktokClientCsv");
   });
 });
 

@@ -113,6 +113,15 @@ export function buildCampaignDailyReportWorkbookXml(report: CampaignAttributionR
     ];
   });
 
+  const basicHeaders = ["Date", "Platform", "Plan ID", "Parameter", "Total Sub"];
+  const basicRows = report.basic.map((row) => [
+    row.date,
+    platformLabel(row.platform),
+    row.package,
+    row.parameter,
+    row.subscriptions,
+  ]);
+
   const detailedHeaders = ["Date", "Platform", "Parameter", "Total"];
   const detailedRows = report.detailed.platformByParameter.map((row) => [
     row.date,
@@ -130,6 +139,7 @@ export function buildCampaignDailyReportWorkbookXml(report: CampaignAttributionR
   ]);
 
   const sheets = [
+    { name: "Basic View", xml: sheetRowsXml(basicHeaders, basicRows) },
     { name: "Daily report", xml: sheetRowsXml(dailyHeaders, dailyRows) },
     { name: "Detailed Platform", xml: sheetRowsXml(detailedHeaders, detailedRows) },
     { name: "Plan x Parameter", xml: sheetRowsXml(planHeaders, planRows) },
