@@ -6,7 +6,6 @@ import {
   downloadCampaignAttributionSpreadsheet,
   downloadTikTokClientDailySpreadsheet,
 } from "./campaign-attribution-xlsx";
-import { EMPTY_OPS, OPS_COLUMN_LABELS, opsValues } from "./campaign-daily-report-model";
 import {
   buildCampaignDetailedPivotTables,
   dailyReportPlatformLabel,
@@ -462,22 +461,21 @@ function CampaignDailyAndDetailedReports({
   const hasPlatforms = dims.platforms.length > 0;
   const hasPackages = dims.packages.length > 0;
   const hasParameters = dims.parameters.length > 0;
-  const opsColSpan = OPS_COLUMN_LABELS.length;
   const platformHeaderCols = platformKeys.length + 1;
   const packageHeaderCols = packageKeys.length;
   const parameterHeaderCols = parameterKeys.length;
   const attributionColSpan = platformHeaderCols + packageHeaderCols + parameterHeaderCols;
-  const totalColSpan = 1 + opsColSpan + attributionColSpan;
+  const totalColSpan = 1 + attributionColSpan;
   const rangeLabel = `${campaign.effectiveRange.from.slice(0, 10)} to ${campaign.effectiveRange.to.slice(0, 10)}`;
 
   return (
     <>
       <section aria-labelledby="campaign-daily-report">
         <p className={styles["campaignStructureHint"]}>
-          Daily report (merged): Date → Ops logs (landing / HE / JazzCash / MPIN / wallet-link
-          success-failure / insufficient balance) → Subs (Platform / Plan IDs / Parameter). Success
-          = JazzCash wallet link at Rs. 0. Total Sub (wallet-link Success) in range:{" "}
-          {campaign.totals.subscriptions} — {rangeLabel} — {campaign.timezone}
+          Admin Daily / Basic attribution: Date → Platform / Plan IDs / Parameter → Total Sub
+          (wallet-link Success at Rs. 0). Ops funnel logs (landing, HE, JazzCash, MPIN, Success,
+          Failure, IB) are email-only. Total Sub in range: {campaign.totals.subscriptions} —{" "}
+          {rangeLabel} — {campaign.timezone}
         </p>
         <div className={styles["campaignReport"]}>
           <h2 className={styles["campaignBanner"]} id="campaign-daily-report">
@@ -487,20 +485,12 @@ function CampaignDailyAndDetailedReports({
             <table className={styles["campaignTable"]}>
               <thead>
                 <tr>
-                  <th rowSpan={3}>Date</th>
-                  <th colSpan={opsColSpan}>Ops logs</th>
-                  <th colSpan={attributionColSpan}>Subs</th>
-                </tr>
-                <tr>
-                  <th colSpan={opsColSpan}>Landing / HE / JazzCash / outcomes</th>
+                  <th rowSpan={2}>Date</th>
                   <th colSpan={platformHeaderCols}>Platform</th>
                   <th colSpan={packageHeaderCols}>Plan IDs</th>
                   <th colSpan={parameterHeaderCols}>Parameter/UTM</th>
                 </tr>
                 <tr>
-                  {OPS_COLUMN_LABELS.map((label) => (
-                    <th key={`ops-h-${label}`}>{label}</th>
-                  ))}
                   {platformKeys.map((platform) => (
                     <th key={`p-${platform}`}>{dailyReportPlatformLabel(platform)}</th>
                   ))}
@@ -519,33 +509,27 @@ function CampaignDailyAndDetailedReports({
                     <td colSpan={totalColSpan}>No rows for this range.</td>
                   </tr>
                 ) : null}
-                {campaign.daily.map((row) => {
-                  const ops = row.ops ?? EMPTY_OPS;
-                  return (
-                    <tr key={`daily-report:${row.date}`}>
-                      <td className={styles["dateCell"]}>{row.date}</td>
-                      {opsValues(ops).map((value, index) => (
-                        <td key={`${row.date}:ops:${OPS_COLUMN_LABELS[index]}`}>{value}</td>
-                      ))}
-                      {platformKeys.map((platform) => (
-                        <td key={`${row.date}:plat:${platform}`}>
-                          {hasPlatforms ? (row.byPlatform[platform] ?? 0) : 0}
-                        </td>
-                      ))}
-                      <td>{row.subscriptions}</td>
-                      {packageKeys.map((pkg) => (
-                        <td key={`${row.date}:pkg:${pkg}`}>
-                          {hasPackages ? (row.byPackage[pkg] ?? 0) : 0}
-                        </td>
-                      ))}
-                      {parameterKeys.map((parameter) => (
-                        <td key={`${row.date}:param:${parameter}`}>
-                          {hasParameters ? (row.byParameter[parameter] ?? 0) : 0}
-                        </td>
-                      ))}
-                    </tr>
-                  );
-                })}
+                {campaign.daily.map((row) => (
+                  <tr key={`daily-report:${row.date}`}>
+                    <td className={styles["dateCell"]}>{row.date}</td>
+                    {platformKeys.map((platform) => (
+                      <td key={`${row.date}:plat:${platform}`}>
+                        {hasPlatforms ? (row.byPlatform[platform] ?? 0) : 0}
+                      </td>
+                    ))}
+                    <td>{row.subscriptions}</td>
+                    {packageKeys.map((pkg) => (
+                      <td key={`${row.date}:pkg:${pkg}`}>
+                        {hasPackages ? (row.byPackage[pkg] ?? 0) : 0}
+                      </td>
+                    ))}
+                    {parameterKeys.map((parameter) => (
+                      <td key={`${row.date}:param:${parameter}`}>
+                        {hasParameters ? (row.byParameter[parameter] ?? 0) : 0}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -1347,12 +1331,12 @@ export function PremiumWorkspace() {
               </button>
             </div>
             <p className={styles["hint"]}>
-              Total Sub / Basic / Detailed count successful JazzCash wallet links at Rs. 0 (not
-              payment debit). Ops Success uses the same rule; insufficient balance is separate.
-              TikTok client daily includes only visits with <code>ttclid</code> (paid ad clicks).
-              GA4 and ad pixels are not used here. Platform / package / parameter come from checkout
-              UTM (empty → “— (no UTM)”). Rows flagged <code>omitFromCampaignReport</code> are
-              excluded. Prefer omit over deleting rows. Landing URL examples:{" "}
+              Admin shows Basic / Daily / Detailed attribution only (Total Sub = wallet-link Success
+              at Rs. 0). Ops funnel logs are delivered in daily emails, not this panel. TikTok
+              client daily Excel is <code>ttclid</code>-only (paid ad clicks). GA4 and ad pixels are
+              not used here. Platform / package / parameter come from checkout UTM (empty → “— (no
+              UTM)”). Rows flagged <code>omitFromCampaignReport</code> are excluded. Prefer omit
+              over deleting rows. Landing URL examples:{" "}
               <code>docs/product/PREMIUM_CAMPAIGN_LANDING_URLS.md</code>.
             </p>
             <div className={styles["kpiGrid"]}>
