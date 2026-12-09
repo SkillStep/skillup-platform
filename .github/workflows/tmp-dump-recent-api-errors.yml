@@ -64,65 +64,84 @@ jobs:
 
           WEB_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-web' | head -n1 || true)"
           API_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-api' | head -n1 || true)"
-          PG_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E 'skillup-postgres' | head -n1 || true)"
-          echo "web=$WEB_CTN api=$API_CTN pg=$PG_CONTAINER"
+          echo "web=$WEB_CTN api=$API_CTN"
           test -n "$API_CTN"
-          test -n "$PG_CONTAINER"
 
-          export PGUSER
-          export PGDATABASE
-          export PGPASSWORD
-          PGUSER="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$PG_CONTAINER" | sed -n 's/^POSTGRES_USER=//p' | head -n1)"
-          PGDATABASE="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$PG_CONTAINER" | sed -n 's/^POSTGRES_DB=//p' | head -n1)"
-          PGPASSWORD="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$PG_CONTAINER" | sed -n 's/^POSTGRES_PASSWORD=//p' | head -n1)"
-          PGUSER="${PGUSER:-skillup_staging}"
-          PGDATABASE="${PGDATABASE:-skillup_staging}"
-          test -n "${PGPASSWORD:-}"
+          apply_js="/tmp/skillup-apply-wallet-link-failure.mjs"
+          cat > "$apply_js" <<'NODE'
+          import pg from "pg";
 
-          psql_q() {
-            docker exec -e PGPASSWORD -i "$PG_CONTAINER" \
-              psql -U "$PGUSER" -d "$PGDATABASE" -X -v ON_ERROR_STOP=1 -P pager=off "$@" </dev/null
+          const url = process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.SKILLUP_DATABASE_URL;
+          if (!url) {
+            throw new Error("DATABASE_URL missing in API container");
           }
 
-          echo "=== columns before ==="
-          psql_q -c "SELECT column_name FROM information_schema.columns
-            WHERE table_name = 'jazzcash_wallet_link_intents'
-              AND column_name IN ('failure_code', 'failure_message')
-            ORDER BY 1;"
+          const client = new pg.Client({ connectionString: url });
+          await client.connect();
 
-          echo "=== apply 0036 failure columns (idempotent) ==="
-          psql_q <<'SQL'
-          alter table jazzcash_wallet_link_intents
-            add column if not exists failure_code text;
-          alter table jazzcash_wallet_link_intents
-            add column if not exists failure_message text;
-          alter table jazzcash_wallet_link_intents
-            drop constraint if exists jazzcash_wallet_link_intents_failure_code_length;
-          alter table jazzcash_wallet_link_intents
-            add constraint jazzcash_wallet_link_intents_failure_code_length
-            check (failure_code is null or char_length(failure_code) between 1 and 80);
-          alter table jazzcash_wallet_link_intents
-            drop constraint if exists jazzcash_wallet_link_intents_failure_message_length;
-          alter table jazzcash_wallet_link_intents
-            add constraint jazzcash_wallet_link_intents_failure_message_length
-            check (failure_message is null or char_length(failure_message) between 1 and 240);
-          SQL
+          const before = await client.query(`
+            SELECT column_name
+              FROM information_schema.columns
+             WHERE table_name = 'jazzcash_wallet_link_intents'
+               AND column_name IN ('failure_code', 'failure_message')
+             ORDER BY 1`);
+          console.log("columns_before", JSON.stringify(before.rows));
 
-          echo "=== columns after ==="
-          psql_q -c "SELECT column_name, data_type FROM information_schema.columns
-            WHERE table_name = 'jazzcash_wallet_link_intents'
-              AND column_name IN ('failure_code', 'failure_message')
-            ORDER BY 1;"
+          await client.query(`
+            alter table jazzcash_wallet_link_intents
+              add column if not exists failure_code text;
+            alter table jazzcash_wallet_link_intents
+              add column if not exists failure_message text;
+            alter table jazzcash_wallet_link_intents
+              drop constraint if exists jazzcash_wallet_link_intents_failure_code_length;
+            alter table jazzcash_wallet_link_intents
+              add constraint jazzcash_wallet_link_intents_failure_code_length
+              check (failure_code is null or char_length(failure_code) between 1 and 80);
+            alter table jazzcash_wallet_link_intents
+              drop constraint if exists jazzcash_wallet_link_intents_failure_message_length;
+            alter table jazzcash_wallet_link_intents
+              add constraint jazzcash_wallet_link_intents_failure_message_length
+              check (failure_message is null or char_length(failure_message) between 1 and 240);
+          `);
 
-          echo "=== smoke failure reason query ==="
-          psql_q -c "SELECT coalesce(nullif(trim(failure_message), ''), nullif(trim(failure_code), ''), 'wallet_link_failed') AS reason, count(*)
-            FROM jazzcash_wallet_link_intents WHERE status = 'failed' GROUP BY 1 ORDER BY 2 DESC LIMIT 10;"
+          const after = await client.query(`
+            SELECT column_name, data_type
+              FROM information_schema.columns
+             WHERE table_name = 'jazzcash_wallet_link_intents'
+               AND column_name IN ('failure_code', 'failure_message')
+             ORDER BY 1`);
+          console.log("columns_after", JSON.stringify(after.rows));
+
+          const smoke = await client.query(`
+            SELECT coalesce(nullif(trim(failure_message), ''), nullif(trim(failure_code), ''), 'wallet_link_failed') AS reason, count(*)::int AS count
+              FROM jazzcash_wallet_link_intents
+             WHERE status = 'failed'
+             GROUP BY 1
+             ORDER BY 2 DESC
+             LIMIT 10`);
+          console.log("failure_reasons", JSON.stringify(smoke.rows));
+
+          try {
+            const migrations = await client.query(`
+              SELECT id, hash, created_at
+                FROM drizzle.__drizzle_migrations
+               ORDER BY created_at DESC
+               LIMIT 10`);
+            console.log("drizzle_migrations", JSON.stringify(migrations.rows));
+          } catch (error) {
+            console.log("drizzle_migrations_error", String(error));
+          }
+
+          await client.end();
+          console.log("APPLY_OK");
+          NODE
+
+          echo "=== apply 0036 via API container pg ==="
+          docker cp "$apply_js" "$API_CTN":/tmp/skillup-apply-wallet-link-failure.mjs
+          docker exec "$API_CTN" node /tmp/skillup-apply-wallet-link-failure.mjs
 
           echo "=== packaged 0036 in api image ==="
           docker exec "$API_CTN" sh -lc 'ls -la node_modules/@skillup/database/drizzle/0036_wallet_link_intent_failure.sql 2>/dev/null || ls -la /app/node_modules/@skillup/database/drizzle/0036_wallet_link_intent_failure.sql 2>/dev/null || echo MISSING_0036_SQL'
-
-          echo "=== drizzle migrations tail ==="
-          psql_q -c "SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY created_at DESC LIMIT 10;" || true
 
           digits="$(printf '%s' "${PHONE_LOCAL:-}" | tr -cd '0-9')"
           last10=""
