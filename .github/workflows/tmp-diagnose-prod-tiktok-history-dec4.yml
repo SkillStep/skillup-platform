@@ -1,0 +1,236 @@
+name: Temporary Diagnose Prod TikTok History Dec4-9
+
+# READ-ONLY: inspect whether Dec 4–6 can be accurately filled for TikTok Daily Excel.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Read-only production history probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: Production
+    steps:
+      - name: SSH query commercial_events / wallet intents / orders
+        env:
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          PRODUCTION_SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PRODUCTION_HOST="$(printf '%s' "${PRODUCTION_HOST:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          PRODUCTION_SSH_USER="$(printf '%s' "${PRODUCTION_SSH_USER:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          if [[ "$PRODUCTION_SSH_USER" == *"@"* ]]; then
+            PRODUCTION_SSH_USER="${PRODUCTION_SSH_USER%%@*}"
+          fi
+          test -n "${PRODUCTION_HOST:-}"
+          test -n "${PRODUCTION_SSH_USER:-}"
+          test -n "${PRODUCTION_SSH_KEY:-}"
+          if [[ ! "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::PRODUCTION_SSH_USER invalid"
+            exit 1
+          fi
+
+          key_file="$RUNNER_TEMP/prod-tiktok-hist-key"
+          known_hosts_file="$RUNNER_TEMP/prod-tiktok-hist-known-hosts"
+          printf '%s\n' "$PRODUCTION_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$PRODUCTION_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          ssh \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$known_hosts_file" \
+            -o StrictHostKeyChecking=yes \
+            "${PRODUCTION_SSH_USER}@${PRODUCTION_HOST}" \
+            bash -s <<'REMOTE'
+          set -euo pipefail
+
+          APP_DIR=""
+          for candidate in /opt/skillup-production /opt/skillup; do
+            if [ -d "$candidate" ]; then
+              APP_DIR="$candidate"
+              break
+            fi
+          done
+          test -n "$APP_DIR"
+          cd "$APP_DIR"
+          echo "APP_DIR=$(pwd)"
+
+          API_CTN=""
+          if docker ps --format '{{.Names}}' | grep -qx 'skillup-api-production-container'; then
+            API_CTN="skillup-api-production-container"
+          fi
+          test -n "$API_CTN" || { echo "production API container missing"; docker ps --format '{{.Names}}' | head; exit 1; }
+
+          strip_db_url() {
+            local v="$1"
+            v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+            printf '%s' "$v"
+          }
+          DATABASE_URL="$(strip_db_url "$(docker exec "$API_CTN" printenv DATABASE_URL 2>/dev/null || true)")"
+          test -n "${DATABASE_URL:-}" || { echo "DATABASE_URL missing"; exit 1; }
+          echo "DATABASE_URL present (len=${#DATABASE_URL})"
+
+          run_sql() {
+            local title="$1"
+            local sql="$2"
+            echo
+            echo "======== ${title} ========"
+            docker run --rm --network container:"$API_CTN" postgres:16-alpine \
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -c "$sql"
+          }
+
+          # PKT window: 2026-12-04 00:00 → 2026-12-10 00:00
+          FROM_TS="2026-12-03 19:00:00+00"
+          TO_TS="2026-12-09 19:00:00+00"
+
+          run_sql "A) landing_view / paywall_viewed ALL traffic by PKT day" "
+          select
+            to_char(date_trunc('day', occurred_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+            event_name,
+            count(*) as n
+          from commercial_events
+          where occurred_at >= timestamptz '${FROM_TS}'
+            and occurred_at < timestamptz '${TO_TS}'
+            and event_name in ('landing_view', 'paywall_viewed')
+          group by 1, 2
+          order by 1, 2;
+          "
+
+          run_sql "B) same events WITH ttclid (paid TikTok SoT)" "
+          select
+            to_char(date_trunc('day', occurred_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+            event_name,
+            count(*) as n
+          from commercial_events
+          where occurred_at >= timestamptz '${FROM_TS}'
+            and occurred_at < timestamptz '${TO_TS}'
+            and event_name in ('landing_view', 'paywall_viewed')
+            and nullif(trim(coalesce(
+              properties #>> '{attribution,ttclid}',
+              properties #>> '{ttclid}',
+              ''
+            )), '') is not null
+          group by 1, 2
+          order by 1, 2;
+          "
+
+          run_sql "C) landing_view by TikTok-ish signals (no ttclid required)" "
+          select
+            to_char(date_trunc('day', occurred_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+            count(*) filter (
+              where lower(coalesce(properties #>> '{attribution,platform}', properties #>> '{platform}', '')) in ('t','tiktok')
+            ) as platform_t,
+            count(*) filter (
+              where lower(coalesce(properties #>> '{attribution,utm_source}', properties #>> '{utm_source}', '')) like '%tiktok%'
+                 or lower(coalesce(properties #>> '{attribution,utm}', properties #>> '{utm}', '')) like '%tiktok%'
+            ) as utm_tiktok,
+            count(*) filter (
+              where coalesce(properties #>> '{attribution,landingPath}', properties #>> '{landingPath}', '') ilike '%landing2%'
+                 or coalesce(properties #>> '{attribution,landing}', properties #>> '{landing}', '') ilike '%landing2%'
+            ) as landing2_path,
+            count(*) filter (
+              where nullif(trim(coalesce(properties #>> '{attribution,ttclid}', properties #>> '{ttclid}', '')), '') is not null
+            ) as with_ttclid,
+            count(*) as landing_view_total
+          from commercial_events
+          where occurred_at >= timestamptz '${FROM_TS}'
+            and occurred_at < timestamptz '${TO_TS}'
+            and event_name = 'landing_view'
+          group by 1
+          order by 1;
+          "
+
+          run_sql "D) sample attribution keys on landing_view Dec 4-6 (no PII)" "
+          select
+            to_char(occurred_at at time zone 'Asia/Karachi', 'YYYY-MM-DD HH24:MI') as pkt,
+            left(coalesce(properties #>> '{attribution,ttclid}', properties #>> '{ttclid}', ''), 8) as ttclid_prefix,
+            coalesce(properties #>> '{attribution,platform}', properties #>> '{platform}', '') as platform,
+            coalesce(properties #>> '{attribution,utm_source}', properties #>> '{utm_source}', '') as utm_source,
+            coalesce(properties #>> '{attribution,landingPath}', properties #>> '{landingPath}', '') as landing_path,
+            coalesce(properties #>> '{attribution,parameter}', properties #>> '{parameter}', '') as parameter
+          from commercial_events
+          where occurred_at >= timestamptz '2026-12-03 19:00:00+00'
+            and occurred_at < timestamptz '2026-12-06 19:00:00+00'
+            and event_name = 'landing_view'
+          order by occurred_at
+          limit 40;
+          "
+
+          run_sql "E) wallet-link intents ALL vs ttclid by PKT day" "
+          select
+            to_char(date_trunc('day', created_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+            count(*) as intents_all,
+            count(*) filter (
+              where nullif(trim(coalesce(attribution->>'ttclid','')), '') is not null
+            ) as intents_ttclid,
+            count(*) filter (
+              where status = 'completed'
+            ) as completed_all,
+            count(*) filter (
+              where status = 'completed'
+                and nullif(trim(coalesce(attribution->>'ttclid','')), '') is not null
+            ) as completed_ttclid,
+            count(*) filter (
+              where lower(coalesce(attribution->>'platform','')) in ('t','tiktok')
+                 or lower(coalesce(attribution->>'utm_source','')) like '%tiktok%'
+                 or coalesce(attribution->>'landingPath','') ilike '%landing2%'
+            ) as tiktokish_attr
+          from jazzcash_wallet_link_intents
+          where created_at >= timestamptz '${FROM_TS}'
+            and created_at < timestamptz '${TO_TS}'
+          group by 1
+          order by 1;
+          "
+
+          run_sql "F) completed wallet links platform/parameter Dec 4-9 (campaign basic SoT)" "
+          select
+            to_char(date_trunc('day', coalesce(updated_at, created_at) at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+            coalesce(nullif(attribution->>'platform',''), '—') as platform,
+            coalesce(nullif(attribution->>'parameter',''), '—') as parameter,
+            count(*) as success_n
+          from jazzcash_wallet_link_intents
+          where coalesce(updated_at, created_at) >= timestamptz '${FROM_TS}'
+            and coalesce(updated_at, created_at) < timestamptz '${TO_TS}'
+            and status = 'completed'
+          group by 1, 2, 3
+          order by 1, 4 desc
+          limit 80;
+          "
+
+          run_sql "G) earliest commercial_event with ttclid (any event)" "
+          select
+            to_char(min(occurred_at) at time zone 'Asia/Karachi', 'YYYY-MM-DD HH24:MI:SS') as first_ttclid_pkt,
+            count(*) as events_with_ttclid_in_window
+          from commercial_events
+          where occurred_at >= timestamptz '${FROM_TS}'
+            and occurred_at < timestamptz '${TO_TS}'
+            and nullif(trim(coalesce(
+              properties #>> '{attribution,ttclid}',
+              properties #>> '{ttclid}',
+              ''
+            )), '') is not null;
+          "
+
+          run_sql "H) earliest completed wallet link with ttclid" "
+          select
+            to_char(min(coalesce(updated_at, created_at)) at time zone 'Asia/Karachi', 'YYYY-MM-DD HH24:MI:SS') as first_completed_ttclid_pkt,
+            count(*) filter (
+              where nullif(trim(coalesce(attribution->>'ttclid','')), '') is not null
+            ) as completed_with_ttclid
+          from jazzcash_wallet_link_intents
+          where coalesce(updated_at, created_at) >= timestamptz '${FROM_TS}'
+            and coalesce(updated_at, created_at) < timestamptz '${TO_TS}'
+            and status = 'completed';
+          "
+
+          echo
+          echo "DONE read-only probe"
+          REMOTE
