@@ -1,0 +1,173 @@
+name: AIFS Codistan Team-Five Publish
+
+# Publishes the five team-five courses on Codistan staging (skillupshop.codistan.org).
+# Same private package + activate path as Digisphere live launch, different host/env.
+# Does not change JazzCash credentials.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_phrase:
+        description: Type PUBLISH-TEAM-FIVE-ON-CODISTAN-STAGING
+        required: true
+        type: string
+
+concurrency:
+  group: aifs-codistan-team-five-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    environment: codistan-staging
+    steps:
+      - name: Confirm owner phrase
+        env:
+          PHRASE: ${{ inputs.confirm_phrase }}
+        run: |
+          set -euo pipefail
+          test "$PHRASE" = "PUBLISH-TEAM-FIVE-ON-CODISTAN-STAGING"
+
+      - name: Checkout private publishable package
+        uses: actions/checkout@v4
+        with:
+          repository: SkillStep/aifs-private-assessment-bank
+          token: ${{ secrets.AIFS_PRIVATE_BANK_TOKEN }}
+          path: private-bank
+
+      - name: Upload package to Codistan host
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          source: "private-bank/release/v1-publishable/*"
+          target: /opt/skillup/aifs-launch/
+          strip_components: 3
+
+      - name: Import, publish, enable certificates on Codistan
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          script: |
+            set -euo pipefail
+            cd /opt/skillup
+            test -f .env
+            test -d aifs-launch/docs/product/course-expansion/drafts/team-five
+
+            if [ -f docker-compose.codistan.yml ]; then
+              COMPOSE=docker-compose.codistan.yml
+            elif [ -f docker-compose.staging.yml ]; then
+              COMPOSE=docker-compose.staging.yml
+            else
+              echo "No compose file found under /opt/skillup" >&2
+              exit 1
+            fi
+            echo "Using compose=$COMPOSE"
+
+            python3 - <<'PY'
+            from pathlib import Path
+            path = Path('.env')
+            text = path.read_text(encoding='utf-8')
+            updates = {
+              'AIFS_ALLOW_DRAFT_IMPORT': 'yes',
+              'AIFS_COURSE_PUBLISH_ENABLED': 'yes',
+              'SKILLUP_CERTIFICATE_ISSUANCE_ENABLED': 'yes',
+            }
+            lines = text.splitlines()
+            keys = set()
+            out = []
+            for line in lines:
+              if not line or line.lstrip().startswith('#') or '=' not in line:
+                out.append(line)
+                continue
+              key, _, _ = line.partition('=')
+              if key in updates:
+                out.append(f"{key}={updates[key]}")
+                keys.add(key)
+              else:
+                out.append(line)
+            for key, value in updates.items():
+              if key not in keys:
+                out.append(f"{key}={value}")
+            path.write_text('\n'.join(out) + '\n', encoding='utf-8')
+            path.chmod(0o600)
+            print('ENV FLAGS: UPDATED')
+            PY
+
+            docker compose -f "$COMPOSE" up -d api web
+            sleep 8
+            docker compose -f "$COMPOSE" cp aifs-launch/. api:/tmp/aifs-launch/
+
+            set +e
+            docker compose -f "$COMPOSE" exec -T \
+              -e APP_ENV=staging \
+              -e AIFS_ALLOW_DRAFT_IMPORT=yes \
+              -e AIFS_TEAM_FIVE_DRAFT_ROOT=/tmp/aifs-launch/docs/product/course-expansion/drafts/team-five \
+              -e NODE_PATH=/app/node_modules \
+              --workdir /app \
+              api node /tmp/aifs-launch/tools/import-aifs-team-five-drafts.mjs --apply-draft
+            import_rc=$?
+            set -e
+            if [ "$import_rc" -ne 0 ]; then
+              echo "Draft import exited $import_rc; continuing if courses are already published."
+            fi
+
+            docker compose -f "$COMPOSE" exec -T \
+              -e AIFS_FORCE_PUBLISH_TEAM_FIVE=yes \
+              -e NODE_PATH=/app/node_modules \
+              --workdir /app \
+              api node /tmp/aifs-launch/tools/aifs-live-launch-activate.mjs
+
+            docker compose -f "$COMPOSE" up -d --force-recreate api web
+
+            wait_for() {
+              label="$1"; url="$2"
+              for _ in $(seq 1 60); do
+                if curl --fail --silent --show-error --max-time 3 "$url" >/dev/null; then
+                  echo "$label is healthy"
+                  return 0
+                fi
+                sleep 2
+              done
+              echo "::error::$label did not become healthy: $url" >&2
+              return 1
+            }
+            wait_for "API health" "http://127.0.0.1:4020/v1/health"
+            wait_for "API ready" "http://127.0.0.1:4020/v1/ready"
+            wait_for "Web health" "http://127.0.0.1:3020/api/health"
+            echo "AIFS CODISTAN TEAM-FIVE HOST STEPS: PASS"
+
+      - name: Verify Codistan public catalogue has team-five
+        run: |
+          set -euo pipefail
+          body="$(curl --fail --silent --show-error https://skillupshop.codistan.org/api/v1/catalog/courses)"
+          echo "$body" | node -e '
+            let s=""; process.stdin.on("data",d=>s+=d); process.stdin.on("end",()=>{
+              const j=JSON.parse(s); const items=j.courses||j.items||[];
+              const slugs = new Set(items.map((c)=>c.slug));
+              const required = [
+                "prompt-engineering-generative-ai",
+                "cybersecurity-digital-safety",
+                "data-analytics-dashboards",
+                "applied-ai-workflows",
+                "sales-client-negotiation",
+              ];
+              console.log("catalog_count="+items.length);
+              for (const c of items) console.log(c.slug);
+              const missing = required.filter((slug)=>!slugs.has(slug));
+              if (missing.length) {
+                console.error("Missing on Codistan: "+missing.join(", "));
+                process.exit(1);
+              }
+              if (items.length < 10) {
+                console.error("Expected at least 10 published catalogue courses after launch.");
+                process.exit(1);
+              }
+              console.log("CODISTAN TEAM-FIVE PUBLISH: PASS");
+            });
+          '
