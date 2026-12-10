@@ -114,7 +114,10 @@ function previewUrl(landingPageUrl: string, attributes: readonly AttributePair[]
     return url.toString();
   } catch {
     try {
-      const url = new URL(trimmed.startsWith("/") ? trimmed : `/${trimmed}`, "https://skillup.invalid");
+      const url = new URL(
+        trimmed.startsWith("/") ? trimmed : `/${trimmed}`,
+        "https://skillup.invalid",
+      );
       for (const item of filled) url.searchParams.set(item.key.trim(), item.value.trim());
       return `${url.pathname}${url.search}`;
     } catch {
@@ -140,9 +143,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
   const [selectedId, setSelectedId] = useState<string>("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [landingPageUrl, setLandingPageUrl] = useState(
-    "https://skillupshop.codistan.org/landing2",
-  );
+  const [landingPageUrl, setLandingPageUrl] = useState("https://skillupshop.codistan.org/landing2");
   const [attributes, setAttributes] = useState<AttributePair[]>(defaultAttributes);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -186,9 +187,8 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
   }, []);
 
   const loadCampaigns = useCallback(async () => {
-    const response = await requestJson<Readonly<{ items: readonly AdminCampaign[] }>>(
-      "/admin/campaigns",
-    );
+    const response =
+      await requestJson<Readonly<{ items: readonly AdminCampaign[] }>>("/admin/campaigns");
     setItems(response.items);
     return response.items;
   }, []);
@@ -367,7 +367,12 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
             </p>
           </div>
           {canManage ? (
-            <button type="button" className={styles["secondary"]} onClick={resetForm} disabled={busy}>
+            <button
+              type="button"
+              className={styles["secondary"]}
+              onClick={resetForm}
+              disabled={busy}
+            >
               New campaign
             </button>
           ) : null}
@@ -541,7 +546,9 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
           <div className={`${styles["full"]} ${styles["access"]}`}>
             <div className={styles["campaignUrlPreview"]}>
               <strong>Generated URL</strong>
-              <code>{livePreview || "Add a landing page and at least one complete parameter."}</code>
+              <code>
+                {livePreview || "Add a landing page and at least one complete parameter."}
+              </code>
             </div>
             <button
               type="button"
@@ -570,7 +577,9 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
               ) : null}
             </div>
           ) : (
-            <p className={styles["hint"]}>Your role can view campaigns but not create or edit them.</p>
+            <p className={styles["hint"]}>
+              Your role can view campaigns but not create or edit them.
+            </p>
           )}
         </form>
       </section>
@@ -726,7 +735,9 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
                       <td>{row.mpinCount}</td>
                       <td>{row.successCount}</td>
                       <td>{row.failureCount}</td>
-                      <td className={styles["dateCell"]}>{formatFailureReasons(row.failureReasons)}</td>
+                      <td className={styles["dateCell"]}>
+                        {formatFailureReasons(row.failureReasons)}
+                      </td>
                     </tr>
                   ))
                 )}
