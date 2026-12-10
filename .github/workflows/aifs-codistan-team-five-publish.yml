@@ -1,8 +1,8 @@
 name: AIFS Codistan Team-Five Publish
 
 # Publishes the five team-five courses on Codistan staging (skillupshop.codistan.org).
-# Same private package + activate path as Digisphere live launch, different host/env.
-# Does not change JazzCash credentials.
+# Private package is fetched using Digisphere `staging` secrets (AIFS_PRIVATE_BANK_TOKEN),
+# then imported on Codistan via `codistan-staging` SSH secrets.
 on:
   workflow_dispatch:
     inputs:
@@ -19,9 +19,9 @@ permissions:
   contents: read
 
 jobs:
-  launch:
+  fetch-package:
     runs-on: ubuntu-latest
-    environment: codistan-staging
+    environment: staging
     steps:
       - name: Confirm owner phrase
         env:
@@ -37,15 +37,38 @@ jobs:
           token: ${{ secrets.AIFS_PRIVATE_BANK_TOKEN }}
           path: private-bank
 
+      - name: Pack publishable release
+        run: |
+          set -euo pipefail
+          test -d private-bank/release/v1-publishable
+          tar -C private-bank/release/v1-publishable -czf aifs-launch.tgz .
+          ls -lh aifs-launch.tgz
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aifs-launch-package
+          path: aifs-launch.tgz
+          retention-days: 1
+
+  publish-codistan:
+    needs: fetch-package
+    runs-on: ubuntu-latest
+    environment: codistan-staging
+    steps:
+      - name: Download package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: aifs-launch-package
+
       - name: Upload package to Codistan host
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_SSH_USER }}
           key: ${{ secrets.STAGING_SSH_KEY }}
-          source: "private-bank/release/v1-publishable/*"
-          target: /opt/skillup/aifs-launch/
-          strip_components: 3
+          source: "aifs-launch.tgz"
+          target: /tmp/
 
       - name: Import, publish, enable certificates on Codistan
         uses: appleboy/ssh-action@v1.2.0
@@ -57,7 +80,14 @@ jobs:
             set -euo pipefail
             cd /opt/skillup
             test -f .env
+            test -f /tmp/aifs-launch.tgz
+
+            rm -rf aifs-launch
+            mkdir -p aifs-launch
+            tar -C aifs-launch -xzf /tmp/aifs-launch.tgz
             test -d aifs-launch/docs/product/course-expansion/drafts/team-five
+            test -f aifs-launch/tools/import-aifs-team-five-drafts.mjs
+            test -f aifs-launch/tools/aifs-live-launch-activate.mjs
 
             if [ -f docker-compose.codistan.yml ]; then
               COMPOSE=docker-compose.codistan.yml
@@ -140,6 +170,7 @@ jobs:
             wait_for "API health" "http://127.0.0.1:4020/v1/health"
             wait_for "API ready" "http://127.0.0.1:4020/v1/ready"
             wait_for "Web health" "http://127.0.0.1:3020/api/health"
+            rm -f /tmp/aifs-launch.tgz
             echo "AIFS CODISTAN TEAM-FIVE HOST STEPS: PASS"
 
       - name: Verify Codistan public catalogue has team-five
