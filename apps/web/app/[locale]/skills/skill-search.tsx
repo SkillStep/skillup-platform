@@ -6,6 +6,7 @@ import { useDeferredValue, useId, useMemo, useState } from "react";
 
 import { filterUnpublishedPreviews } from "../../../lib/coming-soon-skills";
 import type { PublicSkill } from "../../../lib/public-catalog";
+import { withReturnTo } from "../../../lib/return-to";
 import styles from "../discovery.module.css";
 import { MotionReveal } from "../motion-reveal";
 
@@ -65,24 +66,21 @@ export function SkillSearch({ skills }: Readonly<{ skills: readonly PublicSkill[
             durationMs={600}
           >
             <article className={styles["catalogCard"]}>
-              <span
-                className={`${styles["status"]} ${
-                  skill.status === "pilot" ? styles["statusPilot"] : styles["statusPlanned"]
-                }`}
-              >
-                {skill.status === "pilot" ? "Reviewed pilot" : "Reviewed launch path"}
-              </span>
+              <span className={`${styles["status"]} ${styles["statusPlanned"]}`}>Premium</span>
               <h2>{skill.title}</h2>
               <p>{skill.summary}</p>
               <p>
                 {skill.levelCount ?? 0} published levels · {skill.moduleCount ?? 0} modules
               </p>
               <div className={styles["cardLinks"]}>
-                <Link className={styles["primaryLink"]} href={`/en/learn/${skill.levelId}`}>
+                <Link
+                  className={styles["primaryLink"]}
+                  href={withReturnTo("/en/pricing", `/en/paths/${skill.slug}`) as Route}
+                >
                   Start practice
                 </Link>
                 <Link className={styles["secondaryLink"]} href={`/en/paths/${skill.slug}`}>
-                  View learning path
+                  Explore course
                 </Link>
               </div>
             </article>

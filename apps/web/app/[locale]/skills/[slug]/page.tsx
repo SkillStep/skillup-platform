@@ -81,7 +81,7 @@ export default async function SkillPage({ params }: PageProps) {
             </div>
             <div className={styles["cardLinks"]}>
               <Link className={styles["primaryLink"]} href={`/en/paths/${skill.slug}`}>
-                View learning path
+                Explore course
               </Link>
               <Link className={styles["secondaryLink"]} href={`/en/learn/${skill.levelId}`}>
                 Start reviewed practice

@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { buildLandingPath, DEFAULT_LANDING_CAMPAIGN } from "../../../lib/landing-campaign";
+import { rememberPostPremiumReturn } from "../../../lib/post-premium-return";
+import { safeReturnTo } from "../../../lib/return-to";
 import styles from "./pricing.module.css";
 
 type Plan = Readonly<{
@@ -63,13 +65,19 @@ function badgeLabel(plan: Plan, current: boolean): string {
   return plan.billingPeriod === "year" ? "Coming soon" : "Flexible";
 }
 
-export function PremiumOffer({ plans }: Readonly<{ plans: readonly Plan[] }>) {
+export function PremiumOffer({
+  plans,
+  returnTo = null,
+}: Readonly<{ plans: readonly Plan[]; returnTo?: string | null }>) {
   const [ready, setReady] = useState(false);
   const [unsubscribed, setUnsubscribed] = useState(false);
   const [entitlement, setEntitlement] = useState<Entitlement | null>(null);
+  const courseReturnTo = returnTo ? safeReturnTo(returnTo, "") : "";
 
   useEffect(() => {
     setReady(true);
+    if (courseReturnTo) rememberPostPremiumReturn(courseReturnTo);
+
     const controller = new AbortController();
     void fetch("/api/v1/commercial/events/offer", {
       method: "POST",
@@ -86,7 +94,12 @@ export function PremiumOffer({ plans }: Readonly<{ plans: readonly Plan[] }>) {
       .then(async (response) => {
         if (!response.ok) return;
         const body = (await response.json()) as Readonly<{ entitlement?: Entitlement | null }>;
-        setEntitlement(body.entitlement ?? null);
+        const next = body.entitlement ?? null;
+        setEntitlement(next);
+        const active = next && (next.status === "active" || next.status === "grace");
+        if (active && courseReturnTo) {
+          window.location.replace(courseReturnTo);
+        }
       })
       .catch(() => undefined);
 
@@ -99,7 +112,7 @@ export function PremiumOffer({ plans }: Readonly<{ plans: readonly Plan[] }>) {
     }
 
     return () => controller.abort();
-  }, []);
+  }, [courseReturnTo]);
 
   if (plans.length === 0) {
     return (

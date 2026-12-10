@@ -6,6 +6,9 @@ export type LaunchPath = Readonly<{
   summary: string;
   status: "pilot" | "launch";
   levelId?: string;
+  levelCount?: number;
+  moduleCount?: number;
+  estimatedMinutes?: number;
 }>;
 
 export const launchPaths: readonly LaunchPath[] = publicSkills.map((skill) => ({
@@ -14,6 +17,9 @@ export const launchPaths: readonly LaunchPath[] = publicSkills.map((skill) => ({
   summary: skill.summary,
   status: skill.status,
   ...(skill.levelId ? { levelId: skill.levelId } : {}),
+  ...(skill.levelCount !== undefined ? { levelCount: skill.levelCount } : {}),
+  ...(skill.moduleCount !== undefined ? { moduleCount: skill.moduleCount } : {}),
+  ...(skill.estimatedMinutes !== undefined ? { estimatedMinutes: skill.estimatedMinutes } : {}),
 }));
 
 export function featuredPath(): LaunchPath {
@@ -30,5 +36,24 @@ export function publishedLaunchPaths(skills: readonly PublicSkill[]): readonly L
     summary: skill.summary,
     status: skill.status,
     levelId: skill.levelId,
+    levelCount: skill.levelCount,
+    moduleCount: skill.moduleCount,
+    estimatedMinutes: skill.estimatedMinutes,
   }));
+}
+
+/** Featured-card practice summary, e.g. "21 practice levels 5 modules · 124 estimated practice minutes". */
+export function pathPracticeSummary(path: LaunchPath): string | null {
+  const { levelCount, moduleCount, estimatedMinutes } = path;
+  if (
+    !Number.isInteger(levelCount) ||
+    !Number.isInteger(moduleCount) ||
+    !Number.isInteger(estimatedMinutes) ||
+    !levelCount ||
+    !moduleCount ||
+    !estimatedMinutes
+  ) {
+    return null;
+  }
+  return `${levelCount} practice levels ${moduleCount} modules · ${estimatedMinutes} estimated practice minutes`;
 }

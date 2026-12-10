@@ -34,9 +34,9 @@ type RouteContext = Readonly<{
 }>;
 
 function apiBaseUrl(): URL {
-  const value = process.env["API_BASE_URL"] ?? "http://127.0.0.1:3001";
+  const value = process.env.API_BASE_URL ?? "http://127.0.0.1:3001";
 
-  const url = new URL(value);
+  const url = new URL(value.endsWith("/") ? value : `${value}/`);
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error("API_BASE_URL must use HTTP or HTTPS.");
@@ -77,7 +77,7 @@ function responseHeaders(upstream: Response): Headers {
 async function proxy(request: NextRequest, context: RouteContext): Promise<Response> {
   try {
     const { path } = await context.params;
-    const target = new URL(`/v1/${path.map(encodeURIComponent).join("/")}`, apiBaseUrl());
+    const target = new URL(`v1/${path.map(encodeURIComponent).join("/")}`, apiBaseUrl());
     target.search = request.nextUrl.search;
 
     const method = request.method.toUpperCase();
