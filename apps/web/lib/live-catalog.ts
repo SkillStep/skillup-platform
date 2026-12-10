@@ -1,4 +1,4 @@
-import { publicSkill, type PublicSkill, type PublicSkillLevel } from "./public-catalog";
+import { type PublicSkill, type PublicSkillLevel, publicSkill } from "./public-catalog";
 
 type PublishedCourse = Readonly<{
   slug: string;

@@ -2,9 +2,8 @@ import { canonicalUrl } from "@skillup/discoverability";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-
-import { publicSkills } from "../../../../lib/public-catalog";
 import { loadPublishedPublicSkill } from "../../../../lib/live-catalog";
+import { publicSkills } from "../../../../lib/public-catalog";
 import styles from "../../discovery.module.css";
 import { Breadcrumbs, JsonLd, PublicFooter, PublicHeader } from "../../discovery-shell";
 import { MotionReveal } from "../../motion-reveal";

@@ -1,4 +1,4 @@
-import { publicSkills, type PublicSkill } from "./public-catalog";
+import { type PublicSkill, publicSkills } from "./public-catalog";
 
 export type LaunchPath = Readonly<{
   slug: string;

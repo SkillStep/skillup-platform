@@ -1,6 +1,5 @@
 import { canonicalUrl } from "@skillup/discoverability";
-import type { Metadata } from "next";
-import type { Route } from "next";
+import type { Metadata, Route } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";

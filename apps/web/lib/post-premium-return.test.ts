@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   consumePostPremiumReturn,
-  peekPostPremiumReturn,
   POST_PREMIUM_RETURN_STORAGE_KEY,
+  peekPostPremiumReturn,
   rememberPostPremiumReturn,
 } from "./post-premium-return";
 
