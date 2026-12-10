@@ -120,7 +120,8 @@ export function buildCampaignTrackingUrl(
   attributes: readonly CampaignAttributePair[],
 ): string {
   const trimmed = landingPageUrl.trim();
-  if (!trimmed) throw Object.assign(new Error("Landing page URL is required."), { statusCode: 400 });
+  if (!trimmed)
+    throw Object.assign(new Error("Landing page URL is required."), { statusCode: 400 });
 
   let url: URL;
   try {
@@ -171,10 +172,7 @@ function mapRow(row: Readonly<Record<string, unknown>>): AdminCampaignDefinition
 export type AdminCampaignService = Readonly<{
   list: (includeArchived?: boolean) => Promise<readonly AdminCampaignDefinition[]>;
   get: (id: string) => Promise<AdminCampaignDefinition | null>;
-  create: (
-    actor: AdminIdentity,
-    input: CampaignUpsertInput,
-  ) => Promise<AdminCampaignDefinition>;
+  create: (actor: AdminIdentity, input: CampaignUpsertInput) => Promise<AdminCampaignDefinition>;
   update: (
     actor: AdminIdentity,
     id: string,
