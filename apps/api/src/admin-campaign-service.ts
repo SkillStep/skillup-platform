@@ -336,7 +336,7 @@ export function buildCampaignDailyLogsSpreadsheetXml(
   campaign: AdminCampaignDefinition,
   rows: readonly CampaignOpsDailyMetrics[],
 ): string {
-  const escape = (value: string) =>
+  const escapeXml = (value: string) =>
     value
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
@@ -373,13 +373,13 @@ export function buildCampaignDailyLogsSpreadsheetXml(
   });
 
   const xmlRows = [
-    `<Row>${headers.map((cell) => `<Cell><Data ss:Type="String">${escape(cell)}</Data></Cell>`).join("")}</Row>`,
+    `<Row>${headers.map((cell) => `<Cell><Data ss:Type="String">${escapeXml(cell)}</Data></Cell>`).join("")}</Row>`,
     ...bodyRows.map(
       (cells) =>
         `<Row>${cells
           .map((cell, index) => {
             const type = index === 0 || index === 8 ? "String" : "Number";
-            const data = index === 8 || index === 0 ? escape(cell) : escape(cell);
+            const data = escapeXml(cell);
             return `<Cell><Data ss:Type="${type}">${data}</Data></Cell>`;
           })
           .join("")}</Row>`,
@@ -390,7 +390,7 @@ export function buildCampaignDailyLogsSpreadsheetXml(
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
  xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
- <Worksheet ss:Name="${escape(campaign.name.slice(0, 28) || "Campaign")}">
+ <Worksheet ss:Name="${escapeXml(campaign.name.slice(0, 28) || "Campaign")}">
   <Table>${xmlRows}</Table>
  </Worksheet>
 </Workbook>`;
