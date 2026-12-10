@@ -1,17 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ensureTikTokPixel, logTikTokEvent, SKILLUP_TIKTOK_PIXEL_ID } from "./tiktok-pixel";
+import {
+  activateTikTokSubscribeForEventsManager,
+  ensureTikTokPixel,
+  logTikTokEvent,
+  SKILLUP_TIKTOK_PIXEL_ID,
+} from "./tiktok-pixel";
 
 describe("tiktok pixel", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it("loads the SkillUp TikTok Pixel and tracks Subscribe with event_id", () => {
     const track = vi.fn();
     const page = vi.fn();
     const load = vi.fn();
+    const debug = vi.fn();
     const appendChild = vi.fn();
     const createElement = vi.fn(() => ({
       id: "",
@@ -24,6 +31,7 @@ describe("tiktok pixel", () => {
       track,
       page,
       load,
+      debug,
       _loaded: false,
       _i: {},
       _t: {},
@@ -33,12 +41,12 @@ describe("tiktok pixel", () => {
     vi.stubGlobal("window", {
       ttq,
       TiktokAnalyticsObject: undefined,
+      location: { href: "https://skillupshop.com/landing2?utm=T" },
     });
     vi.stubGlobal("document", {
       getElementById: () => null,
-      querySelector: () => ({
-        getAttribute: () => SKILLUP_TIKTOK_PIXEL_ID,
-      }),
+      querySelector: (sel: string) =>
+        sel.includes("tiktok-pixel-id") ? { getAttribute: () => SKILLUP_TIKTOK_PIXEL_ID } : null,
       createElement,
       getElementsByTagName: () => [],
       head: { appendChild },
@@ -73,7 +81,7 @@ describe("tiktok pixel", () => {
       { eventId: "order-123" },
     );
 
-    expect(load).toHaveBeenCalledWith(SKILLUP_TIKTOK_PIXEL_ID);
+    expect(load).toHaveBeenCalledWith(SKILLUP_TIKTOK_PIXEL_ID, {});
     expect(page).toHaveBeenCalled();
     expect(track).toHaveBeenCalledWith(
       "Subscribe",
@@ -95,6 +103,51 @@ describe("tiktok pixel", () => {
       "AddPaymentInfo",
       "Subscribe",
     ]);
+  });
+
+  it("enables debug + test_event_code and can prime Subscribe for Events Manager", () => {
+    const track = vi.fn();
+    const page = vi.fn();
+    const load = vi.fn();
+    const debug = vi.fn();
+    const ttq = {
+      track,
+      page,
+      load,
+      debug,
+      _loaded: false,
+      _i: {},
+      _t: {},
+      _o: {},
+    };
+
+    vi.stubGlobal("window", {
+      ttq,
+      TiktokAnalyticsObject: undefined,
+      location: {
+        href: "https://skillupshop.com/landing2?utm=T&tt_debug=1&tt_test_event_code=TEST1234ABC&tt_activate_subscribe=1",
+      },
+    });
+    vi.stubGlobal("document", {
+      getElementById: () => null,
+      querySelector: (sel: string) =>
+        sel.includes("tiktok-pixel-id") ? { getAttribute: () => SKILLUP_TIKTOK_PIXEL_ID } : null,
+      createElement: () => ({ id: "", async: false, src: "", type: "" }),
+      getElementsByTagName: () => [],
+      head: { appendChild: vi.fn() },
+    });
+
+    expect(ensureTikTokPixel()).toBe(true);
+    expect(load).toHaveBeenCalledWith(SKILLUP_TIKTOK_PIXEL_ID, {
+      test_event_code: "TEST1234ABC",
+    });
+    expect(debug).toHaveBeenCalledWith(true);
+    expect(activateTikTokSubscribeForEventsManager({ value: 3999 })).toBe(true);
+    expect(track).toHaveBeenCalledWith(
+      "Subscribe",
+      expect.objectContaining({ activation: true, value: 3999 }),
+      expect.objectContaining({ event_id: expect.stringMatching(/^activate-subscribe-/) }),
+    );
   });
 
   it("uses an Array stub so the remote SDK can drain queued Subscribe", () => {

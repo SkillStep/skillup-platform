@@ -47,6 +47,7 @@ const plans: readonly ExternalPaymentPlan[] = [
 function statusFor(
   subscriptionStatus: "active" | "past_due" | "canceled" | "expired" | "payment_failed",
   lastPaymentStatus: "completed" | "failed" | "refunded" = "completed",
+  subscriptionId = `subscription-test-${randomUUID()}`,
 ): ExternalPaymentStatus {
   const hasPaidPeriod = ["active", "past_due", "canceled"].includes(subscriptionStatus);
   return {
@@ -65,7 +66,7 @@ function statusFor(
     },
     subscriptions: [
       {
-        id: "subscription-test-1",
+        id: subscriptionId,
         plan_code: "monthly",
         amount_minor: 99_000,
         step_amount_minor: 99_000,
@@ -151,7 +152,8 @@ describeWithPostgres("external payment-service webhook entitlement lifecycle", (
     expect(userId).toBeTruthy();
     if (!userId) return;
 
-    let authoritativeStatus = statusFor("active");
+    const subscriptionId = `subscription-test-${randomUUID()}`;
+    let authoritativeStatus = statusFor("active", "completed", subscriptionId);
     const service = createExternalBillingService({
       pool: database.pool,
       config,
@@ -198,7 +200,7 @@ describeWithPostgres("external payment-service webhook entitlement lifecycle", (
     expect(entitlement.rows[0]?.status).toBe("active");
     expect(entitlement.rows[0]?.ends_at.toISOString()).toBe(periodEnd);
 
-    authoritativeStatus = statusFor("canceled");
+    authoritativeStatus = statusFor("canceled", "completed", subscriptionId);
     const canceled = signedEvent(
       userId,
       `cancel-${randomUUID()}`,
@@ -216,7 +218,7 @@ describeWithPostgres("external payment-service webhook entitlement lifecycle", (
     expect(entitlement.rows[0]?.status).toBe("cancelled");
     expect(entitlement.rows[0]?.ends_at.toISOString()).toBe(periodEnd);
 
-    authoritativeStatus = statusFor("expired", "failed");
+    authoritativeStatus = statusFor("expired", "failed", subscriptionId);
     const stale = signedEvent(
       userId,
       `stale-${randomUUID()}`,
@@ -233,7 +235,7 @@ describeWithPostgres("external payment-service webhook entitlement lifecycle", (
     );
     expect(staleEntitlement.rows[0]?.status).toBe("cancelled");
 
-    authoritativeStatus = statusFor("canceled", "refunded");
+    authoritativeStatus = statusFor("canceled", "refunded", subscriptionId);
     const refunded = signedEvent(
       userId,
       `refund-${randomUUID()}`,
@@ -313,10 +315,11 @@ describeWithPostgres("external payment-service webhook entitlement lifecycle", (
       ],
     );
 
+    const subscriptionId = `subscription-test-${randomUUID()}`;
     const service = createExternalBillingService({
       pool: database.pool,
       config,
-      client: fakeClient(() => statusFor("active")),
+      client: fakeClient(() => statusFor("active", "completed", subscriptionId)),
       now: () => fixedNow,
     });
 
@@ -328,7 +331,7 @@ describeWithPostgres("external payment-service webhook entitlement lifecycle", (
       "2026-09-07T10:30:00.000Z",
       {
         paymentId,
-        subscriptionId: "subscription-test-1",
+        subscriptionId,
         amountMinor: 99_000,
         planCode: "monthly",
         chargeKind: "full",

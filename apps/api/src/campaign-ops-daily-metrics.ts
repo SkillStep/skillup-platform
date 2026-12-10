@@ -137,12 +137,79 @@ function isInsufficientBalanceFailure(reason: string): boolean {
  * - Insufficient balance: payment_orders debit failures (excluded from wallet-link Failure)
  * - trafficFilter=tiktok_paid: only rows with non-empty attribution/event ttclid
  */
+const ATTR_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+
+/**
+ * Build AND clauses matching campaign URL attributes on commercial_events.properties
+ * or intent/payment attribution jsonb. Values are parameterized (never interpolated).
+ */
+export function buildAttributeMatchSql(
+  attributes: Readonly<Record<string, string>>,
+  kind: "event" | "attribution",
+  startParamIndex: number,
+): Readonly<{ clause: string; values: readonly string[]; nextIndex: number }> {
+  const values: string[] = [];
+  const parts: string[] = [];
+  let index = startParamIndex;
+
+  for (const [rawKey, rawValue] of Object.entries(attributes)) {
+    const key = rawKey.trim();
+    const value = rawValue.trim();
+    if (!key || !value || !ATTR_KEY_PATTERN.test(key)) continue;
+
+    values.push(value);
+    const param = `$${String(index)}`;
+    index += 1;
+
+    if (kind === "event") {
+      if (key === "utm" || key === "utm_source") {
+        parts.push(
+          `(lower(trim(coalesce(
+              nullif(properties #>> '{attribution,utm}', ''),
+              nullif(properties #>> '{utm}', ''),
+              nullif(properties #>> '{attribution,utm_source}', ''),
+              nullif(properties #>> '{utm_source}', ''),
+              ''
+            ))) = lower(trim(${param})))`,
+        );
+      } else {
+        parts.push(
+          `(lower(trim(coalesce(
+              nullif(properties #>> '{attribution,${key}}', ''),
+              nullif(properties #>> '{${key}}', ''),
+              ''
+            ))) = lower(trim(${param})))`,
+        );
+      }
+    } else if (key === "utm" || key === "utm_source") {
+      parts.push(
+        `(lower(trim(coalesce(
+            nullif(attribution->>'utm', ''),
+            nullif(attribution->>'utm_source', ''),
+            ''
+          ))) = lower(trim(${param})))`,
+      );
+    } else {
+      parts.push(
+        `(lower(trim(coalesce(nullif(attribution->>'${key}', ''), ''))) = lower(trim(${param})))`,
+      );
+    }
+  }
+
+  return {
+    clause: parts.length > 0 ? `and ${parts.join(" and ")}` : "",
+    values,
+    nextIndex: index,
+  };
+}
+
 export async function loadCampaignOpsDailyMetricsByDateRange(
   pool: DatabaseClient["pool"],
   options: Readonly<{
     from: Date;
     to: Date;
     trafficFilter?: CampaignOpsTrafficFilter;
+    attributeMatch?: Readonly<Record<string, string>>;
   }>,
 ): Promise<readonly CampaignOpsDailyMetrics[]> {
   const fromIso = options.from.toISOString();
@@ -152,6 +219,11 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
     trafficFilter === "tiktok_paid" ? `and ${COMMERCIAL_EVENT_PAID_TIKTOK_SQL}` : "";
   const attributionTikTokClause =
     trafficFilter === "tiktok_paid" ? `and ${ATTRIBUTION_PAID_TIKTOK_SQL}` : "";
+
+  const eventMatch = buildAttributeMatchSql(options.attributeMatch ?? {}, "event", 3);
+  const attributionMatch = buildAttributeMatchSql(options.attributeMatch ?? {}, "attribution", 3);
+  const eventParams = [fromIso, toIso, ...eventMatch.values];
+  const attributionParams = [fromIso, toIso, ...attributionMatch.values];
 
   const [funnel, network, paywallIntents, linkOutcomes, walletFailures, insufficientBalance] =
     await Promise.all([
@@ -165,8 +237,9 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
           and occurred_at < $2::timestamptz
           and event_name in ('landing_view', 'paywall_viewed')
           ${eventTikTokClause}
+          ${eventMatch.clause}
         group by 1, 2`,
-        [fromIso, toIso],
+        eventParams,
       ),
       pool.query<{ date: string; event_name: string; he_tag: string | null; count: string }>(
         `select
@@ -182,8 +255,9 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
           and occurred_at < $2::timestamptz
           and event_name in ('landing_view', 'paywall_viewed')
           ${eventTikTokClause}
+          ${eventMatch.clause}
         group by 1, 2, 3`,
-        [fromIso, toIso],
+        eventParams,
       ),
       // JazzCash paywall = intent created (user redirected / form started).
       pool.query<{ date: string; count: string }>(
@@ -194,8 +268,9 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
         where created_at >= $1::timestamptz
           and created_at < $2::timestamptz
           ${attributionTikTokClause}
+          ${attributionMatch.clause}
         group by 1`,
-        [fromIso, toIso],
+        attributionParams,
       ),
       // Wallet-link Success / MPIN / Failure outcomes — day of status change.
       pool.query<{ date: string; status: string; count: string }>(
@@ -208,8 +283,9 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
           and coalesce(updated_at, created_at) < $2::timestamptz
           and status in ('completed', 'failed')
           ${attributionTikTokClause}
+          ${attributionMatch.clause}
         group by 1, 2`,
-        [fromIso, toIso],
+        attributionParams,
       ),
       pool.query<{ date: string; reason: string; count: string }>(
         `select
@@ -225,8 +301,9 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
           and coalesce(updated_at, created_at) < $2::timestamptz
           and status = 'failed'
           ${attributionTikTokClause}
+          ${attributionMatch.clause}
         group by 1, 2`,
-        [fromIso, toIso],
+        attributionParams,
       ),
       pool.query<{ date: string; count: string }>(
         `select
@@ -241,8 +318,9 @@ export async function loadCampaignOpsDailyMetricsByDateRange(
             or coalesce(failure_code, '') ~* 'insufficient'
           )
           ${attributionTikTokClause}
+          ${attributionMatch.clause}
         group by 1`,
-        [fromIso, toIso],
+        attributionParams,
       ),
     ]);
 

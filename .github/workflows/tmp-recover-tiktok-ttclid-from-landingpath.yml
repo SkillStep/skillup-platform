@@ -1,0 +1,122 @@
+name: Temporary Recover ttclid From LandingPath
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recover:
+    name: Count recoverable ttclid in landingPath + access logs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: staging
+    steps:
+      - name: SSH
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST="$(printf '%s' "${STAGING_HOST:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          USER="$(printf '%s' "${STAGING_SSH_USER:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          [[ "$USER" == *"@"* ]] && USER="${USER%%@*}"
+          key="$RUNNER_TEMP/k"; kh="$RUNNER_TEMP/kh"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key"; chmod 600 "$key"
+          ssh-keyscan -H -T 10 "$HOST" > "$kh"; chmod 600 "$kh"
+          ssh -i "$key" -o BatchMode=yes -o ConnectTimeout=15 -o "UserKnownHostsFile=$kh" -o StrictHostKeyChecking=yes \
+            "${USER}@${HOST}" bash -s <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          API_CTN=skillup-api-staging-container
+          DATABASE_URL="$(docker exec "$API_CTN" printenv DATABASE_URL)"
+          run_sql() {
+            echo; echo "======== $1 ========"
+            docker run --rm --network container:"$API_CTN" postgres:16-alpine \
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -c "$2"
+          }
+
+          FROM4="2026-12-03 19:00:00+00"
+          TO7="2026-12-06 19:00:00+00"
+          TO10="2026-12-09 19:00:00+00"
+
+          run_sql "R1) recover ttclid from landingPath query (exclude Preview)" "
+          with base as (
+            select
+              to_char(date_trunc('day', occurred_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+              coalesce(properties #>> '{attribution,landingPath}', properties #>> '{landingPath}', '') as lp,
+              coalesce(properties #>> '{attribution,utm_source}', properties #>> '{utm_source}', '') as utm_source,
+              coalesce(properties #>> '{attribution,parameter}', properties #>> '{parameter}', '') as parameter,
+              coalesce(properties #>> '{attribution,landing}', properties #>> '{landing}', '') as landing
+            from commercial_events
+            where occurred_at >= timestamptz '${FROM4}' and occurred_at < timestamptz '${TO10}'
+              and event_name = 'paywall_viewed'
+          ),
+          tagged as (
+            select *,
+              (lp ~* 'ttclid=') as has_ttclid_q,
+              (lp ~* 'ttclid=E\\.C\\.P\\.Preview' or lp ~* 'ttclid=E_C_P_Preview' or lp ~* 'Preview_') as is_preview,
+              (landing = 'landing2' or lp ilike '%/landing2%') as is_landing2,
+              (lower(utm_source) in ('t','tiktok') or lp ~* '[?&]utm=T\\b' or lp ~* 'utm_source=tiktok') as is_tiktok_utm
+            from base
+          )
+          select day,
+            count(*) as paywall_all,
+            count(*) filter (where has_ttclid_q) as lp_ttclid_any,
+            count(*) filter (where has_ttclid_q and not is_preview) as lp_ttclid_paidish,
+            count(*) filter (where has_ttclid_q and not is_preview and is_landing2) as lp_ttclid_landing2,
+            count(*) filter (where has_ttclid_q and not is_preview and is_tiktok_utm) as lp_ttclid_utm_t,
+            count(*) filter (where is_preview) as preview_n,
+            count(*) filter (where is_landing2 and is_tiktok_utm and not has_ttclid_q) as landing2_t_no_ttclid
+          from tagged
+          group by 1 order by 1;
+          "
+
+          run_sql "R2) Dec4-6 extract distinct ttclid prefixes from landingPath" "
+          select
+            to_char(date_trunc('day', occurred_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+            substring(coalesce(properties #>> '{attribution,landingPath}', '') from 'ttclid=([^&]+)') as ttclid_value,
+            count(*) as n
+          from commercial_events
+          where occurred_at >= timestamptz '${FROM4}' and occurred_at < timestamptz '${TO7}'
+            and event_name = 'paywall_viewed'
+            and coalesce(properties #>> '{attribution,landingPath}', '') ~* 'ttclid='
+          group by 1, 2
+          order by 1, 3 desc
+          limit 40;
+          "
+
+          run_sql "R3) Dec4-6 landing2 + utm T/scotty WITHOUT ttclid in path (direct/organic gap)" "
+          select
+            to_char(date_trunc('day', occurred_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+            count(*) as n
+          from commercial_events
+          where occurred_at >= timestamptz '${FROM4}' and occurred_at < timestamptz '${TO7}'
+            and event_name = 'paywall_viewed'
+            and coalesce(properties #>> '{attribution,landing}', '') = 'landing2'
+            and lower(coalesce(properties #>> '{attribution,utm_source}', '')) in ('t','tiktok')
+            and coalesce(properties #>> '{attribution,landingPath}', '') !~* 'ttclid='
+          group by 1 order by 1;
+          "
+
+          echo
+          echo "======== LOG) sudo zgrep ttclid in nginx access Dec4-6 ========"
+          # access.log.5.gz = Dec 4, .4.gz = Dec 5, .3.gz = Dec 6 (approx from prior listing)
+          for f in /var/log/nginx/access.log.5.gz /var/log/nginx/access.log.4.gz /var/log/nginx/access.log.3.gz; do
+            echo "--- file=$f ---"
+            if [ -f "$f" ]; then
+              sudo -n zgrep -a -c -E 'ttclid=' "$f" 2>/dev/null || echo "zgrep_count_failed"
+              sudo -n zgrep -a -c -E 'ttclid=E\\.C\\.P\\.Preview|Preview_' "$f" 2>/dev/null || true
+              sudo -n zgrep -a -E 'ttclid=' "$f" 2>/dev/null | grep -a -E 'landing2' | head -n 5 || true
+              echo "landing2_ttclid_count=$(sudo -n zgrep -a -E 'landing2.*ttclid=|ttclid=.*landing2' "$f" 2>/dev/null | wc -l || echo 0)"
+            else
+              echo missing
+            fi
+          done
+
+          echo
+          echo "DONE recover landingPath ttclid"
+          REMOTE

@@ -31,9 +31,9 @@ export async function generateMetadata({ searchParams }: PageProps): Promise<Met
   const canonical = new URL(buildLanding2Path(campaign), publicAppUrl);
 
   return {
-    title: "SkillUp Premium — 20% Off Yearly | Learn AI Skills through Games",
+    title: "SkillUp Premium — Monthly | Learn AI Skills through Games",
     description:
-      "Get 20% off SkillUp Premium yearly. Learn AI Skills through games for better earning. Subscribe with JazzCash.",
+      "Subscribe to SkillUp Premium monthly with JazzCash. Learn AI Skills through games for better earning.",
     // Keep the site manifest linked so an already-installed desktop PWA can
     // refresh to scope=/en (landings out of scope). Still mark as non-apple-web-app.
     appleWebApp: {
@@ -43,9 +43,9 @@ export async function generateMetadata({ searchParams }: PageProps): Promise<Met
       canonical: canonical.toString(),
     },
     openGraph: {
-      title: "SkillUp Premium — 20% Off Yearly",
+      title: "SkillUp Premium — Monthly",
       description:
-        "Limited 20% off yearly Premium. Learn AI Skills through games. Subscribe with JazzCash.",
+        "SkillUp Premium monthly. Learn AI Skills through games. Subscribe with JazzCash.",
       url: canonical.toString(),
       type: "website",
     },
@@ -118,7 +118,7 @@ function Landing2Content({
       <div className={styles["aboveFold"]}>
         <section className={styles["hero"]} aria-labelledby="premium-hero-heading">
           <h1 id="premium-hero-heading" className={styles["visuallyHidden"]}>
-            Learn AI Skills through games for better earning — SkillUp Premium yearly
+            Learn AI Skills through games for better earning — SkillUp Premium monthly
           </h1>
           <LandingBanner
             desktopSrc="/landing/tiktok-campaign-banner-web-scotty.png"

@@ -2,6 +2,8 @@ import { createDatabaseClient } from "@skillup/database";
 
 import { createAccountLifecycleService } from "./account-lifecycle-service.js";
 import { createAdminService } from "./admin.js";
+import { createAdminCampaignService } from "./admin-campaign-service.js";
+import { registerAdminCampaignRoutes } from "./admin-campaign-routes.js";
 import { createAiJobService, registerAiJobRoutes } from "./ai-job-service.js";
 import { createAiJobStatusService, registerAiJobStatusRoutes } from "./ai-job-status.js";
 import { createAnalyticsService } from "./analytics-service.js";
@@ -192,6 +194,15 @@ registerPremiumReportingRoutes(app, {
   adminService,
   reportingService: premiumReportingService,
   membershipService: premiumMembershipService,
+});
+registerAdminCampaignRoutes(app, {
+  config,
+  authService,
+  adminService,
+  campaignService: createAdminCampaignService({
+    pool: database.pool,
+    adminService,
+  }),
 });
 registerPremiumFunnelEventRoutes(app, {
   config,

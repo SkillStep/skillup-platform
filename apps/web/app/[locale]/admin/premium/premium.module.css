@@ -31,7 +31,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.6rem 1rem;
-  align-items: baseline;
+  align-items: center;
   padding: 0.85rem 1rem;
   border: 1px solid #d9dde5;
   border-radius: 0.8rem;
@@ -57,6 +57,7 @@
 .filters button,
 .panelForm button,
 .actions button,
+.inlineActions button,
 .smallButton,
 .secondary {
   min-height: 2.65rem;
@@ -77,9 +78,9 @@
 }
 
 .tabActive,
-.filters button,
-.panelForm button:not(.secondary),
-.actions button:not(.secondary),
+.filters button:not(.secondary),
+.panelForm button:not(.secondary):not(.danger):not(.smallButton),
+.actions button:not(.secondary):not(.danger),
 .campaignCsvButton {
   border-color: #181b20;
   background: #181b20;
@@ -92,6 +93,7 @@
 .filters button:focus-visible,
 .panelForm button:focus-visible,
 .actions button:focus-visible,
+.inlineActions button:focus-visible,
 .smallButton:focus-visible,
 .download:focus-visible {
   outline: 3px solid #8ab4ff;
@@ -111,7 +113,8 @@
 }
 
 .filters label,
-.panelForm label {
+.panelForm label,
+.campaignParamRow label {
   display: grid;
   gap: 0.4rem;
   min-width: 0;
@@ -129,8 +132,12 @@
 .panelForm input,
 .panelForm select,
 .panelForm textarea,
+.campaignParamRow input,
+.campaignParamRow select,
 .case textarea {
+  box-sizing: border-box;
   width: 100%;
+  min-width: 0;
   min-height: 2.65rem;
   border: 1px solid #cbd1dc;
   border-radius: 0.65rem;
@@ -145,10 +152,24 @@
 .panelForm input:focus-visible,
 .panelForm select:focus-visible,
 .panelForm textarea:focus-visible,
+.campaignParamRow input:focus-visible,
+.campaignParamRow select:focus-visible,
 .case textarea:focus-visible {
   outline: 3px solid #8ab4ff;
   outline-offset: 1px;
   border-color: #365da8;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .search {
@@ -582,6 +603,133 @@ button:disabled {
 @media (max-width: 900px) {
   .campaignDetailedGrid {
     grid-template-columns: 1fr;
+  }
+}
+
+.campaignParamHeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.campaignParamTitle {
+  display: block;
+  color: #525a67;
+  font-size: 0.8rem;
+  font-weight: 750;
+}
+
+.campaignParamHeader .hint {
+  margin: 0.25rem 0 0;
+}
+
+.campaignParamList {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.campaignParamHead,
+.campaignParamRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.35fr) 5.75rem;
+  gap: 0.65rem;
+  align-items: start;
+}
+
+.campaignParamHead {
+  padding: 0 0.1rem;
+  color: #5a6270;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.campaignParamRow {
+  padding: 0.75rem;
+  border: 1px solid #e1e4ea;
+  border-radius: 0.8rem;
+  background: #fff;
+}
+
+.campaignParamRow label {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.campaignParamRow small {
+  color: #68717f;
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
+.campaignParamRow .smallButton {
+  margin-top: 0.1rem;
+}
+
+.campaignParamCustomKey {
+  margin-top: 0.15rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.campaignUrlPreview {
+  display: grid;
+  gap: 0.3rem;
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.campaignUrlPreview strong {
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.campaignUrlPreview code {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #181b20;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.campaignListItemTop {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.campaignListItemTop h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.campaignListUrl {
+  color: #667081;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 980px) {
+  .campaignParamHead,
+  .campaignParamRow {
+    grid-template-columns: 1fr;
+  }
+
+  .campaignParamHead span:last-child {
+    display: none;
+  }
+
+  .campaignParamRow .smallButton {
+    width: 100%;
   }
 }
 

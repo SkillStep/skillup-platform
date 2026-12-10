@@ -1,0 +1,227 @@
+name: Temporary Recover TikTok History Dec4-6
+
+# READ-ONLY recovery: access logs + DB signals for Dec 4–6 ttclid / campaign attribution.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recover:
+    name: Recover Dec4-6 campaign signals (skillupshop.com host)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # "staging" GH environment = live skillupshop.com deploy host (main).
+    environment: staging
+    steps:
+      - name: SSH recovery probe
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST="$(printf '%s' "${STAGING_HOST:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          USER="$(printf '%s' "${STAGING_SSH_USER:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          if [[ "$USER" == *"@"* ]]; then USER="${USER%%@*}"; fi
+          test -n "$HOST" && test -n "$USER" && test -n "${STAGING_SSH_KEY:-}"
+          key_file="$RUNNER_TEMP/rec-key"; known="$RUNNER_TEMP/rec-kh"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key_file"; chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$HOST" > "$known"; chmod 600 "$known"
+          ssh -i "$key_file" -o BatchMode=yes -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$known" -o StrictHostKeyChecking=yes \
+            "${USER}@${HOST}" bash -s <<'REMOTE'
+          set -euo pipefail
+          APP_DIR=""; for c in /opt/skillup /opt/skillup-production; do [ -d "$c" ] && APP_DIR="$c" && break; done
+          test -n "$APP_DIR"; cd "$APP_DIR"; echo "APP_DIR=$(pwd)"
+          API_CTN=""
+          for name in skillup-api-staging-container skillup-api-production-container; do
+            docker ps --format '{{.Names}}' | grep -qx "$name" && API_CTN="$name" && break
+          done
+          echo "API_CTN=${API_CTN:-none}"
+          echo "HEALTH=$(curl -fsS --max-time 5 http://127.0.0.1:3020/api/health 2>/dev/null || echo none)"
+
+          strip() { local v="$1"; v="${v%\"}"; v="${v#\"}"; printf '%s' "$v"; }
+          DATABASE_URL="$(strip "$(docker exec "$API_CTN" printenv DATABASE_URL 2>/dev/null || true)")"
+          test -n "$DATABASE_URL"
+          run_sql() {
+            echo; echo "======== $1 ========"
+            docker run --rm --network container:"$API_CTN" postgres:16-alpine \
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -c "$2"
+          }
+
+          FROM4="2026-12-03 19:00:00+00"
+          TO7="2026-12-06 19:00:00+00"   # end exclusive = Dec 7 00:00 PKT
+          FROM7="2026-12-06 19:00:00+00"
+          TO10="2026-12-09 19:00:00+00"
+
+          echo
+          echo "======== LOG) locate access / nginx logs ========"
+          for p in \
+            /var/log/nginx \
+            /var/log/caddy \
+            /opt/skillup/logs \
+            /opt/skillup-production/logs \
+            /var/lib/docker/containers \
+            /opt/skillup/nginx \
+            ; do
+            if [ -d "$p" ] || [ -f "$p" ]; then
+              echo "FOUND path=$p"
+              ls -lah "$p" 2>/dev/null | head -n 40 || true
+            fi
+          done
+          echo "--- docker nginx/gateway containers ---"
+          docker ps --format '{{.Names}}' | grep -Ei 'nginx|gateway|caddy|traefik|proxy' || true
+          # Search rotated access logs for ttclid on Dec 4-6 (bounded).
+          echo "--- ripgrep ttclid in common log dirs (timeout) ---"
+          timeout 45 bash -c '
+            set +e
+            for root in /var/log/nginx /var/log /opt/skillup/logs /opt/skillup/nginx; do
+              [ -d "$root" ] || continue
+              echo "scan $root"
+              grep -R -a -m 20 -E "ttclid=|ttclid%3D" "$root" 2>/dev/null | head -n 30
+            done
+            # docker json logs for web (last files only)
+            WEB=$(docker ps --format "{{.Names}}" | grep -E "skillup-web" | head -n1)
+            if [ -n "$WEB" ]; then
+              echo "docker logs $WEB (ttclid sample)"
+              docker logs --since 2026-12-04T00:00:00 --until 2026-12-07T00:00:00 "$WEB" 2>&1 | grep -a -m 30 -E "ttclid" | head -n 30
+            fi
+            GATE=$(docker ps --format "{{.Names}}" | grep -Ei "nginx|gateway|caddy" | head -n1)
+            if [ -n "$GATE" ]; then
+              echo "docker logs $GATE (ttclid/landing2 sample)"
+              docker logs --since 2026-12-04T00:00:00 --until 2026-12-07T00:00:00 "$GATE" 2>&1 | grep -a -m 40 -Ei "ttclid|landing2" | head -n 40
+            fi
+          ' || echo "log scan timed out / no matches"
+
+          run_sql "DB1) Dec4-6 commercial_events event_name breakdown" "
+          select event_name, count(*) as n
+          from commercial_events
+          where occurred_at >= timestamptz '${FROM4}' and occurred_at < timestamptz '${TO7}'
+          group by 1 order by 2 desc limit 40;
+          "
+
+          run_sql "DB2) Dec4-6 paywall_viewed attribution key presence" "
+          select
+            to_char(date_trunc('day', occurred_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+            count(*) as n,
+            count(*) filter (where nullif(trim(coalesce(properties #>> '{attribution,ttclid}', properties #>> '{ttclid}', '')), '') is not null) as with_ttclid,
+            count(*) filter (where coalesce(properties #>> '{attribution,landingPath}', properties #>> '{landingPath}', properties #>> '{attribution,landing}', '') ilike '%landing2%') as landing2,
+            count(*) filter (where lower(coalesce(properties #>> '{attribution,utm_source}', properties #>> '{utm_source}', properties #>> '{attribution,utm}', '')) like '%tiktok%') as utm_tiktok,
+            count(*) filter (where lower(coalesce(properties #>> '{attribution,platform}', properties #>> '{platform}', '')) in ('t','tiktok')) as platform_t,
+            count(*) filter (where coalesce(properties #>> '{attribution,parameter}', properties #>> '{parameter}', '') <> '') as has_parameter,
+            count(*) filter (where coalesce(properties #>> '{attribution,he}', properties #>> '{he}', '') <> '') as has_he
+          from commercial_events
+          where occurred_at >= timestamptz '${FROM4}' and occurred_at < timestamptz '${TO7}'
+            and event_name = 'paywall_viewed'
+          group by 1 order by 1;
+          "
+
+          run_sql "DB3) Dec4-6 sample properties keys (no PII values beyond prefixes)" "
+          select
+            to_char(occurred_at at time zone 'Asia/Karachi', 'YYYY-MM-DD HH24:MI') as pkt,
+            left(coalesce(properties #>> '{attribution,ttclid}', properties #>> '{ttclid}', ''), 12) as ttclid_prefix,
+            coalesce(properties #>> '{attribution,landingPath}', properties #>> '{landingPath}', '') as landing_path,
+            coalesce(properties #>> '{attribution,utm_source}', properties #>> '{utm_source}', '') as utm_source,
+            coalesce(properties #>> '{attribution,utm_campaign}', properties #>> '{utm_campaign}', '') as utm_campaign,
+            coalesce(properties #>> '{attribution,parameter}', properties #>> '{parameter}', '') as parameter,
+            coalesce(properties #>> '{attribution,platform}', properties #>> '{platform}', '') as platform,
+            coalesce(properties #>> '{attribution,he}', properties #>> '{he}', '') as he,
+            left(coalesce(properties::text, ''), 180) as props_prefix
+          from commercial_events
+          where occurred_at >= timestamptz '${FROM4}' and occurred_at < timestamptz '${TO7}'
+            and event_name = 'paywall_viewed'
+          order by occurred_at
+          limit 25;
+          "
+
+          run_sql "DB4) Dec4-6 property jsonb top-level keys frequency" "
+          select key, count(*) as n
+          from commercial_events e
+          cross join lateral jsonb_object_keys(e.properties) as key
+          where occurred_at >= timestamptz '${FROM4}' and occurred_at < timestamptz '${TO7}'
+            and event_name = 'paywall_viewed'
+          group by 1 order by 2 desc limit 40;
+          "
+
+          run_sql "DB5) wallet intents before Dec 7" "
+          select
+            to_char(date_trunc('day', created_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+            status,
+            count(*) as n,
+            count(*) filter (where nullif(trim(coalesce(attribution->>'ttclid','')), '') is not null) as with_ttclid,
+            count(*) filter (where coalesce(attribution->>'landingPath','') ilike '%landing2%'
+               or lower(coalesce(attribution->>'utm_source','')) like '%tiktok%'
+               or lower(coalesce(attribution->>'platform','')) in ('t','tiktok')) as tiktokish
+          from jazzcash_wallet_link_intents
+          where created_at >= timestamptz '${FROM4}' and created_at < timestamptz '${TO7}'
+          group by 1, 2 order by 1, 2;
+          "
+
+          run_sql "DB6) payment_orders Dec4-6 attribution" "
+          select
+            to_char(date_trunc('day', created_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+            status,
+            count(*) as n,
+            count(*) filter (where nullif(trim(coalesce(attribution->>'ttclid','')), '') is not null) as with_ttclid
+          from payment_orders
+          where created_at >= timestamptz '${FROM4}' and created_at < timestamptz '${TO7}'
+          group by 1, 2 order by 1, 2;
+          "
+
+          run_sql "DB7) any row anywhere with ttclid before Dec 7 00:00 PKT" "
+          select 'commercial_events' as src, count(*) as n,
+            to_char(min(occurred_at) at time zone 'Asia/Karachi', 'YYYY-MM-DD HH24:MI:SS') as first_pkt
+          from commercial_events
+          where occurred_at < timestamptz '${TO7}'
+            and nullif(trim(coalesce(properties #>> '{attribution,ttclid}', properties #>> '{ttclid}', '')), '') is not null
+          union all
+          select 'jazzcash_wallet_link_intents', count(*),
+            to_char(min(created_at) at time zone 'Asia/Karachi', 'YYYY-MM-DD HH24:MI:SS')
+          from jazzcash_wallet_link_intents
+          where created_at < timestamptz '${TO7}'
+            and nullif(trim(coalesce(attribution->>'ttclid','')), '') is not null
+          union all
+          select 'payment_orders', count(*),
+            to_char(min(created_at) at time zone 'Asia/Karachi', 'YYYY-MM-DD HH24:MI:SS')
+          from payment_orders
+          where created_at < timestamptz '${TO7}'
+            and nullif(trim(coalesce(attribution->>'ttclid','')), '') is not null;
+          "
+
+          run_sql "DB8) Dec4-6 vs Dec7+ paywall landingPath / parameter / utm (campaign-ish heuristic)" "
+          with days as (
+            select
+              to_char(date_trunc('day', occurred_at at time zone 'Asia/Karachi'), 'YYYY-MM-DD') as day,
+              coalesce(properties #>> '{attribution,landingPath}', properties #>> '{landingPath}', '') as landing_path,
+              coalesce(properties #>> '{attribution,parameter}', properties #>> '{parameter}', '') as parameter,
+              coalesce(properties #>> '{attribution,utm_source}', properties #>> '{utm_source}', '') as utm_source,
+              nullif(trim(coalesce(properties #>> '{attribution,ttclid}', properties #>> '{ttclid}', '')), '') as ttclid
+            from commercial_events
+            where occurred_at >= timestamptz '${FROM4}' and occurred_at < timestamptz '${TO10}'
+              and event_name = 'paywall_viewed'
+          )
+          select day,
+            count(*) as paywall_n,
+            count(*) filter (where ttclid is not null) as ttclid_n,
+            count(*) filter (where landing_path ilike '%landing2%') as landing2_n,
+            count(*) filter (where parameter in ('scotty','default','20percentoff') or parameter <> '') as has_param_n,
+            count(*) filter (where lower(utm_source) like '%tiktok%') as utm_tiktok_n
+          from days
+          group by 1 order by 1;
+          "
+
+          run_sql "DB9) list relations that might hold sessions / requests" "
+          select table_name from information_schema.tables
+          where table_schema='public'
+            and (table_name ilike '%session%' or table_name ilike '%request%' or table_name ilike '%audit%'
+              or table_name ilike '%event%' or table_name ilike '%analytics%' or table_name ilike '%utm%'
+              or table_name ilike '%attribution%' or table_name ilike '%click%')
+          order by 1;
+          "
+
+          echo
+          echo "DONE recovery probe"
+          REMOTE

@@ -1,0 +1,116 @@
+name: Temporary Watch Staging E2E Logs
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Host environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - codistan-staging
+        default: codistan-staging
+      watch_minutes:
+        description: How long to tail logs
+        required: true
+        type: string
+        default: "45"
+      phone_local:
+        description: Optional MSISDN digits to highlight (e.g. 03123456789)
+        required: false
+        type: string
+        default: "03123456789"
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: Tail web+api logs for E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: ${{ inputs.target_environment }}
+    steps:
+      - name: Tail filtered docker logs
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          TARGET_ENV: ${{ inputs.target_environment }}
+          WATCH_MINUTES: ${{ inputs.watch_minutes }}
+          PHONE_LOCAL: ${{ inputs.phone_local }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_file="$RUNNER_TEMP/staging-watch-key"
+          known_hosts_file="$RUNNER_TEMP/staging-watch-known-hosts"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$STAGING_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          echo "Watching E2E logs on ${TARGET_ENV} for ${WATCH_MINUTES}m phone=${PHONE_LOCAL}"
+
+          ssh \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=4 \
+            -o "UserKnownHostsFile=$known_hosts_file" \
+            -o StrictHostKeyChecking=yes \
+            "$STAGING_SSH_USER@$STAGING_HOST" \
+            "WATCH_MINUTES=$(printf '%q' "$WATCH_MINUTES") PHONE_LOCAL=$(printf '%q' "$PHONE_LOCAL") bash -s" <<'REMOTE'
+          set -euo pipefail
+          WEB_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-web' | head -n1 || true)"
+          API_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-api' | head -n1 || true)"
+          echo "web=$WEB_CTN api=$API_CTN"
+          test -n "$WEB_CTN"
+          test -n "$API_CTN"
+
+          digits="$(printf '%s' "${PHONE_LOCAL:-}" | tr -cd '0-9')"
+          last10=""
+          e164=""
+          if [ "${#digits}" -ge 10 ]; then
+            last10="${digits: -10}"
+            e164="+92${last10}"
+          fi
+
+          SECONDS_TOTAL=$(( WATCH_MINUTES * 60 ))
+          echo "=== watch start $(date -u +%Y-%m-%dT%H:%M:%SZ) for ${SECONDS_TOTAL}s ==="
+          echo "Filter highlights: tiktok|gtag|gtm|ga4|landing|jazzcash|payment|webhook|otp|auth|subscribe|campaign|pixel|events-api|${digits}|${last10}|${e164}"
+
+          # Stream both containers; keep lines that look like E2E / analytics / billing.
+          FILTER='tiktok|TikTok|ttq|gtag|GTM|ga4|GA4|google-analytics|googletagmanager|landing2|landing_view|view_item|add_to_cart|begin_checkout|purchase|Subscribe|InitiateCheckout|AddPaymentInfo|PageView|ViewContent|jazzcash|JazzCash|payment|webhook|otp|auth|challenge|wallet|subscription|campaign|pixel|events.api|tiktok-event|conversion-receipt|premium|entitlement|03123456789|3123456789|\+923123456789'
+          if [ -n "$digits" ]; then
+            FILTER="${FILTER}|${digits}|${last10}|${e164}"
+          fi
+
+          # docker logs accepts a single container — tail web + api in parallel.
+          mkdir -p /tmp/skillup-e2e-watch
+          : > /tmp/skillup-e2e-watch/combined.log
+          (
+            timeout "${SECONDS_TOTAL}s" docker logs -f --since 30s "$WEB_CTN" 2>&1 \
+              | sed -u "s/^/[web] /" \
+              | grep -E --line-buffered "$FILTER" \
+              || true
+          ) >> /tmp/skillup-e2e-watch/combined.log &
+          web_pid=$!
+          (
+            timeout "${SECONDS_TOTAL}s" docker logs -f --since 30s "$API_CTN" 2>&1 \
+              | sed -u "s/^/[api] /" \
+              | grep -E --line-buffered "$FILTER" \
+              || true
+          ) >> /tmp/skillup-e2e-watch/combined.log &
+          api_pid=$!
+
+          # Live mirror to job logs while watchers run.
+          touch /tmp/skillup-e2e-watch/combined.log
+          timeout "${SECONDS_TOTAL}s" tail -n +1 -F /tmp/skillup-e2e-watch/combined.log || true
+          wait "$web_pid" "$api_pid" || true
+
+          echo "=== matched lines (count) ==="
+          wc -l /tmp/skillup-e2e-watch/combined.log || true
+          echo "=== watch end $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          REMOTE

@@ -260,6 +260,20 @@
       "when": 1795000000000,
       "tag": "0036_wallet_link_intent_failure",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797000000000,
+      "tag": "0037_wallet_link_intent_failure_ensure",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798000000000,
+      "tag": "0038_admin_campaign_definitions",
+      "breakpoints": true
     }
   ]
 }
