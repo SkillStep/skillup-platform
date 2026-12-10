@@ -1,8 +1,10 @@
 "use client";
 
+import type { Route } from "next";
 import Link from "next/link";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
+import { withReturnTo } from "../../../../lib/return-to";
 import styles from "./level-player.module.css";
 
 type Locale = "en" | "ur";
@@ -173,7 +175,8 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
         signal: controller.signal,
       });
       if (response.status === 401) {
-        window.location.replace(`/${locale}/sign-in`);
+        const returnTo = `${window.location.pathname}${window.location.search}`;
+        window.location.replace(withReturnTo(`/${locale}/sign-in`, returnTo));
         return null;
       }
       if (!response.ok) throw new Error(await readApiMessage(response));
@@ -187,7 +190,8 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
         signal: controller.signal,
       });
       if (response.status === 401) {
-        window.location.replace(`/${locale}/sign-in`);
+        const returnTo = `${window.location.pathname}${window.location.search}`;
+        window.location.replace(withReturnTo(`/${locale}/sign-in`, returnTo));
         return null;
       }
       if (response.status === 404) return null;
@@ -378,14 +382,23 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
   }
 
   if (!session) {
+    const learnReturnTo = `/${locale}/learn/${levelId}`;
     return (
       <section className={styles["player"]}>
         <div className={styles["loading"]}>
           <h1>This level is unavailable</h1>
           <p>{systemMessage ?? "The level could not be opened safely."}</p>
-          <Link className={styles["homeButton"]} href={`/${locale}`}>
-            Return home
-          </Link>
+          <div className={styles["actionRow"]}>
+            <Link
+              className={styles["homeButton"]}
+              href={withReturnTo(`/${locale}/pricing`, learnReturnTo) as Route}
+            >
+              Goto Premium
+            </Link>
+            <Link className={styles["secondaryButton"]} href={`/${locale}`}>
+              Return home
+            </Link>
+          </div>
         </div>
       </section>
     );

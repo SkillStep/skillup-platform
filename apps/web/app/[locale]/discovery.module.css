@@ -545,6 +545,19 @@
     grid-template-columns: 1fr;
   }
 
+  /* Mobile: Start learning above Learning outcomes */
+  .pathLevelsOrder {
+    order: 1;
+  }
+
+  .pathOutcomesOrder {
+    order: 2;
+  }
+
+  .pathSecondaryOrder {
+    order: 3;
+  }
+
   .siteFooter {
     align-items: flex-start;
     grid-template-columns: 1fr;

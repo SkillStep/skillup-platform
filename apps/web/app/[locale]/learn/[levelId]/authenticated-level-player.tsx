@@ -1,5 +1,6 @@
 "use client";
 
+import type { Route } from "next";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -64,9 +65,19 @@ export function AuthenticatedLevelPlayer({ levelId, locale }: AuthenticatedLevel
             : (message ?? "The level could not be opened safely.")}
         </p>
         {state === "unavailable" ? (
-          <Link className={styles["homeButton"]} href={`/${locale}`}>
-            Return home
-          </Link>
+          <div className={styles["actionRow"]}>
+            <Link
+              className={styles["homeButton"]}
+              href={
+                withReturnTo(`/${locale}/pricing`, `/${locale}/learn/${levelId}`) as Route
+              }
+            >
+              Goto Premium
+            </Link>
+            <Link className={styles["secondaryButton"]} href={`/${locale}`}>
+              Return home
+            </Link>
+          </div>
         ) : null}
       </div>
     </section>

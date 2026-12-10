@@ -96,9 +96,6 @@ export default async function PathPage({ params }: PageProps) {
               <span>{skill.reviewCadence}</span>
             </div>
             <div className={styles["cardLinks"]}>
-              <Link className={styles["primaryLink"]} href={`/en/learn/${skill.levelId}`}>
-                Start reviewed practice
-              </Link>
               <Link className={styles["secondaryLink"]} href={`/en/skills/${skill.slug}`}>
                 Read skill overview
               </Link>
@@ -107,7 +104,12 @@ export default async function PathPage({ params }: PageProps) {
         </MotionReveal>
 
         <div className={styles["contentGrid"]}>
-          <MotionReveal variant="fade-up" delayMs={40} durationMs={600}>
+          <MotionReveal
+            className={styles["pathOutcomesOrder"]}
+            variant="fade-up"
+            delayMs={40}
+            durationMs={600}
+          >
             <section className={styles["outcomeCard"]} aria-labelledby="path-outcomes-title">
               <h2 id="path-outcomes-title">Learning outcomes</h2>
               <ul>
@@ -118,9 +120,14 @@ export default async function PathPage({ params }: PageProps) {
             </section>
           </MotionReveal>
 
-          <MotionReveal variant="fade-up" delayMs={100} durationMs={600}>
+          <MotionReveal
+            className={styles["pathLevelsOrder"]}
+            variant="fade-up"
+            delayMs={100}
+            durationMs={600}
+          >
             <section className={styles["contentCard"]} aria-labelledby="path-structure-title">
-              <h2 id="path-structure-title">Published levels by module</h2>
+              <h2 id="path-structure-title">Start learning</h2>
               <p>
                 The lessons below are published and have verified practice challenges. Starting a
                 particular level may require signing in, completing prerequisites or having Premium.
@@ -145,7 +152,12 @@ export default async function PathPage({ params }: PageProps) {
             </section>
           </MotionReveal>
 
-          <MotionReveal variant="fade-up" delayMs={160} durationMs={600}>
+          <MotionReveal
+            className={styles["pathSecondaryOrder"]}
+            variant="fade-up"
+            delayMs={160}
+            durationMs={600}
+          >
             <section className={styles["contentCard"]} aria-labelledby="challenge-types-title">
               <h2 id="challenge-types-title">Practice formats</h2>
               <ul>
@@ -156,7 +168,12 @@ export default async function PathPage({ params }: PageProps) {
             </section>
           </MotionReveal>
 
-          <MotionReveal variant="fade-up" delayMs={220} durationMs={600}>
+          <MotionReveal
+            className={styles["pathSecondaryOrder"]}
+            variant="fade-up"
+            delayMs={220}
+            durationMs={600}
+          >
             <section className={styles["contentCard"]} aria-labelledby="publication-title">
               <h2 id="publication-title">Publication standard</h2>
               <p>

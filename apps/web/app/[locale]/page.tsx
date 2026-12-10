@@ -1,11 +1,13 @@
 import { canonicalUrl } from "@skillup/discoverability";
 import type { Metadata } from "next";
+import type { Route } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { publishedLaunchPaths } from "../../lib/home-content";
+import { pathPracticeSummary, publishedLaunchPaths } from "../../lib/home-content";
 import { loadPublishedPublicSkills } from "../../lib/live-catalog";
+import { withReturnTo } from "../../lib/return-to";
 import { PublicFooter, PublicHeader } from "./discovery-shell";
 import { HomePaymentBanner } from "./home-payment-banner";
 import { HomeReveal } from "./home-reveal";
@@ -20,6 +22,17 @@ type PageProps = Readonly<{
 }>;
 
 const publicAppUrl = process.env["PUBLIC_APP_URL"] ?? "http://localhost:3000";
+
+const morePathImages = [
+  "/home/step-progress.jpeg",
+  "/home/path-freelance.png",
+  "/home/path-marketing.png",
+  "/home/path-more-1.jpg",
+  "/home/path-more-2.jpg",
+  "/home/path-more-3.jpg",
+  "/home/path-more-4.jpg",
+  "/home/path-more-5.jpg",
+] as const;
 
 const learningSteps = [
   {
@@ -40,8 +53,8 @@ const learningSteps = [
     number: "3",
     title: "See your progress",
     body: "Understand mistakes, unlock levels and watch improvement over time.",
-    image: "/home/step-progress.jpeg",
-    alt: "Learner celebrating visible SkillUp progress",
+    image: "/home/step-choose-goal.jpeg",
+    alt: "Learner choosing a SkillUp goal on a laptop",
   },
 ] as const;
 
@@ -187,52 +200,50 @@ export default async function EnglishHomePage({ params, searchParams }: PageProp
           </HomeReveal>
 
           <div className="path-grid path-grid-featured">
-            {featuredPaths.map((path, index) => (
-              <HomeReveal key={path.slug} variant="fade-up" delayMs={index * 140} durationMs={700}>
-                <article className="path-card path-card-featured">
-                  <div className="path-card-media" aria-hidden="true">
-                    <Image
-                      src={
-                        path.status === "pilot"
-                          ? "/home/path-interview.png"
-                          : "/home/path-study.png"
-                      }
-                      alt=""
-                      width={720}
-                      height={420}
-                      className="path-card-image"
-                      sizes="(max-width: 820px) 100vw, 50vw"
-                    />
-                    <span
-                      className={`status status-${path.status === "pilot" ? "pilot" : "planned"}`}
-                    >
-                      {path.status === "pilot" ? "Reviewed pilot" : "Available now"}
-                    </span>
-                  </div>
-                  <div className="path-card-body">
-                    <h3>{path.title}</h3>
-                    <p>{path.summary}</p>
-                    <ul className="path-features" aria-label="Path features">
-                      <li>Short levels</li>
-                      <li>Visible progress</li>
-                    </ul>
-                    <div className="hero-actions">
-                      {path.levelId ? (
-                        <Link className="button button-primary" href={`/en/learn/${path.levelId}`}>
-                          Start learning
-                          <span aria-hidden="true">→</span>
-                        </Link>
-                      ) : (
-                        <Link className="button button-secondary" href={`/en/paths/${path.slug}`}>
+            {featuredPaths.map((path, index) => {
+              const practiceSummary = pathPracticeSummary(path);
+              return (
+                <HomeReveal
+                  key={path.slug}
+                  variant="fade-up"
+                  delayMs={index * 140}
+                  durationMs={700}
+                >
+                  <article className="path-card path-card-featured">
+                    <div className="path-card-media" aria-hidden="true">
+                      <Image
+                        src={
+                          path.status === "pilot"
+                            ? "/home/path-interview.png"
+                            : "/home/path-study.png"
+                        }
+                        alt=""
+                        width={720}
+                        height={420}
+                        className="path-card-image"
+                        sizes="(max-width: 820px) 100vw, 50vw"
+                      />
+                    </div>
+                    <div className="path-card-body">
+                      <h3>{path.title}</h3>
+                      <p>{path.summary}</p>
+                      {practiceSummary ? (
+                        <p className="path-practice-summary">{practiceSummary}</p>
+                      ) : null}
+                      <div className="hero-actions">
+                        <Link
+                          className="button button-primary"
+                          href={withReturnTo("/en/pricing", `/en/paths/${path.slug}`) as Route}
+                        >
                           View course
                           <span aria-hidden="true">→</span>
                         </Link>
-                      )}
+                      </div>
                     </div>
-                  </div>
-                </article>
-              </HomeReveal>
-            ))}
+                  </article>
+                </HomeReveal>
+              );
+            })}
           </div>
 
           {morePaths.length > 0 ? (
@@ -248,12 +259,7 @@ export default async function EnglishHomePage({ params, searchParams }: PageProp
               </HomeReveal>
               <div className="path-grid path-grid-more">
                 {morePaths.map((path, index) => {
-                  const morePathImage =
-                    index === 0
-                      ? "/home/step-progress.jpeg"
-                      : index === 1
-                        ? "/home/path-freelance.png"
-                        : "/home/path-marketing.png";
+                  const morePathImage = morePathImages[index % morePathImages.length]!;
 
                   return (
                     <HomeReveal
@@ -272,12 +278,15 @@ export default async function EnglishHomePage({ params, searchParams }: PageProp
                             className="path-card-image"
                             sizes="(max-width: 820px) 100vw, 33vw"
                           />
-                          <span className="status status-planned">Published</span>
+                          <span className="status status-planned">Premium</span>
                         </div>
                         <div className="path-card-body path-card-body-compact">
                           <h3>{path.title}</h3>
                           <p>{path.summary}</p>
-                          <Link className="button button-secondary" href={`/en/paths/${path.slug}`}>
+                          <Link
+                            className="button button-secondary"
+                            href={withReturnTo("/en/pricing", `/en/paths/${path.slug}`) as Route}
+                          >
                             View course
                             <span aria-hidden="true">→</span>
                           </Link>

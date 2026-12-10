@@ -2,6 +2,7 @@ import { canonicalUrl } from "@skillup/discoverability";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
+import { safeReturnTo } from "../../../lib/return-to";
 import { JsonLd, PublicFooter, PublicHeader } from "../discovery-shell";
 import { MotionReveal } from "../motion-reveal";
 import { PremiumOffer } from "./premium-offer";
@@ -9,6 +10,7 @@ import styles from "./pricing.module.css";
 
 type PageProps = Readonly<{
   params: Promise<{ locale: string }>;
+  searchParams: Promise<{ returnTo?: string | string[] }>;
 }>;
 
 type Plan = Readonly<{
@@ -133,10 +135,11 @@ async function loadPlans(): Promise<readonly Plan[]> {
   }));
 }
 
-export default async function PricingPage({ params }: PageProps) {
-  const { locale } = await params;
+export default async function PricingPage({ params, searchParams }: PageProps) {
+  const [{ locale }, query] = await Promise.all([params, searchParams]);
   if (locale !== "en") notFound();
   const plans = await loadPlans();
+  const returnTo = safeReturnTo(query.returnTo, "");
 
   return (
     <>
@@ -154,7 +157,7 @@ export default async function PricingPage({ params }: PageProps) {
         </MotionReveal>
 
         <MotionReveal variant="zoom-in" delayMs={80} durationMs={700}>
-          <PremiumOffer plans={plans} />
+          <PremiumOffer plans={plans} returnTo={returnTo || null} />
         </MotionReveal>
 
         <MotionReveal variant="fade-up" durationMs={650}>

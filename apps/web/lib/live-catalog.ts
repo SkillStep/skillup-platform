@@ -15,9 +15,20 @@ type PublishedCourse = Readonly<{
   estimatedMinutes: number;
 }>;
 
-const apiBase = process.env["API_BASE_URL"] ?? "http://localhost:3001";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function apiBaseUrl(): string {
+  // Dot access so Next can inline next.config env.API_BASE_URL under Turbopack.
+  return process.env.API_BASE_URL ?? "http://localhost:3001";
+}
+
+/** Join API paths without dropping a base path prefix (e.g. https://host/api). */
+function apiUrl(pathWithQuery: string): URL {
+  const apiBase = apiBaseUrl();
+  const base = apiBase.endsWith("/") ? apiBase : `${apiBase}/`;
+  return new URL(pathWithQuery.replace(/^\//, ""), base);
+}
 
 function isPublishedLevel(value: unknown): value is PublicSkillLevel {
   if (!value || typeof value !== "object") return false;
@@ -119,7 +130,7 @@ export async function loadPublishedPublicSkills(
   request: typeof fetch = fetch,
 ): Promise<readonly PublicSkill[]> {
   try {
-    const response = await request(new URL("/v1/catalog/courses?locale=en", apiBase), {
+    const response = await request(apiUrl("v1/catalog/courses?locale=en"), {
       cache: "no-store",
       signal: AbortSignal.timeout(5_000),
     });

@@ -3,7 +3,9 @@ import path from "node:path";
 import { loadEnvConfig } from "@next/env";
 import type { NextConfig } from "next";
 
-loadEnvConfig(path.join(process.cwd(), "../.."));
+const monorepoRoot = path.join(process.cwd(), "../..");
+// Next may already have loaded apps/web (no .env). Force-reload the monorepo root.
+loadEnvConfig(monorepoRoot, process.env.NODE_ENV !== "production", undefined, true);
 
 const privateRouteHeaders = [
   { key: "Cache-Control", value: "private, no-store" },
@@ -82,6 +84,11 @@ const contentSecurityPolicy = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // Ensure monorepo-root .env values reach server code under Turbopack.
+  env: {
+    API_BASE_URL: process.env["API_BASE_URL"] ?? "http://localhost:3001",
+    PUBLIC_APP_URL: process.env["PUBLIC_APP_URL"] ?? "http://localhost:3000",
+  },
   compress: true,
   images: {
     deviceSizes: [640, 750, 828, 1080, 1200, 1440, 1920, 2048],

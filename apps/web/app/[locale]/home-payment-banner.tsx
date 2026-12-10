@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 
 import { trackPaymentConversion } from "../../lib/landing-analytics";
+import { consumePostPremiumReturn, peekPostPremiumReturn } from "../../lib/post-premium-return";
 import { markPremiumUnlocked } from "../../lib/premium-unlock";
 import { withReturnTo } from "../../lib/return-to";
 
@@ -212,6 +213,15 @@ export function HomePaymentBanner({ payment, orderId, conversionReceipt }: Payme
         }
       }
 
+      // Course CTAs stash a return path before Premium checkout; send them there after unlock.
+      if (!cancelled && copy.tone === "success") {
+        const courseReturn = consumePostPremiumReturn();
+        if (courseReturn) {
+          window.location.replace(courseReturn);
+          return;
+        }
+      }
+
       if (!copy.showAuthPrompt) {
         setGuestAuthPrompt(false);
         return;
@@ -243,8 +253,9 @@ export function HomePaymentBanner({ payment, orderId, conversionReceipt }: Payme
   if (!copy || !visible) return null;
 
   const showModal = copy.showAuthPrompt && guestAuthPrompt;
-  const signUpHref = withReturnTo("/en/sign-up", "/en") as Route;
-  const signInHref = withReturnTo("/en/sign-in", "/en") as Route;
+  const courseReturn = peekPostPremiumReturn() ?? "/en";
+  const signUpHref = withReturnTo("/en/sign-up", courseReturn) as Route;
+  const signInHref = withReturnTo("/en/sign-in", courseReturn) as Route;
 
   if (showModal) {
     return (
