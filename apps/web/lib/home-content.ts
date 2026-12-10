@@ -35,10 +35,10 @@ export function publishedLaunchPaths(skills: readonly PublicSkill[]): readonly L
     title: skill.title,
     summary: skill.summary,
     status: skill.status,
-    levelId: skill.levelId,
-    levelCount: skill.levelCount,
-    moduleCount: skill.moduleCount,
-    estimatedMinutes: skill.estimatedMinutes,
+    ...(skill.levelId ? { levelId: skill.levelId } : {}),
+    ...(skill.levelCount !== undefined ? { levelCount: skill.levelCount } : {}),
+    ...(skill.moduleCount !== undefined ? { moduleCount: skill.moduleCount } : {}),
+    ...(skill.estimatedMinutes !== undefined ? { estimatedMinutes: skill.estimatedMinutes } : {}),
   }));
 }
 
