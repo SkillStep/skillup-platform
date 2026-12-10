@@ -11,6 +11,7 @@ import {
   buildCampaignDetailedPivotTables,
   dailyReportPlatformLabel,
 } from "./campaign-detailed-view";
+import { CampaignManager } from "./campaign-manager";
 import styles from "./premium.module.css";
 
 type Tab =
@@ -1298,6 +1299,17 @@ export function PremiumWorkspace() {
               </table>
             </div>
           </section>
+        </div>
+      ) : null}
+
+      {!loading && tab === "campaign" ? (
+        <div className={styles["sectionStack"]}>
+          <CampaignManager
+            canManage={Boolean(access?.canReadReports)}
+            onCampaignFilterChange={() => {
+              // Selection drives campaign-manager logs; attribution report stays date-range based.
+            }}
+          />
         </div>
       ) : null}
 
