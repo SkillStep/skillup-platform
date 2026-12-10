@@ -1,0 +1,44 @@
+name: Temporary Fetch Codistan TikTok Token Artifact
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    name: Fetch token to artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: codistan-staging
+    steps:
+      - name: Read token and write artifact
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_file="$RUNNER_TEMP/k"
+          kh="$RUNNER_TEMP/kh"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$STAGING_HOST" > "$kh"
+          chmod 600 "$kh"
+          TOKEN="$(ssh -i "$key_file" -o BatchMode=yes -o ConnectTimeout=15 -o "UserKnownHostsFile=$kh" -o StrictHostKeyChecking=yes "$STAGING_SSH_USER@$STAGING_HOST" 'cd /opt/skillup && set -a && source .env && set +a && printf %s "${TIKTOK_EVENTS_API_ACCESS_TOKEN:-}"')"
+          test -n "$TOKEN"
+          echo "::add-mask::$TOKEN"
+          mkdir -p "$RUNNER_TEMP/token-out"
+          printf '%s' "$TOKEN" > "$RUNNER_TEMP/token-out/tiktok_events_api_access_token.txt"
+          echo "token_len=${#TOKEN}"
+          echo "ARTIFACT_DIR=$RUNNER_TEMP/token-out" >> "$GITHUB_ENV"
+
+      - name: Upload token artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiktok-events-api-token
+          path: ${{ env.ARTIFACT_DIR }}/tiktok_events_api_access_token.txt
+          retention-days: 1
+          if-no-files-found: error

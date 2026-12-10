@@ -1,0 +1,127 @@
+name: Temporary Set Production Analytics Env
+
+on:
+  workflow_dispatch:
+    inputs:
+      restart_web:
+        description: Restart production web so container reloads .env
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  set-env:
+    name: Upsert analytics env on production host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: Production
+    steps:
+      - name: Write GA/GTM/TikTok keys into production .env
+        env:
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          PRODUCTION_SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          TIKTOK_EVENTS_API_ACCESS_TOKEN: ${{ secrets.TIKTOK_EVENTS_API_ACCESS_TOKEN }}
+          RESTART_WEB: ${{ inputs.restart_web }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Sanitize secrets that sometimes include CR/LF or accidental quotes.
+          PRODUCTION_HOST="$(printf '%s' "${PRODUCTION_HOST:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          PRODUCTION_SSH_USER="$(printf '%s' "${PRODUCTION_SSH_USER:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          # If secret was stored as user@host, keep only the user part.
+          if [[ "$PRODUCTION_SSH_USER" == *"@"* ]]; then
+            PRODUCTION_SSH_USER="${PRODUCTION_SSH_USER%%@*}"
+          fi
+          test -n "${PRODUCTION_HOST:-}"
+          test -n "${PRODUCTION_SSH_USER:-}"
+          test -n "${PRODUCTION_SSH_KEY:-}"
+          test -n "${TIKTOK_EVENTS_API_ACCESS_TOKEN:-}" || {
+            echo "::error::TIKTOK_EVENTS_API_ACCESS_TOKEN missing (repo or Production secret)"
+            exit 1
+          }
+          if [[ ! "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::PRODUCTION_SSH_USER has invalid characters after sanitize (len=${#PRODUCTION_SSH_USER})"
+            exit 1
+          fi
+          echo "SSH target user_len=${#PRODUCTION_SSH_USER} host_len=${#PRODUCTION_HOST}"
+
+          key_file="$RUNNER_TEMP/prod-analytics-key"
+          known_hosts_file="$RUNNER_TEMP/prod-analytics-known-hosts"
+          printf '%s\n' "$PRODUCTION_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$PRODUCTION_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          ssh \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$known_hosts_file" \
+            -o StrictHostKeyChecking=yes \
+            "${PRODUCTION_SSH_USER}@${PRODUCTION_HOST}" \
+            "TIKTOK_EVENTS_API_ACCESS_TOKEN=$(printf '%q' "$TIKTOK_EVENTS_API_ACCESS_TOKEN") RESTART_WEB=$(printf '%q' "$RESTART_WEB") bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          test -f .env
+
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          path = Path(".env")
+          updates = {
+              "GA_MEASUREMENT_ID": "G-GF9V7B4HSL",
+              "NEXT_PUBLIC_GA_MEASUREMENT_ID": "G-GF9V7B4HSL",
+              "GTM_CONTAINER_ID": "GTM-KX542Z7G",
+              "NEXT_PUBLIC_GTM_CONTAINER_ID": "GTM-KX542Z7G",
+              "TIKTOK_PIXEL_ID": "DBU5QHBC77UCDH70PUAG",
+              "NEXT_PUBLIC_TIKTOK_PIXEL_ID": "DBU5QHBC77UCDH70PUAG",
+              "TIKTOK_EVENTS_API_ACCESS_TOKEN": os.environ["TIKTOK_EVENTS_API_ACCESS_TOKEN"].strip(),
+          }
+          lines = path.read_text(encoding="utf-8").splitlines()
+          output = []
+          written = set()
+          for line in lines:
+              stripped = line.strip()
+              if not stripped or stripped.startswith("#") or "=" not in line:
+                  output.append(line)
+                  continue
+              key, _sep, _val = line.partition("=")
+              if key in updates:
+                  output.append(f"{key}={updates[key]}")
+                  written.add(key)
+              else:
+                  output.append(line)
+          for key, value in updates.items():
+              if key not in written:
+                  output.append(f"{key}={value}")
+          path.write_text("\n".join(output) + "\n", encoding="utf-8")
+          print("upserted:", ", ".join(sorted(updates)))
+          PY
+
+          echo "=== verify (redacted) ==="
+          for key in GA_MEASUREMENT_ID NEXT_PUBLIC_GA_MEASUREMENT_ID GTM_CONTAINER_ID NEXT_PUBLIC_GTM_CONTAINER_ID TIKTOK_PIXEL_ID NEXT_PUBLIC_TIKTOK_PIXEL_ID TIKTOK_EVENTS_API_ACCESS_TOKEN; do
+            raw="$(grep -m1 "^${key}=" .env | cut -d= -f2- || true)"
+            if [ -z "$raw" ]; then
+              echo "${key}=MISSING"
+            elif [ "$key" = "TIKTOK_EVENTS_API_ACCESS_TOKEN" ]; then
+              echo "${key}=${raw:0:8}…(len=${#raw})"
+            else
+              echo "${key}=${raw}"
+            fi
+          done
+
+          if [ "${RESTART_WEB}" = "true" ]; then
+            WEB_CTN="$(docker ps --format '{{.Names}}' | grep -E 'skillup-web-production' | head -n1 || true)"
+            if [ -n "$WEB_CTN" ]; then
+              echo "Restarting $WEB_CTN (no force-recreate)"
+              docker restart "$WEB_CTN" </dev/null
+            else
+              echo "::warning::production web container not found; .env updated only"
+            fi
+          fi
+          REMOTE

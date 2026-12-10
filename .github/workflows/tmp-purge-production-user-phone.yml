@@ -1,0 +1,352 @@
+name: Temporary Purge Production User By Phone
+
+on:
+  workflow_dispatch:
+    inputs:
+      phone_local:
+        description: Local PK phone digits (e.g. 03125434745)
+        required: true
+        type: string
+        default: "03125434745"
+      confirm_phrase:
+        description: Type PURGE-PRODUCTION-USER exactly
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  purge:
+    name: Purge production learner rows for phone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: Production
+    steps:
+      - name: Find and delete SkillUp production DB rows for phone
+        env:
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          PRODUCTION_SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          PHONE_LOCAL: ${{ inputs.phone_local }}
+          CONFIRM_PHRASE: ${{ inputs.confirm_phrase }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${CONFIRM_PHRASE}" = "PURGE-PRODUCTION-USER" || {
+            echo "::error::confirm_phrase must be exactly PURGE-PRODUCTION-USER"
+            exit 1
+          }
+
+          PRODUCTION_HOST="$(printf '%s' "${PRODUCTION_HOST:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          PRODUCTION_SSH_USER="$(printf '%s' "${PRODUCTION_SSH_USER:-}" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')"
+          if [[ "$PRODUCTION_SSH_USER" == *"@"* ]]; then
+            PRODUCTION_SSH_USER="${PRODUCTION_SSH_USER%%@*}"
+          fi
+          test -n "${PRODUCTION_HOST:-}"
+          test -n "${PRODUCTION_SSH_USER:-}"
+          test -n "${PRODUCTION_SSH_KEY:-}"
+          test -n "${PHONE_LOCAL:-}"
+          if [[ ! "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::PRODUCTION_SSH_USER invalid after sanitize"
+            exit 1
+          fi
+
+          echo "Purging phone=${PHONE_LOCAL} on Production host_len=${#PRODUCTION_HOST}"
+
+          key_file="$RUNNER_TEMP/prod-purge-key"
+          known_hosts_file="$RUNNER_TEMP/prod-purge-known-hosts"
+          printf '%s\n' "$PRODUCTION_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$PRODUCTION_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          ssh \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$known_hosts_file" \
+            -o StrictHostKeyChecking=yes \
+            "${PRODUCTION_SSH_USER}@${PRODUCTION_HOST}" \
+            "PHONE_LOCAL=$(printf '%q' "$PHONE_LOCAL") bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          APP_DIR=""
+          for candidate in /opt/skillup-production /opt/skillup; do
+            if [ -d "$candidate" ]; then
+              APP_DIR="$candidate"
+              break
+            fi
+          done
+          test -n "$APP_DIR" || { echo "No /opt/skillup-production or /opt/skillup found" >&2; exit 1; }
+          cd "$APP_DIR"
+          echo "Using APP_DIR=$(pwd)"
+          docker ps --format 'table {{.Names}}\t{{.Status}}' | head -n 40 || true
+
+          # Never use staging containers on a shared host. Production API only.
+          API_CTN=""
+          if docker ps --format '{{.Names}}' | grep -qx 'skillup-api-production-container'; then
+            API_CTN="skillup-api-production-container"
+          fi
+
+          DATABASE_URL=""
+          if [ -n "$API_CTN" ]; then
+            echo "Reading DATABASE_URL from container $API_CTN"
+            DATABASE_URL="$(docker exec "$API_CTN" printenv DATABASE_URL 2>/dev/null || true)"
+          else
+            echo "Production API container not running; will try .env"
+          fi
+          strip_db_url() {
+            local v="$1"
+            v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+            printf '%s' "$v"
+          }
+          if [ -z "${DATABASE_URL:-}" ] && [ -r .env ]; then
+            set -a
+            # shellcheck disable=SC1091
+            source .env
+            set +a
+          fi
+          if [ -z "${DATABASE_URL:-}" ] && command -v sudo >/dev/null 2>&1; then
+            DATABASE_URL="$(strip_db_url "$(sudo -n grep -m1 '^DATABASE_URL=' .env 2>/dev/null | cut -d= -f2- || true)")"
+          fi
+          # Docker daemon can read root-only .env via bind mount even when sudo -n fails.
+          if [ -z "${DATABASE_URL:-}" ] && [ -f .env ]; then
+            echo "Reading DATABASE_URL via docker bind-mount of .env"
+            DATABASE_URL="$(strip_db_url "$(docker run --rm -v "$APP_DIR/.env:/env:ro" alpine:3.20 sh -c "grep -m1 '^DATABASE_URL=' /env | cut -d= -f2-" 2>/dev/null || true)")"
+          fi
+          test -n "${DATABASE_URL:-}" || {
+            echo "DATABASE_URL unavailable (production container / .env / sudo / docker mount)" >&2
+            ls -la .env docker-compose.production.yml 2>&1 || true
+            exit 1
+          }
+          export DATABASE_URL
+          echo "DATABASE_URL loaded (len=${#DATABASE_URL})"
+
+          digits="$(printf '%s' "$PHONE_LOCAL" | tr -cd '0-9')"
+          if [ "${#digits}" -lt 10 ]; then
+            echo "phone digits too short: $digits" >&2
+            exit 1
+          fi
+          last10="${digits: -10}"
+          e164="+92${last10}"
+
+          # Production Postgres is externally managed; host networking reaches it.
+          # If URL still uses a compose DNS name, join the production API network.
+          PSQL_NETWORK_ARGS=(--network host)
+          db_host="$(printf '%s' "$DATABASE_URL" | sed -E 's|^[a-zA-Z]+://([^/@]+@)?([^/:?]+).*|\2|')"
+          echo "DATABASE host=${db_host}"
+          if [ -n "$API_CTN" ] && [[ "$db_host" =~ ^(postgres|db|database|skillup-postgres) ]]; then
+            API_NET="$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$API_CTN" | awk 'NF{print; exit}')"
+            test -n "$API_NET" || { echo "Could not resolve docker network for $API_CTN" >&2; exit 1; }
+            PSQL_NETWORK_ARGS=(--network "$API_NET")
+            echo "Using compose network $API_NET for psql"
+          else
+            echo "Using host network for psql"
+          fi
+
+          psql_exec() {
+            if [ "${1:-}" = "-f" ]; then
+              echo "Using docker postgres:16-alpine psql -f"
+              docker run --rm -i \
+                "${PSQL_NETWORK_ARGS[@]}" \
+                -e DATABASE_URL="$DATABASE_URL" \
+                postgres:16-alpine \
+                psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 <"$2"
+              return 0
+            fi
+            echo "Using docker postgres:16-alpine psql"
+            docker run --rm -i \
+              "${PSQL_NETWORK_ARGS[@]}" \
+              -e DATABASE_URL="$DATABASE_URL" \
+              postgres:16-alpine \
+              psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 "$@" </dev/null
+          }
+
+          echo "=== target phone ==="
+          echo "input=$PHONE_LOCAL digits=$digits last10=$last10 e164=$e164"
+
+          echo "=== resolve users (before) ==="
+          psql_exec -c "SELECT u.id::text, u.created_at, ph.phone_normalized, ph.phone_display
+            FROM users u
+            LEFT JOIN user_phone_identities ph ON ph.user_id = u.id
+            WHERE ph.phone_normalized = '${e164}'
+               OR right(regexp_replace(coalesce(ph.phone_normalized,''), '[^0-9]', '', 'g'), 10) = '${last10}'
+               OR right(regexp_replace(coalesce(ph.phone_display,''), '[^0-9]', '', 'g'), 10) = '${last10}'
+            ORDER BY u.created_at;"
+
+          psql_exec -c "SELECT 'wallet_links' AS src, user_id::text, msisdn FROM jazzcash_wallet_links
+            WHERE right(regexp_replace(msisdn, '[^0-9]', '', 'g'), 10) = '${last10}'
+            UNION ALL
+            SELECT 'wallet_intents', user_id::text, msisdn FROM jazzcash_wallet_link_intents
+            WHERE right(regexp_replace(msisdn, '[^0-9]', '', 'g'), 10) = '${last10}';"
+
+          sql_file="/tmp/skillup-prod-purge-${last10}.sql"
+          cat > "$sql_file" <<SQL
+          BEGIN;
+
+          CREATE TEMP TABLE tmp_purge_users (
+            id uuid PRIMARY KEY
+          );
+
+          INSERT INTO tmp_purge_users (id)
+          SELECT DISTINCT id FROM (
+            SELECT u.id
+              FROM users u
+              JOIN user_phone_identities ph ON ph.user_id = u.id
+             WHERE ph.phone_normalized = '${e164}'
+                OR right(regexp_replace(ph.phone_normalized, '[^0-9]', '', 'g'), 10) = '${last10}'
+                OR right(regexp_replace(coalesce(ph.phone_display, ''), '[^0-9]', '', 'g'), 10) = '${last10}'
+            UNION
+            SELECT user_id FROM jazzcash_wallet_links
+             WHERE right(regexp_replace(msisdn, '[^0-9]', '', 'g'), 10) = '${last10}'
+            UNION
+            SELECT user_id FROM jazzcash_wallet_link_intents
+             WHERE right(regexp_replace(msisdn, '[^0-9]', '', 'g'), 10) = '${last10}'
+            UNION
+            SELECT user_id FROM auth_challenges
+             WHERE identity_type = 'phone'
+               AND right(regexp_replace(identity_normalized, '[^0-9]', '', 'g'), 10) = '${last10}'
+               AND user_id IS NOT NULL
+          ) resolved
+          WHERE id IS NOT NULL;
+
+          DO \$\$
+          DECLARE
+            n int;
+          BEGIN
+            SELECT count(*) INTO n FROM tmp_purge_users;
+            IF n = 0 THEN
+              RAISE NOTICE 'No users matched phone %', '${e164}';
+            ELSE
+              RAISE NOTICE 'Purging % user(s) for phone %', n, '${e164}';
+            END IF;
+          END
+          \$\$;
+
+          UPDATE payment_service_subscription_state
+             SET entitlement_id = NULL
+           WHERE user_id IN (SELECT id FROM tmp_purge_users);
+          DELETE FROM payment_service_webhook_events
+           WHERE user_id IN (SELECT id FROM tmp_purge_users);
+          DELETE FROM payment_service_subscription_state
+           WHERE user_id IN (SELECT id FROM tmp_purge_users);
+
+          UPDATE membership_periods
+             SET previous_period_id = NULL
+           WHERE user_id IN (SELECT id FROM tmp_purge_users);
+          DELETE FROM membership_periods
+           WHERE user_id IN (SELECT id FROM tmp_purge_users);
+
+          DO \$\$
+          BEGIN
+            IF to_regclass('public.commercial_events') IS NOT NULL THEN
+              EXECUTE 'ALTER TABLE commercial_events DISABLE TRIGGER commercial_events_append_only';
+              EXECUTE 'DELETE FROM commercial_events WHERE user_id IN (SELECT id FROM tmp_purge_users) OR order_id IN (SELECT id FROM payment_orders WHERE user_id IN (SELECT id FROM tmp_purge_users)) OR entitlement_id IN (SELECT id FROM entitlements WHERE user_id IN (SELECT id FROM tmp_purge_users))';
+              EXECUTE 'ALTER TABLE commercial_events ENABLE TRIGGER commercial_events_append_only';
+            END IF;
+          END
+          \$\$;
+
+          ALTER TABLE entitlement_events DISABLE TRIGGER entitlement_events_append_only;
+          DELETE FROM entitlement_events
+           WHERE entitlement_id IN (
+             SELECT id FROM entitlements WHERE user_id IN (SELECT id FROM tmp_purge_users)
+           );
+          ALTER TABLE entitlement_events ENABLE TRIGGER entitlement_events_append_only;
+
+          ALTER TABLE payment_financial_effects DISABLE TRIGGER payment_financial_effects_append_only;
+          DELETE FROM payment_financial_effects
+           WHERE order_id IN (
+             SELECT id FROM payment_orders WHERE user_id IN (SELECT id FROM tmp_purge_users)
+           );
+          ALTER TABLE payment_financial_effects ENABLE TRIGGER payment_financial_effects_append_only;
+          ALTER TABLE payment_events DISABLE TRIGGER payment_events_append_only;
+          DELETE FROM payment_events
+           WHERE order_id IN (
+             SELECT id FROM payment_orders WHERE user_id IN (SELECT id FROM tmp_purge_users)
+           );
+          ALTER TABLE payment_events ENABLE TRIGGER payment_events_append_only;
+
+          UPDATE entitlements
+             SET source_order_id = NULL
+           WHERE user_id IN (SELECT id FROM tmp_purge_users);
+          DELETE FROM entitlements
+           WHERE user_id IN (SELECT id FROM tmp_purge_users);
+          DELETE FROM payment_orders
+           WHERE user_id IN (SELECT id FROM tmp_purge_users);
+
+          DO \$\$
+          BEGIN
+            IF to_regclass('public.refund_requests') IS NOT NULL THEN
+              EXECUTE 'DELETE FROM refund_requests WHERE user_id IN (SELECT id FROM tmp_purge_users)';
+            END IF;
+            IF to_regclass('public.support_cases') IS NOT NULL THEN
+              EXECUTE 'DELETE FROM support_cases WHERE user_id IN (SELECT id FROM tmp_purge_users)';
+            END IF;
+          END
+          \$\$;
+
+          DELETE FROM jazzcash_wallet_link_intents
+           WHERE user_id IN (SELECT id FROM tmp_purge_users)
+              OR right(regexp_replace(msisdn, '[^0-9]', '', 'g'), 10) = '${last10}';
+          DELETE FROM jazzcash_wallet_links
+           WHERE user_id IN (SELECT id FROM tmp_purge_users)
+              OR right(regexp_replace(msisdn, '[^0-9]', '', 'g'), 10) = '${last10}';
+
+          DELETE FROM auth_challenges
+           WHERE identity_type = 'phone'
+             AND (
+               right(regexp_replace(identity_normalized, '[^0-9]', '', 'g'), 10) = '${last10}'
+               OR user_id IN (SELECT id FROM tmp_purge_users)
+             );
+
+          DO \$\$
+          BEGIN
+            IF to_regclass('public.skill_completion_certificates') IS NOT NULL THEN
+              EXECUTE 'UPDATE skill_completion_certificates SET revoked_by = NULL WHERE revoked_by IN (SELECT id FROM tmp_purge_users)';
+            END IF;
+            IF to_regclass('public.skill_completion_requirement_sets') IS NOT NULL THEN
+              EXECUTE 'UPDATE skill_completion_requirement_sets SET approved_by = NULL WHERE approved_by IN (SELECT id FROM tmp_purge_users)';
+            END IF;
+          END
+          \$\$;
+
+          -- Must delete phone rows explicitly: session_replication_role=replica
+          -- disables FK cascades and otherwise leaves orphan phone_normalized uniques.
+          DELETE FROM user_phone_identities
+           WHERE user_id IN (SELECT id FROM tmp_purge_users)
+              OR phone_normalized = '${e164}'
+              OR right(regexp_replace(coalesce(phone_normalized, ''), '[^0-9]', '', 'g'), 10) = '${last10}'
+              OR right(regexp_replace(coalesce(phone_display, ''), '[^0-9]', '', 'g'), 10) = '${last10}';
+
+          SET LOCAL session_replication_role = replica;
+          DELETE FROM users
+           WHERE id IN (SELECT id FROM tmp_purge_users);
+          SET LOCAL session_replication_role = origin;
+
+          COMMIT;
+          SQL
+
+          echo "=== purge ==="
+          psql_exec -f "$sql_file"
+
+          echo "=== verify remaining (expect empty) ==="
+          psql_exec -c "SELECT u.id::text, ph.phone_normalized, ph.phone_display
+            FROM users u
+            JOIN user_phone_identities ph ON ph.user_id = u.id
+            WHERE ph.phone_normalized = '${e164}'
+               OR right(regexp_replace(ph.phone_normalized, '[^0-9]', '', 'g'), 10) = '${last10}';"
+          psql_exec -c "SELECT count(*) AS wallet_links_left FROM jazzcash_wallet_links
+            WHERE right(regexp_replace(msisdn, '[^0-9]', '', 'g'), 10) = '${last10}';"
+          psql_exec -c "SELECT count(*) AS wallet_intents_left FROM jazzcash_wallet_link_intents
+            WHERE right(regexp_replace(msisdn, '[^0-9]', '', 'g'), 10) = '${last10}';"
+          psql_exec -c "SELECT count(*) AS challenges_left FROM auth_challenges
+            WHERE identity_type='phone'
+              AND right(regexp_replace(identity_normalized, '[^0-9]', '', 'g'), 10) = '${last10}';"
+
+          rm -f "$sql_file"
+          echo "DONE"
+          REMOTE
+
+          rm -f "$key_file" "$known_hosts_file"

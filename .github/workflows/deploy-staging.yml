@@ -1,16 +1,12 @@
-name: Staging Deploy (Codistan server)
+name: Staging Deploy
 
 on:
   push:
-    branches: [staging]
-    paths-ignore:
-      # Temporary staging ops workflows: do not tear down Codistan mid-flight.
-      - ".github/workflows/tmp-*.yml"
-      - "resources/**"
+    branches: [main]
   workflow_dispatch: {}
 
 concurrency:
-  group: staging-deploy-codistan
+  group: staging-deploy
   cancel-in-progress: true
 
 jobs:
@@ -125,7 +121,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          health="$(curl --fail --silent --show-error --max-time 10 https://skillupshop.codistan.org/api/health || true)"
+          health="$(curl --fail --silent --show-error --max-time 10 https://skillupshop.com/api/health || true)"
           previous_ref="$(HEALTH_JSON="$health" node <<'NODE'
           try {
             const health = JSON.parse(process.env.HEALTH_JSON || "{}");
@@ -147,7 +143,7 @@ jobs:
     name: Stage digest-verified images over SSH (no EC2 registry egress)
     needs: [prep, resolve-images]
     runs-on: ubuntu-latest
-    environment: codistan-staging
+    environment: staging
     permissions:
       contents: read
       packages: read
@@ -223,7 +219,7 @@ jobs:
   deploy:
     needs: [prep, build-and-push, resolve-images, transfer-images]
     runs-on: ubuntu-latest
-    environment: codistan-staging
+    environment: staging
     permissions:
       contents: read
       packages: read
@@ -236,7 +232,7 @@ jobs:
         run: |
           set -euo pipefail
           printf 'compose_b64=' >> "$GITHUB_OUTPUT"
-          base64 -w0 infra/docker/docker-compose.codistan.yml >> "$GITHUB_OUTPUT"
+          base64 -w0 infra/docker/docker-compose.staging.yml >> "$GITHUB_OUTPUT"
           printf '\n' >> "$GITHUB_OUTPUT"
 
       - name: Deploy and certify internal Phase 1 gates on EC2
@@ -263,8 +259,6 @@ jobs:
           TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
           TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
           TWILIO_PHONE_NUMBER: ${{ secrets.TWILIO_PHONE_NUMBER }}
-          TIKTOK_EVENTS_API_ACCESS_TOKEN: ${{ secrets.TIKTOK_EVENTS_API_ACCESS_TOKEN }}
-          STAGING_FIXED_ADMIN_PASSWORD: ${{ secrets.STAGING_FIXED_ADMIN_PASSWORD }}
         with:
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_SSH_USER }}
@@ -272,7 +266,7 @@ jobs:
           fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
           timeout: 60s
           command_timeout: 20m
-          envs: IMAGE_BASE,IMAGE_TAG,PIPELINE_ID,WEB_ARTIFACT_REF,WEB_IMAGE_DIGEST,API_ARTIFACT_REF,API_IMAGE_DIGEST,AI_ARTIFACT_REF,AI_IMAGE_DIGEST,PREVIOUS_RELEASE_REF,COMPOSE_B64,EXPECTED_IMAGE_ARCHIVE_SHA,EXPECTED_IMAGE_MANIFEST_SHA,JAZZCASH_V11_MERCHANT_ID,JAZZCASH_V11_PASSWORD,JAZZCASH_V11_INTEGRITY_SALT,JAZZCASH_V11_RETURN_URL,JAZZCASH_V11_REFUND_URL,TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN,TWILIO_PHONE_NUMBER,TIKTOK_EVENTS_API_ACCESS_TOKEN,STAGING_FIXED_ADMIN_PASSWORD
+          envs: IMAGE_BASE,IMAGE_TAG,PIPELINE_ID,WEB_ARTIFACT_REF,WEB_IMAGE_DIGEST,API_ARTIFACT_REF,API_IMAGE_DIGEST,AI_ARTIFACT_REF,AI_IMAGE_DIGEST,PREVIOUS_RELEASE_REF,COMPOSE_B64,EXPECTED_IMAGE_ARCHIVE_SHA,EXPECTED_IMAGE_MANIFEST_SHA,JAZZCASH_V11_MERCHANT_ID,JAZZCASH_V11_PASSWORD,JAZZCASH_V11_INTEGRITY_SALT,JAZZCASH_V11_RETURN_URL,JAZZCASH_V11_REFUND_URL,TWILIO_ACCOUNT_SID,TWILIO_AUTH_TOKEN,TWILIO_PHONE_NUMBER
           script: |
             set -euo pipefail
 
@@ -297,7 +291,7 @@ jobs:
             path = Path('.env')
             updates = {
                 'APP_ENV': 'staging',
-                'PUBLIC_APP_URL': 'https://skillupshop.codistan.org',
+                'PUBLIC_APP_URL': 'https://skillupshop.com',
                 'API_BASE_URL': 'http://api:3001',
                 'RELEASE_SHA': os.environ['IMAGE_TAG'],
                 'RELEASE_PIPELINE_ID': os.environ['PIPELINE_ID'],
@@ -312,28 +306,11 @@ jobs:
                 # Read at request time via GaRuntimeConfig (NEXT_PUBLIC alone is build-time in the image).
                 'GA_MEASUREMENT_ID': 'G-GF9V7B4HSL',
                 'NEXT_PUBLIC_GA_MEASUREMENT_ID': 'G-GF9V7B4HSL',
-                # GTM web container (public). GA4 stays on gtag until published inside GTM.
-                'GTM_CONTAINER_ID': 'GTM-KX542Z7G',
-                'NEXT_PUBLIC_GTM_CONTAINER_ID': 'GTM-KX542Z7G',
-                # TikTok Pixel ID (public / client-visible).
-                'TIKTOK_PIXEL_ID': 'DBU5QHBC77UCDH70PUAG',
-                'NEXT_PUBLIC_TIKTOK_PIXEL_ID': 'DBU5QHBC77UCDH70PUAG',
                 # Client campaign daily report + Logs emails at 06:00 Asia/Karachi (requires EMAIL_PROVIDER=smtp).
                 'CAMPAIGN_DAILY_REPORT_TO': 'm.abdullah73111@gmail.com,moizkhalid2000@gmail.com,fatima@digisphere.com.pk',
                 'CAMPAIGN_TIKTOK_REPORT_TO': 'fatima@digisphere.com.pk,moizkhalid2000@gmail.com',
                 'CAMPAIGN_DAILY_REPORT_HOUR_PKT': '6',
             }
-            # TikTok Events API: server-only access token (never commit the value; GitHub Actions secret).
-            tiktok_events_api_token = (os.environ.get('TIKTOK_EVENTS_API_ACCESS_TOKEN') or '').strip()
-            if tiktok_events_api_token:
-                updates['TIKTOK_EVENTS_API_ACCESS_TOKEN'] = tiktok_events_api_token
-            else:
-                print('TikTok Events API token not supplied by GitHub; preserving any existing server-side token')
-            staging_admin_password = (os.environ.get('STAGING_FIXED_ADMIN_PASSWORD') or '').strip()
-            if len(staging_admin_password) >= 20:
-                updates['STAGING_FIXED_ADMIN_PASSWORD'] = staging_admin_password
-            else:
-                print('STAGING_FIXED_ADMIN_PASSWORD secret missing/short; preserving any existing server-side value')
             # SMS OTP: enable Twilio only when the protected staging credentials are present.
             twilio_sid = (os.environ.get('TWILIO_ACCOUNT_SID') or '').strip()
             twilio_token = (os.environ.get('TWILIO_AUTH_TOKEN') or '').strip()
@@ -355,7 +332,7 @@ jobs:
             password = (os.environ.get('JAZZCASH_V11_PASSWORD') or '').strip() or 'hr0g2b0w96'
             integrity_salt = (os.environ.get('JAZZCASH_V11_INTEGRITY_SALT') or '').strip() or '72syo1nh67'
             # Canonical staging host is skillupshop.com (codistan.org remains the JazzCash-registered alias).
-            return_url = 'https://skillupshop.codistan.org/en/account/payment-return'
+            return_url = 'https://skillupshop.com/en/account/payment-return'
             # Prefer secret only when it already targets a staging payment-return route.
             secret_return = (os.environ.get('JAZZCASH_V11_RETURN_URL') or '').strip()
             if (
@@ -404,10 +381,10 @@ jobs:
                 'DEPLOYMENT_ENVIRONMENT': 'staging',
                 'PREMIUM_JAZZCASH_V11_CHECKOUT': 'true',
                 'PREMIUM_CHECKOUT_BYPASS': 'false',
-                'PAYMENT_SERVICE_BASE_URL': 'https://payments.staging.codistan.org',
-                'PAYMENT_SERVICE_API_KEY': 'pk_Skill_up_5e3368fedf3836ba4890b20e5b56b748',
+                'PAYMENT_SERVICE_BASE_URL': 'https://payments.codistan.org',
+                'PAYMENT_SERVICE_API_KEY': 'pk_Skill_up_44c23888bc7004dd2c68b811ff25a3f9',
                 'PAYMENT_SERVICE_WEBHOOK_SECRET': '886ddf728f96611820726c55bb8cc59f129d8e62df9b8b62',
-                'PAYMENT_SERVICE_APP_RETURN_URL': 'https://skillupshop.codistan.org/en/account?billingReturn=1',
+                'PAYMENT_SERVICE_APP_RETURN_URL': 'https://skillupshop.com/en/account?billingReturn=1',
                 'PAYMENT_SERVICE_MONTHLY_PLAN_CODE': 'monthly',
                 'PAYMENT_SERVICE_YEARLY_PLAN_CODE': 'yearly',
                 'PAYMENT_SERVICE_TIMEOUT_SECONDS': '15',
@@ -439,8 +416,8 @@ jobs:
 
             # Security containment cannot wait for GHCR egress to recover.
             # The existing staging-only PostgreSQL container is already running.
-            docker exec -i skillup-postgres-staging-container sh -c \
-              'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'CONTAINMENT_SQL'
+            PGPASSWORD="$(grep -m1 '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)" \
+            psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5443 -U skillup_staging -d skillup_staging <<'CONTAINMENT_SQL'
             begin;
             update admin_principals
                set status = 'suspended', suspended_at = coalesce(suspended_at, now())
@@ -511,14 +488,6 @@ jobs:
               }
             done
             echo "OFFLINE IMAGE TRANSFER + TAG LOAD: PASS"
-              docker compose -f docker-compose.staging.yml up -d postgres
-            for attempt in $(seq 1 45); do
-              if [ "$(docker inspect skillup-postgres-staging-container --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}')" = healthy ]; then
-                break
-              fi
-              sleep 2
-            done
-            test "$(docker inspect skillup-postgres-staging-container --format '{{.State.Health.Status}}')" = healthy
 
             echo "Applying database migrations and deterministic launch seeds before application startup"
             docker compose -f docker-compose.staging.yml run --rm --no-deps api \
@@ -529,31 +498,8 @@ jobs:
               node node_modules/@skillup/database/dist/complete-launch-seed-v2.js
             docker compose -f docker-compose.staging.yml run --rm --no-deps api \
               node node_modules/@skillup/database/dist/cli/complete-launch-smoke.js
-            # Prefer GitHub environment secret; fall back to server .env. Pass via -e so ensure
-            # cannot miss the value after containment deletes credentials.
-            if [ -z "${STAGING_FIXED_ADMIN_PASSWORD:-}" ] || [ "${#STAGING_FIXED_ADMIN_PASSWORD}" -lt 20 ]; then
-              STAGING_FIXED_ADMIN_PASSWORD="$(python3 - <<'PY'
-            from pathlib import Path
-            path = Path('.env')
-            if not path.exists():
-              raise SystemExit(0)
-            for line in path.read_text(encoding='utf-8').splitlines():
-              if not line.startswith('STAGING_FIXED_ADMIN_PASSWORD='):
-                continue
-              val = line.split('=', 1)[1].strip()
-              if len(val) >= 2 and ((val[0] == val[-1] == "'") or (val[0] == val[-1] == '"')):
-                val = val[1:-1]
-              print(val, end='')
-              break
-            PY
-              )"
-            fi
-            export STAGING_FIXED_ADMIN_PASSWORD
-            echo "STAGING_ADMIN_PASSWORD_LEN=${#STAGING_FIXED_ADMIN_PASSWORD}"
-            docker compose -f docker-compose.staging.yml run --rm --no-deps \
-              -e APP_ENV=staging \
-              -e "STAGING_FIXED_ADMIN_PASSWORD=${STAGING_FIXED_ADMIN_PASSWORD}" \
-              api node node_modules/@skillup/database/dist/cli/staging-fixed-admin-ensure.js
+            docker compose -f docker-compose.staging.yml run --rm --no-deps api \
+              node node_modules/@skillup/database/dist/cli/staging-fixed-admin-ensure.js
             echo "STAGING DATABASE MIGRATION + LAUNCH SEED: PASS"
 
             docker compose -f docker-compose.staging.yml up -d --remove-orphans
@@ -577,7 +523,7 @@ jobs:
             wait_for_local_url "API database readiness" "http://127.0.0.1:4020/v1/ready"
             wait_for_local_url "Web health" "http://127.0.0.1:3020/api/health"
 
-            legit_status="$(curl --silent --show-error --output /tmp/skillup-origin-legit.json --write-out '%{http_code}' --header 'Origin: https://skillupshop.codistan.org' --header 'Content-Type: application/json' --data '{"email":"not-an-email"}' http://127.0.0.1:3020/api/v1/auth/email/start)"
+            legit_status="$(curl --silent --show-error --output /tmp/skillup-origin-legit.json --write-out '%{http_code}' --header 'Origin: https://skillupshop.com' --header 'Content-Type: application/json' --data '{"email":"not-an-email"}' http://127.0.0.1:3020/api/v1/auth/email/start)"
             test "$legit_status" = "400" || {
               echo "::error::Legitimate staging Origin expected HTTP 400 after schema validation, received $legit_status" >&2
               cat /tmp/skillup-origin-legit.json >&2 || true
@@ -609,7 +555,7 @@ jobs:
           EXPECTED_ROLLBACK_REF: ${{ needs.resolve-images.outputs.previous_release_ref }}
         run: |
           set -euo pipefail
-          base="https://skillupshop.codistan.org"
+          base="https://skillupshop.com"
 
           wait_for_public_url() {
             label="$1"
