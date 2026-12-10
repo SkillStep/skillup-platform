@@ -16,7 +16,7 @@ type MotionRevealProps = Readonly<{
   variant?: MotionRevealVariant;
   delayMs?: number;
   durationMs?: number;
-  className?: string;
+  className?: string | undefined;
 }>;
 
 /**

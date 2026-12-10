@@ -34,7 +34,7 @@ type RouteContext = Readonly<{
 }>;
 
 function apiBaseUrl(): URL {
-  const value = process.env.API_BASE_URL ?? "http://127.0.0.1:3001";
+  const value = process.env["API_BASE_URL"] ?? "http://127.0.0.1:3001";
 
   const url = new URL(value.endsWith("/") ? value : `${value}/`);
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";

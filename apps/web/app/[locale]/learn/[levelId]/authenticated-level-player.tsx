@@ -68,9 +68,7 @@ export function AuthenticatedLevelPlayer({ levelId, locale }: AuthenticatedLevel
           <div className={styles["actionRow"]}>
             <Link
               className={styles["homeButton"]}
-              href={
-                withReturnTo(`/${locale}/pricing`, `/${locale}/learn/${levelId}`) as Route
-              }
+              href={withReturnTo(`/${locale}/pricing`, `/${locale}/learn/${levelId}`) as Route}
             >
               Goto Premium
             </Link>

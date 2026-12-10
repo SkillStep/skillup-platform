@@ -19,8 +19,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function apiBaseUrl(): string {
-  // Dot access so Next can inline next.config env.API_BASE_URL under Turbopack.
-  return process.env.API_BASE_URL ?? "http://localhost:3001";
+  return process.env["API_BASE_URL"] ?? "http://localhost:3001";
 }
 
 /** Join API paths without dropping a base path prefix (e.g. https://host/api). */
