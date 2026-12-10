@@ -84,11 +84,9 @@ const contentSecurityPolicy = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
-  // Ensure monorepo-root .env values reach server code under Turbopack.
-  env: {
-    API_BASE_URL: process.env["API_BASE_URL"] ?? "http://localhost:3001",
-    PUBLIC_APP_URL: process.env["PUBLIC_APP_URL"] ?? "http://localhost:3000",
-  },
+  // Do not put API_BASE_URL / PUBLIC_APP_URL in `env` — Next inlines those at
+  // image build time and staging/production Docker must read them at runtime.
+  // Monorepo-root .env is loaded above via loadEnvConfig for local Turbopack.
   compress: true,
   images: {
     deviceSizes: [640, 750, 828, 1080, 1200, 1440, 1920, 2048],
