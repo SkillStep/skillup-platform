@@ -104,4 +104,9 @@ requireText(proxy, 'process.env["API_BASE_URL"]', "runtime API proxy");
 requireText(proxy, 'cache: "no-store"', "runtime API proxy");
 rejectText(proxy, "NEXT_PUBLIC_API", "runtime API proxy");
 
+const webNextConfig = read("apps/web/next.config.ts");
+// next.config `env` inlines at image build time; staging Docker must supply API_BASE_URL at runtime.
+rejectText(webNextConfig, "API_BASE_URL: process.env", "web next.config");
+rejectText(webNextConfig, "PUBLIC_APP_URL: process.env", "web next.config");
+
 console.log("SkillUp deployment contract validation passed.");
