@@ -42,6 +42,17 @@ const SUGGESTED_KEYS = [
   "ttclid",
 ] as const;
 
+const VALUE_PLACEHOLDERS = [
+  "T",
+  "2",
+  "20percentoff",
+  "jazzcash",
+  "1",
+  "tiktok_yearly",
+  "creative_a",
+  "",
+] as const;
+
 function emptySlots(): AttributePair[] {
   return Array.from({ length: SLOT_COUNT }, (_, index) => ({
     key: SUGGESTED_KEYS[index] ?? "",
@@ -56,6 +67,10 @@ function padSlots(attributes: readonly AttributePair[]): AttributePair[] {
   }));
   while (next.length < SLOT_COUNT) next.push({ key: "", value: "" });
   return next;
+}
+
+function filledAttributes(attributes: readonly AttributePair[]): AttributePair[] {
+  return attributes.filter((item) => item.key.trim() && item.value.trim());
 }
 
 async function readError(response: Response): Promise<string> {
@@ -89,7 +104,7 @@ function defaultLogRange(): Readonly<{ from: string; to: string }> {
 }
 
 function previewUrl(landingPageUrl: string, attributes: readonly AttributePair[]): string {
-  const filled = attributes.filter((item) => item.key.trim() && item.value.trim());
+  const filled = filledAttributes(attributes);
   const trimmed = landingPageUrl.trim();
   if (!trimmed) return "";
   try {
@@ -105,6 +120,13 @@ function previewUrl(landingPageUrl: string, attributes: readonly AttributePair[]
       return trimmed;
     }
   }
+}
+
+function formatFailureReasons(
+  reasons: readonly Readonly<{ reason: string; count: number }>[],
+): string {
+  if (reasons.length === 0) return "—";
+  return reasons.map((item) => `${item.reason} (${String(item.count)})`).join("; ");
 }
 
 type Props = Readonly<{
@@ -138,6 +160,19 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
     () => items.find((item) => item.id === selectedId) ?? null,
     [items, selectedId],
   );
+
+  const filledCount = useMemo(() => filledAttributes(attributes).length, [attributes]);
+
+  const logTotals = useMemo(() => {
+    return logs.reduce(
+      (acc, row) => ({
+        landing: acc.landing + row.landingTraffic,
+        success: acc.success + row.successCount,
+        failure: acc.failure + row.failureCount,
+      }),
+      { landing: 0, success: 0, failure: 0 },
+    );
+  }, [logs]);
 
   const resetForm = useCallback(() => {
     setEditingId(null);
@@ -312,18 +347,27 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
     <section className={styles["campaignBuilder"]} aria-labelledby="campaign-builder-title">
       <div className={styles["campaignBuilderHeader"]}>
         <div>
-          <p className={styles["eyebrow"]}>Campaign studio</p>
           <h2 id="campaign-builder-title">Campaign attributes &amp; URL generator</h2>
           <p className={styles["hint"]}>
-            Create tracking links with up to eight query attributes. Saved campaigns feed reporting
-            filters and date-wise conversion logs without code changes.
+            Build tracking links with up to eight query attributes. Saved campaigns drive date-wise
+            conversion logs and reporting filters.
           </p>
         </div>
-        {canManage ? (
-          <button type="button" className={styles["secondary"]} onClick={resetForm} disabled={busy}>
-            New campaign
-          </button>
-        ) : null}
+        <div className={styles["campaignHeaderActions"]}>
+          <div className={styles["campaignMetaChips"]}>
+            <span className={styles["campaignChip"]}>
+              <strong>{String(filledCount)}</strong> / {String(SLOT_COUNT)} attributes
+            </span>
+            <span className={styles["campaignChip"]}>
+              <strong>{String(items.length)}</strong> saved
+            </span>
+          </div>
+          {canManage ? (
+            <button type="button" className={styles["secondary"]} onClick={resetForm} disabled={busy}>
+              New campaign
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {error ? (
@@ -339,6 +383,15 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
 
       <div className={styles["campaignBuilderGrid"]}>
         <form className={styles["campaignForm"]} onSubmit={(event) => void onSave(event)}>
+          <div className={styles["campaignFormIntro"]}>
+            <h3>{editingId ? "Edit campaign" : "Create campaign"}</h3>
+            <p className={styles["hint"]}>
+              {editingId
+                ? "Update attributes and regenerate the tracking URL."
+                : "Name the campaign, set the landing page, then fill attribute slots."}
+            </p>
+          </div>
+
           <label>
             <span>Campaign name</span>
             <input
@@ -361,50 +414,55 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
           </label>
 
           <div className={styles["attributeGrid"]} aria-label="Campaign attributes">
-            {attributes.map((item, index) => (
-              <div className={styles["attributeRow"]} key={`attr-${String(index)}`}>
-                <label>
-                  <span>Key {index + 1}</span>
-                  <input
-                    list={`campaign-attr-keys-${String(index)}`}
-                    value={item.key}
-                    onChange={(event) => updateAttribute(index, { key: event.target.value })}
-                    placeholder={SUGGESTED_KEYS[index] ?? "custom_key"}
-                    disabled={!canManage || busy}
-                  />
-                  <datalist id={`campaign-attr-keys-${String(index)}`}>
-                    {SUGGESTED_KEYS.map((key) => (
-                      <option key={key} value={key} />
-                    ))}
-                  </datalist>
-                </label>
-                <label>
-                  <span>Value {index + 1}</span>
-                  <input
-                    value={item.value}
-                    onChange={(event) => updateAttribute(index, { value: event.target.value })}
-                    placeholder={
-                      index === 0
-                        ? "T"
-                        : index === 1
-                          ? "2"
-                          : index === 2
-                            ? "20percentoff"
-                            : index === 3
-                              ? "jazzcash"
-                              : ""
-                    }
-                    disabled={!canManage || busy}
-                  />
-                </label>
-              </div>
-            ))}
+            <div className={styles["attributeGridHeader"]}>
+              <h3>Query attributes</h3>
+              <p className={styles["hint"]}>Empty slots are ignored when generating the URL.</p>
+            </div>
+            {attributes.map((item, index) => {
+              const isFilled = Boolean(item.key.trim() && item.value.trim());
+              return (
+                <div
+                  className={
+                    isFilled ? styles["attributeRowFilled"] : styles["attributeRow"]
+                  }
+                  key={`attr-${String(index)}`}
+                >
+                  <span className={styles["attributeIndex"]} aria-hidden="true">
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                  <label>
+                    <span>Key</span>
+                    <input
+                      list={`campaign-attr-keys-${String(index)}`}
+                      value={item.key}
+                      onChange={(event) => updateAttribute(index, { key: event.target.value })}
+                      placeholder={SUGGESTED_KEYS[index] ?? "custom_key"}
+                      disabled={!canManage || busy}
+                    />
+                    <datalist id={`campaign-attr-keys-${String(index)}`}>
+                      {SUGGESTED_KEYS.map((key) => (
+                        <option key={key} value={key} />
+                      ))}
+                    </datalist>
+                  </label>
+                  <label>
+                    <span>Value</span>
+                    <input
+                      value={item.value}
+                      onChange={(event) => updateAttribute(index, { value: event.target.value })}
+                      placeholder={VALUE_PLACEHOLDERS[index] ?? ""}
+                      disabled={!canManage || busy}
+                    />
+                  </label>
+                </div>
+              );
+            })}
           </div>
 
           <div className={styles["generatedUrlCard"]}>
-            <div>
+            <div className={styles["generatedUrlBody"]}>
               <span className={styles["generatedLabel"]}>Generated tracking URL</span>
-              <code className={styles["generatedUrl"]}>{livePreview || "—"}</code>
+              <code className={styles["generatedUrl"]}>{livePreview || "Add a landing page to preview the URL"}</code>
             </div>
             <button
               type="button"
@@ -424,7 +482,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
               {editingId ? (
                 <button
                   type="button"
-                  className={styles["secondary"]}
+                  className={styles["danger"]}
                   disabled={busy}
                   onClick={() => void archiveSelected()}
                 >
@@ -438,30 +496,48 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
         </form>
 
         <aside className={styles["campaignLibrary"]}>
-          <h3>Saved campaigns</h3>
-          <p className={styles["hint"]}>
-            Selecting a campaign applies its attributes as the reporting filter for logs below.
-          </p>
+          <div className={styles["campaignLibraryHeader"]}>
+            <h3>Saved campaigns</h3>
+            <p className={styles["hint"]}>
+              Select a campaign to edit it and filter the daily logs below.
+            </p>
+          </div>
           <ul className={styles["campaignList"]}>
             {items.length === 0 ? (
               <li className={styles["campaignEmpty"]}>No campaigns yet. Save one to get started.</li>
             ) : (
-              items.map((campaign) => (
-                <li key={campaign.id}>
-                  <button
-                    type="button"
-                    className={
-                      selectedId === campaign.id
-                        ? styles["campaignListItemActive"]
-                        : styles["campaignListItem"]
-                    }
-                    onClick={() => startEdit(campaign)}
-                  >
-                    <strong>{campaign.name}</strong>
-                    <span>{campaign.generatedUrl}</span>
-                  </button>
-                </li>
-              ))
+              items.map((campaign) => {
+                const attrCount = filledAttributes(campaign.attributes).length;
+                const isActive = selectedId === campaign.id;
+                return (
+                  <li key={campaign.id}>
+                    <button
+                      type="button"
+                      className={
+                        isActive ? styles["campaignListItemActive"] : styles["campaignListItem"]
+                      }
+                      onClick={() => startEdit(campaign)}
+                    >
+                      <div className={styles["campaignListItemTop"]}>
+                        <strong>{campaign.name}</strong>
+                        <span
+                          className={
+                            campaign.status === "active"
+                              ? styles["statusGood"]
+                              : styles["statusWarn"]
+                          }
+                        >
+                          {campaign.status}
+                        </span>
+                      </div>
+                      <span className={styles["campaignListMeta"]}>
+                        {String(attrCount)} attribute{attrCount === 1 ? "" : "s"}
+                      </span>
+                      <span className={styles["campaignListUrl"]}>{campaign.generatedUrl}</span>
+                    </button>
+                  </li>
+                );
+              })
             )}
           </ul>
         </aside>
@@ -469,7 +545,13 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
 
       <div className={styles["campaignLogsPanel"]}>
         <div className={styles["campaignToolbar"]}>
-          <h3>Date-wise campaign logs</h3>
+          <div>
+            <h3>Date-wise campaign logs</h3>
+            <p className={styles["hint"]}>
+              Filtered by the selected campaign attributes
+              {selected ? ` · ${selected.name}` : ""}.
+            </p>
+          </div>
           <div className={styles["campaignLogControls"]}>
             <label>
               <span>From</span>
@@ -489,7 +571,12 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
                 disabled={busy}
               />
             </label>
-            <button type="button" className={styles["secondary"]} disabled={busy || !selectedId} onClick={() => void loadLogs()}>
+            <button
+              type="button"
+              className={styles["secondary"]}
+              disabled={busy || !selectedId}
+              onClick={() => void loadLogs()}
+            >
               Load logs
             </button>
             <button
@@ -502,53 +589,71 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
             </button>
           </div>
         </div>
-        <p className={styles["hint"]}>
-          Columns: Date | Landing traffic | HE | Non-HE | JazzCash paywall | MPIN | Success |
-          Failure | Failure reasons. Filtered by the selected campaign attributes.
-        </p>
-        <div className={styles["tableWrap"]}>
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Traffic on Landing Page</th>
-                <th>HE Traffic</th>
-                <th>Non-HE Traffic</th>
-                <th>Traffic on JazzCash Paywall</th>
-                <th>MPIN Count</th>
-                <th>Success Count</th>
-                <th>Failure Count</th>
-                <th>Failure Reasons</th>
-              </tr>
-            </thead>
-            <tbody>
-              {logs.length === 0 ? (
+
+        {logs.length > 0 ? (
+          <div className={styles["kpiGrid"]}>
+            <article className={styles["kpi"]}>
+              <span>Landing traffic</span>
+              <strong>{logTotals.landing.toLocaleString()}</strong>
+              <small>Across loaded days</small>
+            </article>
+            <article className={styles["kpi"]}>
+              <span>Success count</span>
+              <strong>{logTotals.success.toLocaleString()}</strong>
+              <small>Completed conversions</small>
+            </article>
+            <article className={styles["kpi"]}>
+              <span>Failure count</span>
+              <strong>{logTotals.failure.toLocaleString()}</strong>
+              <small>Failed payment attempts</small>
+            </article>
+          </div>
+        ) : null}
+
+        <div className={styles["campaignReport"]}>
+          <h3 className={styles["campaignBanner"]}>Daily conversion log</h3>
+          <div className={styles["campaignTableWrap"]}>
+            <table className={styles["campaignTable"]}>
+              <thead>
                 <tr>
-                  <td colSpan={9}>No log rows loaded yet.</td>
+                  <th>Date</th>
+                  <th>Landing</th>
+                  <th>HE</th>
+                  <th>Non-HE</th>
+                  <th>JazzCash paywall</th>
+                  <th>MPIN</th>
+                  <th>Success</th>
+                  <th>Failure</th>
+                  <th>Failure reasons</th>
                 </tr>
-              ) : (
-                logs.map((row) => (
-                  <tr key={row.date}>
-                    <td>{row.date}</td>
-                    <td>{row.landingTraffic}</td>
-                    <td>{row.heTraffic}</td>
-                    <td>{row.nonHeTraffic}</td>
-                    <td>{row.jazzcashPaywallTraffic}</td>
-                    <td>{row.mpinCount}</td>
-                    <td>{row.successCount}</td>
-                    <td>{row.failureCount}</td>
-                    <td>
-                      {row.failureReasons.length === 0
-                        ? "—"
-                        : row.failureReasons
-                            .map((item) => `${item.reason} (${String(item.count)})`)
-                            .join("; ")}
+              </thead>
+              <tbody>
+                {logs.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className={styles["dateCell"]}>
+                      {selectedId
+                        ? "No log rows loaded yet. Choose a date range and load logs."
+                        : "Select a saved campaign, then load logs."}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  logs.map((row) => (
+                    <tr key={row.date}>
+                      <td className={styles["dateCell"]}>{row.date}</td>
+                      <td>{row.landingTraffic}</td>
+                      <td>{row.heTraffic}</td>
+                      <td>{row.nonHeTraffic}</td>
+                      <td>{row.jazzcashPaywallTraffic}</td>
+                      <td>{row.mpinCount}</td>
+                      <td>{row.successCount}</td>
+                      <td>{row.failureCount}</td>
+                      <td className={styles["dateCell"]}>{formatFailureReasons(row.failureReasons)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
