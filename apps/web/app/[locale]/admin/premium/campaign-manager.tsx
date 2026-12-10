@@ -32,45 +32,43 @@ type DailyLogRow = Readonly<{
 }>;
 
 const SUGGESTED_KEYS = [
-  "utm",
-  "package",
-  "parameter",
-  "payment",
-  "he",
-  "utm_campaign",
-  "utm_content",
-  "ttclid",
+  { key: "utm", hint: "Traffic source tag", example: "T" },
+  { key: "package", hint: "Plan / package id", example: "2" },
+  { key: "parameter", hint: "Offer / creative code", example: "20percentoff" },
+  { key: "payment", hint: "Payment rail", example: "jazzcash" },
+  { key: "he", hint: "Header enrichment flag", example: "1" },
+  { key: "utm_campaign", hint: "Campaign name in ads", example: "tiktok_yearly" },
+  { key: "utm_content", hint: "Ad creative variant", example: "creative_a" },
+  { key: "ttclid", hint: "TikTok click id", example: "" },
 ] as const;
 
-const VALUE_PLACEHOLDERS = [
-  "T",
-  "2",
-  "20percentoff",
-  "jazzcash",
-  "1",
-  "tiktok_yearly",
-  "creative_a",
-  "",
-] as const;
-
-function emptySlots(): AttributePair[] {
-  return Array.from({ length: SLOT_COUNT }, (_, index) => ({
-    key: SUGGESTED_KEYS[index] ?? "",
-    value: "",
-  }));
+function defaultAttributes(): AttributePair[] {
+  return [
+    { key: "utm", value: "" },
+    { key: "package", value: "" },
+    { key: "parameter", value: "" },
+    { key: "payment", value: "" },
+  ];
 }
 
-function padSlots(attributes: readonly AttributePair[]): AttributePair[] {
-  const next = attributes.slice(0, SLOT_COUNT).map((item) => ({
-    key: item.key,
-    value: item.value,
-  }));
-  while (next.length < SLOT_COUNT) next.push({ key: "", value: "" });
-  return next;
+function normalizeAttributes(attributes: readonly AttributePair[]): AttributePair[] {
+  const filled = attributes
+    .filter((item) => item.key.trim() || item.value.trim())
+    .slice(0, SLOT_COUNT)
+    .map((item) => ({ key: item.key, value: item.value }));
+  return filled.length > 0 ? filled : defaultAttributes();
 }
 
 function filledAttributes(attributes: readonly AttributePair[]): AttributePair[] {
   return attributes.filter((item) => item.key.trim() && item.value.trim());
+}
+
+function keyHint(key: string): string {
+  return SUGGESTED_KEYS.find((item) => item.key === key)?.hint ?? "Custom query parameter";
+}
+
+function keyExample(key: string): string {
+  return SUGGESTED_KEYS.find((item) => item.key === key)?.example ?? "value";
 }
 
 async function readError(response: Response): Promise<string> {
@@ -142,7 +140,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
   const [landingPageUrl, setLandingPageUrl] = useState(
     "https://skillupshop.codistan.org/landing2",
   );
-  const [attributes, setAttributes] = useState<AttributePair[]>(emptySlots);
+  const [attributes, setAttributes] = useState<AttributePair[]>(defaultAttributes);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -161,7 +159,12 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
     [items, selectedId],
   );
 
-  const filledCount = useMemo(() => filledAttributes(attributes).length, [attributes]);
+  const filled = useMemo(() => filledAttributes(attributes), [attributes]);
+
+  const unusedSuggestedKeys = useMemo(() => {
+    const used = new Set(attributes.map((item) => item.key.trim()).filter(Boolean));
+    return SUGGESTED_KEYS.filter((item) => !used.has(item.key));
+  }, [attributes]);
 
   const logTotals = useMemo(() => {
     return logs.reduce(
@@ -178,7 +181,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
     setEditingId(null);
     setName("");
     setLandingPageUrl("https://skillupshop.codistan.org/landing2");
-    setAttributes(emptySlots());
+    setAttributes(defaultAttributes());
     setCopied(false);
   }, []);
 
@@ -206,6 +209,22 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
     );
   }
 
+  function addAttribute(preferredKey = ""): void {
+    if (attributes.length >= SLOT_COUNT || !canManage) return;
+    const nextKey =
+      preferredKey ||
+      unusedSuggestedKeys[0]?.key ||
+      "";
+    setAttributes((current) => [...current, { key: nextKey, value: "" }]);
+  }
+
+  function removeAttribute(index: number): void {
+    setAttributes((current) => {
+      if (current.length <= 1) return [{ key: "", value: "" }];
+      return current.filter((_, itemIndex) => itemIndex !== index);
+    });
+  }
+
   async function onSave(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (!canManage) return;
@@ -216,8 +235,11 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
       const body = {
         name: name.trim(),
         landingPageUrl: landingPageUrl.trim(),
-        attributes,
+        attributes: filledAttributes(attributes),
       };
+      if (body.attributes.length === 0) {
+        throw new Error("Add at least one parameter with both a key and a value.");
+      }
       const response = editingId
         ? await requestJson<Readonly<{ campaign: AdminCampaign }>>(
             `/admin/campaigns/${editingId}`,
@@ -232,7 +254,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
       setEditingId(response.campaign.id);
       setName(response.campaign.name);
       setLandingPageUrl(response.campaign.landingPageUrl);
-      setAttributes(padSlots(response.campaign.attributes));
+      setAttributes(normalizeAttributes(response.campaign.attributes));
       setMessage(
         editingId
           ? "Campaign updated. Tracking URL regenerated."
@@ -253,7 +275,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
     setSelectedId(campaign.id);
     setName(campaign.name);
     setLandingPageUrl(campaign.landingPageUrl);
-    setAttributes(padSlots(campaign.attributes));
+    setAttributes(normalizeAttributes(campaign.attributes));
     setMessage(null);
     setError(null);
     setCopied(false);
@@ -349,14 +371,14 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
         <div>
           <h2 id="campaign-builder-title">Campaign attributes &amp; URL generator</h2>
           <p className={styles["hint"]}>
-            Build tracking links with up to eight query attributes. Saved campaigns drive date-wise
-            conversion logs and reporting filters.
+            Build a tracking link from a landing page plus query parameters. Saved campaigns power
+            daily logs and reporting filters.
           </p>
         </div>
         <div className={styles["campaignHeaderActions"]}>
           <div className={styles["campaignMetaChips"]}>
             <span className={styles["campaignChip"]}>
-              <strong>{String(filledCount)}</strong> / {String(SLOT_COUNT)} attributes
+              <strong>{String(filled.length)}</strong> active params
             </span>
             <span className={styles["campaignChip"]}>
               <strong>{String(items.length)}</strong> saved
@@ -387,8 +409,8 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
             <h3>{editingId ? "Edit campaign" : "Create campaign"}</h3>
             <p className={styles["hint"]}>
               {editingId
-                ? "Update attributes and regenerate the tracking URL."
-                : "Name the campaign, set the landing page, then fill attribute slots."}
+                ? "Update parameters and regenerate the tracking URL."
+                : "Name it, set the landing page, then add the query parameters you need."}
             </p>
           </div>
 
@@ -413,56 +435,133 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
             />
           </label>
 
-          <div className={styles["attributeGrid"]} aria-label="Campaign attributes">
-            <div className={styles["attributeGridHeader"]}>
-              <h3>Query attributes</h3>
-              <p className={styles["hint"]}>Empty slots are ignored when generating the URL.</p>
-            </div>
-            {attributes.map((item, index) => {
-              const isFilled = Boolean(item.key.trim() && item.value.trim());
-              return (
-                <div
-                  className={
-                    isFilled ? styles["attributeRowFilled"] : styles["attributeRow"]
-                  }
-                  key={`attr-${String(index)}`}
+          <div className={styles["attributeEditor"]} aria-label="Campaign parameters">
+            <div className={styles["attributeEditorHeader"]}>
+              <div>
+                <h3>URL parameters</h3>
+                <p className={styles["hint"]}>
+                  Each row becomes <code>?key=value</code> on the tracking link. Up to {SLOT_COUNT}{" "}
+                  parameters.
+                </p>
+              </div>
+              {canManage && attributes.length < SLOT_COUNT ? (
+                <button
+                  type="button"
+                  className={styles["secondary"]}
+                  disabled={busy}
+                  onClick={() => addAttribute()}
                 >
-                  <span className={styles["attributeIndex"]} aria-hidden="true">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <label>
-                    <span>Key</span>
-                    <input
-                      list={`campaign-attr-keys-${String(index)}`}
-                      value={item.key}
-                      onChange={(event) => updateAttribute(index, { key: event.target.value })}
-                      placeholder={SUGGESTED_KEYS[index] ?? "custom_key"}
-                      disabled={!canManage || busy}
-                    />
-                    <datalist id={`campaign-attr-keys-${String(index)}`}>
-                      {SUGGESTED_KEYS.map((key) => (
-                        <option key={key} value={key} />
-                      ))}
-                    </datalist>
-                  </label>
-                  <label>
-                    <span>Value</span>
-                    <input
-                      value={item.value}
-                      onChange={(event) => updateAttribute(index, { value: event.target.value })}
-                      placeholder={VALUE_PLACEHOLDERS[index] ?? ""}
-                      disabled={!canManage || busy}
-                    />
-                  </label>
+                  Add parameter
+                </button>
+              ) : null}
+            </div>
+
+            {unusedSuggestedKeys.length > 0 && canManage ? (
+              <div className={styles["attributePresets"]} aria-label="Suggested parameters">
+                <span className={styles["attributePresetsLabel"]}>Quick add</span>
+                <div className={styles["attributePresetList"]}>
+                  {unusedSuggestedKeys.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className={styles["attributePreset"]}
+                      disabled={busy || attributes.length >= SLOT_COUNT}
+                      onClick={() => addAttribute(item.key)}
+                      title={item.hint}
+                    >
+                      {item.key}
+                    </button>
+                  ))}
                 </div>
-              );
-            })}
+              </div>
+            ) : null}
+
+            <div className={styles["attributeTable"]}>
+              <div className={styles["attributeTableHead"]} aria-hidden="true">
+                <span>Parameter</span>
+                <span>Value</span>
+                <span />
+              </div>
+              {attributes.map((item, index) => {
+                const known = SUGGESTED_KEYS.some((entry) => entry.key === item.key);
+                return (
+                  <div className={styles["attributeTableRow"]} key={`attr-${String(index)}`}>
+                    <label className={styles["attributeField"]}>
+                      <span className={styles["srOnly"]}>Parameter {index + 1}</span>
+                      <input
+                        className={styles["attributeKeyInput"]}
+                        list={`campaign-attr-keys-${String(index)}`}
+                        value={item.key}
+                        onChange={(event) => updateAttribute(index, { key: event.target.value })}
+                        placeholder="e.g. utm"
+                        disabled={!canManage || busy}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                      <datalist id={`campaign-attr-keys-${String(index)}`}>
+                        {SUGGESTED_KEYS.map((entry) => (
+                          <option key={entry.key} value={entry.key}>
+                            {entry.hint}
+                          </option>
+                        ))}
+                      </datalist>
+                      <small>{known ? keyHint(item.key) : item.key.trim() ? "Custom parameter" : "Type a key or pick a suggestion"}</small>
+                    </label>
+                    <label className={styles["attributeField"]}>
+                      <span className={styles["srOnly"]}>Value {index + 1}</span>
+                      <input
+                        value={item.value}
+                        onChange={(event) => updateAttribute(index, { value: event.target.value })}
+                        placeholder={item.key.trim() ? keyExample(item.key) : "e.g. T"}
+                        disabled={!canManage || busy}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                      <small>
+                        {item.key.trim() && item.value.trim()
+                          ? `${item.key.trim()}=${item.value.trim()}`
+                          : "Required to include in the URL"}
+                      </small>
+                    </label>
+                    {canManage ? (
+                      <button
+                        type="button"
+                        className={styles["attributeRemove"]}
+                        disabled={busy || attributes.length <= 1}
+                        onClick={() => removeAttribute(index)}
+                        aria-label={`Remove parameter ${index + 1}`}
+                      >
+                        Remove
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {filled.length > 0 ? (
+              <div className={styles["attributePreviewChips"]} aria-label="Active parameters preview">
+                {filled.map((item) => (
+                  <code key={`${item.key}:${item.value}`} className={styles["attributeChip"]}>
+                    {item.key.trim()}={item.value.trim()}
+                  </code>
+                ))}
+              </div>
+            ) : (
+              <p className={styles["attributeEmptyHint"]}>
+                Add at least one parameter with both a key and a value to generate a tracking URL.
+              </p>
+            )}
           </div>
 
           <div className={styles["generatedUrlCard"]}>
             <div className={styles["generatedUrlBody"]}>
               <span className={styles["generatedLabel"]}>Generated tracking URL</span>
-              <code className={styles["generatedUrl"]}>{livePreview || "Add a landing page to preview the URL"}</code>
+              <code className={styles["generatedUrl"]}>
+                {livePreview || "Fill the landing page and parameters to preview the URL"}
+              </code>
             </div>
             <button
               type="button"
@@ -531,7 +630,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
                         </span>
                       </div>
                       <span className={styles["campaignListMeta"]}>
-                        {String(attrCount)} attribute{attrCount === 1 ? "" : "s"}
+                        {String(attrCount)} parameter{attrCount === 1 ? "" : "s"}
                       </span>
                       <span className={styles["campaignListUrl"]}>{campaign.generatedUrl}</span>
                     </button>
@@ -548,7 +647,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
           <div>
             <h3>Date-wise campaign logs</h3>
             <p className={styles["hint"]}>
-              Filtered by the selected campaign attributes
+              Filtered by the selected campaign parameters
               {selected ? ` · ${selected.name}` : ""}.
             </p>
           </div>
