@@ -181,6 +181,26 @@ const draftGateFixed = `if (!Array.isArray(mappings) || mappings.length < 1) fai
 if (draftSource.split(draftGate).length !== 2) throw new Error("Unexpected draft importer gate");
 draftSource = draftSource.replace("const { drafts } = loadV2PrivatePilotForImport(directory);", "let { drafts } = loadV2PrivatePilotForImport(directory);");
 draftSource = draftSource.replace(draftGate, draftGateFixed);
+const persistGate = `if (
+    counts?.modules !== 2 ||
+    counts.items !== 24 ||
+    counts.evaluators !== 24 ||
+    counts.violations !== 0
+  ) {
+    fail();
+  }`;
+const persistGateFixed = `const expectedModules = plan.length;
+  const expectedItems = plan.reduce((sum, draft) => sum + draft.items.length, 0);
+  if (
+    counts?.modules !== expectedModules ||
+    counts.items !== expectedItems ||
+    counts.evaluators !== expectedItems ||
+    counts.violations !== 0
+  ) {
+    fail();
+  }`;
+if (draftSource.split(persistGate).length !== 2) throw new Error("Unexpected draft persist gate");
+draftSource = draftSource.replace(persistGate, persistGateFixed);
 writeFileSync(draftImporter, draftSource, { mode: 0o600 });
 writeFileSync(path, source, { mode: 0o600 });
 NODE
