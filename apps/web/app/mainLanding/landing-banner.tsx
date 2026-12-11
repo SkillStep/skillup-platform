@@ -11,6 +11,8 @@ export type LandingBannerProps = Readonly<{
   desktopHeight: number;
   mobileWidth: number;
   mobileHeight: number;
+  /** Shift mobile cover crop slightly up so bottom CTA stays in frame. */
+  mobileNudgeUp?: boolean;
 }>;
 
 /**
@@ -25,7 +27,12 @@ export function LandingBanner({
   desktopHeight,
   mobileWidth,
   mobileHeight,
+  mobileNudgeUp = false,
 }: LandingBannerProps): ReactElement {
+  const mobileClassName = mobileNudgeUp
+    ? `${styles["bannerImage"]} ${styles["bannerMobile"]} ${styles["bannerMobileNudgeUp"]}`
+    : `${styles["bannerImage"]} ${styles["bannerMobile"]}`;
+
   return (
     <div className={styles["bannerSwap"]}>
       <Image
@@ -42,7 +49,7 @@ export function LandingBanner({
         alt={alt}
         width={mobileWidth}
         height={mobileHeight}
-        className={`${styles["bannerImage"]} ${styles["bannerMobile"]}`}
+        className={mobileClassName}
         priority
         sizes="(max-width: 720px) 100vw, 1px"
       />

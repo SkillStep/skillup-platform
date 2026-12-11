@@ -124,8 +124,8 @@ function Landing3Content({
             alt="SkillUp Premium TikTok campaign banner — 3 AI tools"
             desktopWidth={1983}
             desktopHeight={793}
-            mobileWidth={900}
-            mobileHeight={1600}
+            mobileWidth={412}
+            mobileHeight={968}
           />
         </section>
 

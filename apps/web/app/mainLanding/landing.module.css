@@ -597,6 +597,11 @@
     object-position: center top !important;
   }
 
+  /* Slight upward nudge so tall creatives keep bottom CTA visible. */
+  .bannerMobileNudgeUp {
+    object-position: center 40% !important;
+  }
+
   .paymentCard {
     flex: 0 0 auto;
     width: calc(100% - 20px);
