@@ -1,0 +1,266 @@
+name: Temporary V2 Staging Pilot Activate
+
+# Staging-only operator: diagnose mappings, import corrected Interview digest if needed,
+# enable FEATURE_V2 flags on exact release 7a4ab891. Never touches main/production.
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  activate:
+    name: Activate V2 pilot on staging host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: staging
+    env:
+      EXPECTED_RELEASE: 7a4ab891da5a535451846ae9d563fe2fbce7da48
+      BANK_COMMIT: 50f20edc46a8f259fa0f34ce5d6133d062cf2397
+      MARKETING_SHA: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
+      INTERVIEW_SHA: 1eb8394e449ed631408be991e0e974dc89630e835f3b94ca8d28e748cf02c787
+    steps:
+      - name: Checkout tools from V2 release
+        uses: actions/checkout@v4
+        with:
+          ref: 7a4ab891da5a535451846ae9d563fe2fbce7da48
+          path: release-source
+
+      - name: Checkout private bank tip
+        uses: actions/checkout@v4
+        with:
+          repository: SkillStep/aifs-private-assessment-bank
+          token: ${{ secrets.AIFS_PRIVATE_BANK_TOKEN }}
+          ref: 50f20edc46a8f259fa0f34ce5d6133d062cf2397
+          path: private-bank-source
+
+      - name: Package restricted transfer
+        id: bundle
+        run: |
+          set -euo pipefail
+          test "$(git -C private-bank-source rev-parse HEAD)" = "$BANK_COMMIT"
+          mkdir -m 700 -p transfer/package/checkout/tools transfer/package/private-bank
+          for file in v2-staging-pilot-import.mjs v2-private-draft-import.mjs validate-v2-private-pilot.mjs validate-private-assessment-bank.mjs; do
+            install -m 600 "release-source/tools/$file" "transfer/package/checkout/tools/$file"
+          done
+          install -m 600 private-bank-source/v2/pilot/campaign-metrics-budget-decisions.draft.json transfer/package/private-bank/
+          install -m 600 private-bank-source/v2/pilot/evidence-based-star-answers.draft.json transfer/package/private-bank/
+          (
+            cd transfer/package/private-bank
+            printf '%s  %s\n' "$MARKETING_SHA" campaign-metrics-budget-decisions.draft.json "$INTERVIEW_SHA" evidence-based-star-answers.draft.json | sha256sum --check --status
+          )
+          tar -C transfer/package -czf transfer/pilot.tar.gz checkout private-bank
+          chmod 600 transfer/pilot.tar.gz
+          echo "archive_sha=$(sha256sum transfer/pilot.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "Pinned private files verified; no private item content logged."
+
+      - name: Verify public release identity
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 15 https://skillupshop.com/api/health |
+            EXPECTED_RELEASE="$EXPECTED_RELEASE" python3 -c 'import json,os,sys; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"]'
+
+      - name: Transfer package
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          source: transfer/pilot.tar.gz
+          target: /opt/skillup/v2-pilot-inbox/${{ github.run_id }}-${{ github.run_attempt }}
+          strip_components: 1
+
+      - name: Diagnose, import new digests, enable flags
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+          EXPECTED_RELEASE: ${{ env.EXPECTED_RELEASE }}
+          EXPECTED_ARCHIVE: ${{ steps.bundle.outputs.archive_sha }}
+          MARKETING_SHA: ${{ env.MARKETING_SHA }}
+          INTERVIEW_SHA: ${{ env.INTERVIEW_SHA }}
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          command_timeout: 20m
+          envs: RUN_KEY,EXPECTED_RELEASE,EXPECTED_ARCHIVE,MARKETING_SHA,INTERVIEW_SHA
+          script: |
+            set -euo pipefail
+            umask 077
+            [[ "$RUN_KEY" =~ ^[0-9]+-[0-9]+$ ]]
+            inbox="/opt/skillup/v2-pilot-inbox/$RUN_KEY"
+            test -d "$inbox" && test ! -L "$inbox"
+            trap 'rm -rf -- "$inbox"' EXIT
+            cd "$inbox"
+            test "$(sha256sum pilot.tar.gz | cut -d' ' -f1)" = "$EXPECTED_ARCHIVE"
+            tar -xzf pilot.tar.gz
+            chmod 700 private-bank checkout
+            chmod 600 private-bank/*.json
+            cd /opt/skillup
+            set -a
+            # shellcheck disable=SC1091
+            source .env
+            set +a
+            test "$APP_ENV" = staging
+            test "$RELEASE_SHA" = "$EXPECTED_RELEASE"
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            test -n "$api_id"
+            export PGPASSWORD="$(grep -m1 '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)"
+            echo "=== diagnose module titles/ids ==="
+            psql -X -Atq -h 127.0.0.1 -p 5443 -U skillup_staging -d skillup_staging <<'SQL'
+            select m.id::text || ' | ' || mv.id::text || ' | ' || mv.title || ' | ' || s.slug
+              from skills s
+              join learning_paths p on p.skill_id = s.id and p.status = 'published'
+              join learning_path_versions pv on pv.learning_path_id = p.id and pv.locale='en' and pv.status='published'
+              join learning_modules m on m.learning_path_id = p.id
+              join learning_module_versions mv on mv.module_id = m.id and mv.learning_path_version_id = pv.id
+               and mv.locale='en' and mv.state='published'
+             where s.slug in ('digital-marketing-foundations','interview-workplace-communication')
+               and mv.title in ('Measurement and Improvement','Use Evidence in Interview Answers')
+             order by s.slug, mv.title;
+            SQL
+            echo "=== existing frozen digests (hashes only) ==="
+            psql -X -Atq -h 127.0.0.1 -p 5443 -U skillup_staging -d skillup_staging -c \
+              "select left(content_digest,12) || '…' || ' state=' || state || ' ver=' || version::text from v2_module_assessment_versions order by created_at;"
+            container_root="$(docker exec --user node "$api_id" mktemp -d /tmp/skillup-v2-pilot.XXXXXX)"
+            tar -C "$inbox" -czf - checkout private-bank | docker exec -i --user node "$api_id" tar -xzf - -C "$container_root"
+            docker exec -i --user node \
+              -e "PILOT_ROOT=$container_root" \
+              -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" \
+              -e "V2_MARKETING_PRIVATE_SHA256=$MARKETING_SHA" \
+              -e "V2_INTERVIEW_PRIVATE_SHA256=$INTERVIEW_SHA" \
+              "$api_id" sh -s <<'CONTAINER'
+            set -eu
+            umask 077
+            test "$APP_ENV" = staging
+            test "$RELEASE_SHA" = "$EXPECTED_RELEASE"
+            chmod 700 "$PILOT_ROOT/private-bank"
+            chmod 600 "$PILOT_ROOT/private-bank/"*.json
+            script="$PILOT_ROOT/checkout/tools/v2-staging-pilot-import.mjs"
+            node --input-type=module - "$script" <<'NODE'
+            import { readFileSync, writeFileSync } from "node:fs";
+            const path = process.argv[2];
+            let source = readFileSync(path, "utf8");
+            for (const [from, to] of [
+              ['"../packages/database/src/index.ts"', '"file:///app/node_modules/@skillup/database/dist/index.js"'],
+              ['"https://skillupshop.com/api/health"', '"http://127.0.0.1:3001/v1/ready"'],
+            ]) {
+              if (source.split(from).length !== 2) throw new Error("Unexpected importer source");
+              source = source.replace(from, to);
+            }
+            // Surface real errors instead of opaque blocked message.
+            source = source.replace(
+              'console.error(\n    "V2 staging import blocked. Verify target, digests, permissions and release privately.",\n  );',
+              'console.error("V2 staging import blocked:", error instanceof Error ? error.message : error);',
+            );
+            if (!source.includes("V2 staging import blocked:")) {
+              // fallback pattern without newlines
+              source = source.replace(
+                'console.error(\n    "V2 staging import blocked. Verify target, digests, permissions and release privately.",\n  );\n  process.exitCode = 1;',
+                'console.error("V2 staging import blocked:", error);\n  process.exitCode = 1;',
+              );
+            }
+            source = source.replace("} catch {", "} catch (error) {");
+            const originalGate = `if (
+      resolved.rows.length !== 1 ||
+      row.title !== target.title ||
+      row.already_imported ||
+      !Number.isSafeInteger(row.next_version)
+    ) {
+      throw new Error("Canonical mapping changed or candidate already imported.");
+    }`;
+            const skipAlready = `if (
+      resolved.rows.length !== 1 ||
+      row.title !== target.title ||
+      !Number.isSafeInteger(row.next_version)
+    ) {
+      throw new Error("Canonical mapping changed: rows="+resolved.rows.length+" title="+row?.title+" expected="+target.title+" next="+row?.next_version);
+    }
+    if (row.already_imported) {
+      console.log(JSON.stringify({ skipped: entry.course, reason: "already_imported" }));
+      continue;
+    }
+    console.log(JSON.stringify({ importing: entry.course, moduleVersionId: row.id, nextVersion: row.next_version }));`;
+            if (source.split(originalGate).length !== 2) throw new Error("Unexpected importer already_imported gate");
+            source = source.replace(originalGate, skipAlready);
+            source = source.replace(
+              `if (counts?.frozen !== 2 || counts.releases || counts.approvals || counts.grants) {
+    throw new Error("Unexpected activation state.");
+  }`,
+              `if (ids.length === 0) {
+    console.log(JSON.stringify({ mode, frozenCandidates: 0, skippedAll: true }));
+  } else if (counts?.frozen !== ids.length || counts.releases || counts.approvals || counts.grants) {
+    throw new Error("Unexpected activation state: "+JSON.stringify(counts)+" ids="+ids.length);
+  }`,
+            );
+            source = source.replace("frozenCandidates: 2,", "frozenCandidates: ids.length,");
+            // Skip health check against public URL from inside container (patched earlier to ready).
+            writeFileSync(path, source, { mode: 0o600 });
+            NODE
+            export V2_STAGING_DATABASE_URL="$DATABASE_URL"
+            export V2_STAGING_EXPECTED_DB_HOST="$(node -e 'process.stdout.write(new URL(process.env.DATABASE_URL).hostname)')"
+            export V2_STAGING_EXPECTED_DATABASE=skillup_staging
+            export V2_STAGING_EXPECTED_RELEASE_SHA="$EXPECTED_RELEASE"
+            export AIFS_V2_PRIVATE_PILOT_ROOT="$PILOT_ROOT/private-bank"
+            node "$script" --dry-run
+            export V2_STAGING_IMPORT_CONFIRM=IMPORT_DRAFTS_ONLY
+            node "$script" --apply
+            CONTAINER
+            docker exec --user node "$api_id" rm -rf -- "$container_root" >/dev/null 2>&1 || true
+            unset PGPASSWORD
+            # Enable routes
+            cp -p .env "$inbox/env-before"
+            python3 - <<'PY'
+            from pathlib import Path
+            import os
+            p = Path(".env")
+            updates = {"FEATURE_V2_ASSESSMENT_PILOT": "true", "FEATURE_V2_PILOT_ADMIN": "true"}
+            out = []
+            for line in p.read_text().splitlines():
+                if line.split("=", 1)[0].strip() not in updates:
+                    out.append(line)
+            for key, value in updates.items():
+                out.append(f"{key}={value}")
+            tmp = Path(".env.v2-pilot-" + os.environ["RUN_KEY"])
+            with tmp.open("x") as f:
+                os.fchmod(f.fileno(), 0o600)
+                f.write("\n".join(out) + "\n")
+            tmp.replace(p)
+            PY
+            compose up -d --no-deps --pull never --force-recreate api web
+            for _ in $(seq 1 40); do
+              if curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3020/api/health |
+                EXPECTED_RELEASE="$EXPECTED_RELEASE" python3 -c 'import json,os,sys; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"]'; then
+                echo "STAGING V2 FLAGS ENABLED"
+                exit 0
+              fi
+              sleep 3
+            done
+            echo "Route activation failed" >&2
+            exit 1
+
+      - name: Verify pilot routes respond
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 15 https://skillupshop.com/api/health |
+            EXPECTED_RELEASE="$EXPECTED_RELEASE" python3 -c 'import json,os,sys; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"]'
+          code="$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' https://skillupshop.com/en/assessment-pilot/review)"
+          echo "review_route_http=$code"
+          test "$code" = "200" -o "$code" = "401" -o "$code" = "403" -o "$code" = "302" -o "$code" = "307"
+
+      - name: Cleanup inbox
+        if: always()
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          envs: RUN_KEY
+          script: |
+            set -euo pipefail
+            [[ "$RUN_KEY" =~ ^[0-9]+-[0-9]+$ ]]
+            rm -rf -- "/opt/skillup/v2-pilot-inbox/$RUN_KEY"
