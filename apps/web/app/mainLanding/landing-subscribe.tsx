@@ -12,12 +12,12 @@ import {
   postHostedJazzCashForm,
   readBillingError,
 } from "../../lib/jazzcash-checkout";
+import { buildLandingAnalyticsContext, trackAddToCart } from "../../lib/landing-analytics";
 import {
   buildLandingPath,
   type LandingCampaign,
-  planCodeForPackage,
+  planCodeForLanding,
 } from "../../lib/landing-campaign";
-import { buildLandingAnalyticsContext, trackAddToCart } from "../../lib/landing-analytics";
 import { postPremiumFunnelEvent } from "../../lib/premium-funnel";
 import { attributionForBilling } from "../../lib/utm-attribution";
 import styles from "./landing.module.css";
@@ -39,14 +39,14 @@ export function LandingSubscribeCard({
   checkoutMode: CheckoutMode;
   offerNotice?: string;
   returnPath?: string;
-  /** Landing slug stamped into attribution (`mainLanding` | `landing2`). */
+  /** Landing slug stamped into attribution (`mainLanding` | `landing2`–`landing6`). */
   landing?: string;
 }>): ReactElement {
   const [msisdn, setMsisdn] = useState("");
   const [agree, setAgree] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const planCode = planCodeForPackage(campaign.package);
+  const planCode = planCodeForLanding(campaign.package, landing);
   const landingPath = returnPath ?? buildLandingPath(campaign);
   const bypass = checkoutMode === "premium_bypass";
 

@@ -2,11 +2,24 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildLanding2Path,
+  buildLanding3Path,
+  buildLanding4Path,
+  buildLanding5Path,
+  buildLanding6Path,
   buildLandingPath,
   DEFAULT_LANDING_CAMPAIGN,
   LANDING2_CAMPAIGN,
+  LANDING3_CAMPAIGN,
+  LANDING4_CAMPAIGN,
+  LANDING5_CAMPAIGN,
+  LANDING6_CAMPAIGN,
   normalizeLanding2Campaign,
+  normalizeLanding3Campaign,
+  normalizeLanding4Campaign,
+  normalizeLanding5Campaign,
+  normalizeLanding6Campaign,
   normalizeLandingCampaign,
+  planCodeForLanding,
   planCodeForPackage,
 } from "./landing-campaign";
 
@@ -24,6 +37,25 @@ describe("landing-campaign", () => {
     expect(normalizeLanding2Campaign({})).toEqual(LANDING2_CAMPAIGN);
   });
 
+  it("builds landing3–6 TikTok campaign UTM URLs", () => {
+    expect(buildLanding3Path(LANDING3_CAMPAIGN)).toBe(
+      "/landing3?utm=T&package=3&parameter=3AItools&payment=jazzcash",
+    );
+    expect(buildLanding4Path(LANDING4_CAMPAIGN)).toBe(
+      "/landing4?utm=T&package=4&parameter=RanchersVouchers&payment=jazzcash",
+    );
+    expect(buildLanding5Path(LANDING5_CAMPAIGN)).toBe(
+      "/landing5?utm=T&package=5&parameter=Interview&payment=jazzcash",
+    );
+    expect(buildLanding6Path(LANDING6_CAMPAIGN)).toBe(
+      "/landing6?utm=T&package=6&parameter=Fiverorder&payment=jazzcash",
+    );
+    expect(normalizeLanding3Campaign({})).toEqual(LANDING3_CAMPAIGN);
+    expect(normalizeLanding4Campaign({})).toEqual(LANDING4_CAMPAIGN);
+    expect(normalizeLanding5Campaign({})).toEqual(LANDING5_CAMPAIGN);
+    expect(normalizeLanding6Campaign({})).toEqual(LANDING6_CAMPAIGN);
+  });
+
   it("normalizes missing campaign params to defaults", () => {
     expect(normalizeLandingCampaign({ utm: "M", package: "2" })).toEqual({
       utm: "M",
@@ -34,5 +66,13 @@ describe("landing-campaign", () => {
     expect(planCodeForPackage("default")).toBe("premium-monthly");
     expect(planCodeForPackage("2")).toBe("premium-yearly");
     expect(planCodeForPackage("9")).toBe("premium-monthly");
+    expect(planCodeForLanding("2", "landing2")).toBe("premium-monthly");
+    expect(planCodeForLanding("yearly", "landing2")).toBe("premium-monthly");
+    expect(planCodeForLanding("2", "mainLanding")).toBe("premium-yearly");
+    expect(planCodeForLanding("3", "landing3")).toBe("premium-monthly");
+    expect(planCodeForLanding("4", "landing4")).toBe("premium-monthly");
+    expect(planCodeForLanding("5", "landing5")).toBe("premium-monthly");
+    expect(planCodeForLanding("6", "landing6")).toBe("premium-monthly");
+    expect(planCodeForLanding("2", "landing6")).toBe("premium-monthly");
   });
 });

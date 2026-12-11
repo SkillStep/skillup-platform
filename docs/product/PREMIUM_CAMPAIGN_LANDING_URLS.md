@@ -37,6 +37,32 @@ Base (replace host if needed): `https://skillupshop.codistan.org`
 /landing2?utm=T&package=2&parameter=20percentoff&payment=jazzcash
 ```
 
+### TikTok 3 AI tools (`/landing3`)
+
+```
+/landing3?utm=T&package=3&parameter=3AItools&payment=jazzcash
+```
+
+### TikTok Ranchers vouchers (`/landing4`)
+
+```
+/landing4?utm=T&package=4&parameter=RanchersVouchers&payment=jazzcash
+```
+
+### TikTok Interview (`/landing5`)
+
+```
+/landing5?utm=T&package=5&parameter=Interview&payment=jazzcash
+```
+
+### TikTok Fiverr order (`/landing6`)
+
+```
+/landing6?utm=T&package=6&parameter=Fiverorder&payment=jazzcash
+```
+
+Campaign landings `/landing2`–`/landing6` always check out as **premium monthly (PKR 990)**. The `package` query value is kept for attribution only.
+
 ### Meta monthly example
 
 ```
