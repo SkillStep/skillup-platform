@@ -133,12 +133,59 @@ function formatFailureReasons(
   return reasons.map((item) => `${item.reason} (${String(item.count)})`).join("; ");
 }
 
+export type CampaignLogsViewPayload = Readonly<{
+  campaign: AdminCampaign;
+  report: Readonly<{
+    reportSchemaVersion: string;
+    timezone: string;
+    effectiveRange: Readonly<{ from: string; to: string; preset: string }>;
+    totals: Readonly<{ subscriptions: number; amountMinor: number }>;
+    basic: readonly Readonly<{
+      date: string;
+      platform: string;
+      package: string;
+      parameter: string;
+      subscriptions: number;
+      amountMinor: number;
+    }>[];
+    detailed: Readonly<{
+      platformByParameter: readonly Readonly<{
+        date: string;
+        platform: string;
+        parameter: string;
+        subscriptions: number;
+        amountMinor: number;
+      }>[];
+      packageByParameter: readonly Readonly<{
+        date: string;
+        package: string;
+        parameter: string;
+        subscriptions: number;
+        amountMinor: number;
+      }>[];
+    }>;
+    daily: readonly Readonly<{
+      date: string;
+      subscriptions: number;
+      amountMinor: number;
+      byPlatform: Readonly<Record<string, number>>;
+      byPackage: Readonly<Record<string, number>>;
+      byParameter: Readonly<Record<string, number>>;
+    }>[];
+  }>;
+}>;
+
 type Props = Readonly<{
   canManage: boolean;
   onCampaignFilterChange: (campaign: AdminCampaign | null) => void;
+  onCampaignLogsViewed: (payload: CampaignLogsViewPayload | null) => void;
 }>;
 
-export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
+export function CampaignManager({
+  canManage,
+  onCampaignFilterChange,
+  onCampaignLogsViewed,
+}: Props) {
   const [items, setItems] = useState<readonly AdminCampaign[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -184,7 +231,8 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
     setAttributes(defaultAttributes());
     setCopied(false);
     setLogs([]);
-  }, []);
+    onCampaignLogsViewed(null);
+  }, [onCampaignLogsViewed]);
 
   const loadCampaigns = useCallback(async () => {
     const response =
@@ -224,6 +272,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
   }
 
   function loadIntoForm(campaign: AdminCampaign): void {
+    const switched = campaign.id !== selectedId;
     setEditingId(campaign.id);
     setSelectedId(campaign.id);
     setName(campaign.name);
@@ -232,6 +281,10 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
     setMessage(null);
     setError(null);
     setCopied(false);
+    if (switched) {
+      setLogs([]);
+      onCampaignLogsViewed(null);
+    }
   }
 
   async function onSave(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -301,7 +354,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
 
   async function loadLogs(): Promise<void> {
     if (!selectedId) {
-      setError("Select a saved campaign before loading daily logs.");
+      setError("Select a saved campaign before viewing logs.");
       return;
     }
     setBusy(true);
@@ -310,17 +363,47 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
       const from = new Date(`${logFrom}T00:00:00+05:00`);
       const to = new Date(`${logTo}T00:00:00+05:00`);
       to.setDate(to.getDate() + 1);
-      const response = await requestJson<
-        Readonly<{ rows: readonly DailyLogRow[]; campaign: AdminCampaign }>
-      >(
-        `/admin/campaigns/${selectedId}/daily-logs?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`,
+      const fromIso = from.toISOString();
+      const toIso = to.toISOString();
+      const rangeQuery = `from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`;
+      const [logsResponse, attributionResponse] = await Promise.all([
+        requestJson<Readonly<{ rows: readonly DailyLogRow[]; campaign: AdminCampaign }>>(
+          `/admin/campaigns/${selectedId}/daily-logs?${rangeQuery}`,
+        ),
+        requestJson<CampaignLogsViewPayload>(
+          `/admin/campaigns/${selectedId}/attribution-report?${rangeQuery}`,
+        ),
+      ]);
+      setLogs(logsResponse.rows);
+      onCampaignLogsViewed({
+        campaign: attributionResponse.campaign,
+        report: attributionResponse.report,
+      });
+      setMessage(
+        `Loaded ${String(logsResponse.rows.length)} day(s) for ${logsResponse.campaign.name}.`,
       );
-      setLogs(response.rows);
-      setMessage(`Loaded ${String(response.rows.length)} day(s) for ${response.campaign.name}.`);
     } catch (logError) {
-      setError(logError instanceof Error ? logError.message : "Daily logs failed to load.");
+      setLogs([]);
+      onCampaignLogsViewed(null);
+      setError(logError instanceof Error ? logError.message : "Campaign logs failed to load.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  function onCampaignNameChange(nextId: string): void {
+    setSelectedId(nextId);
+    setLogs([]);
+    onCampaignLogsViewed(null);
+    setMessage(null);
+    setError(null);
+    if (!nextId) return;
+    const match = items.find((item) => item.id === nextId);
+    if (match) {
+      setEditingId(null);
+      setName(match.name);
+      setLandingPageUrl(match.landingPageUrl);
+      setAttributes(normalizeAttributes(match.attributes));
     }
   }
 
@@ -632,16 +715,32 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
       <section aria-labelledby="campaign-logs-title">
         <div className={styles["campaignToolbar"]}>
           <div>
-            <h2 id="campaign-logs-title">Date-wise campaign logs</h2>
+            <h2 id="campaign-logs-title">View campaign logs</h2>
             <p className={styles["hint"]}>
-              {selected
-                ? `Filtered by parameters from “${selected.name}”.`
-                : "Select a saved campaign above, then load logs."}
+              Choose a saved campaign and date range, then View Logs. Daily Conversion Log is TikTok
+              paid clicks only; Basic / Detailed use overall campaign URL traffic (wallet-link
+              Success at Rs. 0).
             </p>
           </div>
         </div>
 
         <div className={styles["filters"]}>
+          <label>
+            <span>Campaign Name</span>
+            <select
+              value={selectedId}
+              onChange={(event) => onCampaignNameChange(event.target.value)}
+              disabled={busy || items.length === 0}
+            >
+              <option value="">Select campaign</option>
+              {items.map((campaign) => (
+                <option key={campaign.id} value={campaign.id}>
+                  {campaign.name}
+                  {campaign.status === "archived" ? " (archived)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
           <label>
             <span>From</span>
             <input
@@ -666,7 +765,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
             disabled={busy || !selectedId}
             onClick={() => void loadLogs()}
           >
-            Load logs
+            View Logs
           </button>
           <button
             type="button"
@@ -699,7 +798,7 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
         ) : null}
 
         <div className={styles["campaignReport"]}>
-          <h3 className={styles["campaignBanner"]}>Daily conversion log</h3>
+          <h3 className={styles["campaignBanner"]}>Daily Conversion Log</h3>
           <div className={styles["campaignTableWrap"]}>
             <table className={styles["campaignTable"]}>
               <thead>
@@ -720,8 +819,8 @@ export function CampaignManager({ canManage, onCampaignFilterChange }: Props) {
                   <tr>
                     <td colSpan={9} className={styles["dateCell"]}>
                       {selectedId
-                        ? "No log rows loaded yet. Choose a date range and load logs."
-                        : "Select a saved campaign, then load logs."}
+                        ? "No log rows loaded yet. Choose a date range and click View Logs."
+                        : "Select a campaign name, then click View Logs."}
                     </td>
                   </tr>
                 ) : (

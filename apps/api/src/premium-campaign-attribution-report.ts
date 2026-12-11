@@ -1,6 +1,7 @@
 import type { DatabaseClient } from "@skillup/database";
 
 import {
+  buildAttributeMatchSql,
   type CampaignOpsDailyMetrics,
   emptyCampaignOpsDailyMetrics,
   loadCampaignOpsDailyMetricsByDateRange,
@@ -288,40 +289,44 @@ export async function loadCampaignAttributionFacts(
   pool: DatabaseClient["pool"],
   query: PremiumReportQuery,
   now: Date = new Date(),
+  options: Readonly<{ attributeMatch?: Readonly<Record<string, string>> }> = {},
 ): Promise<readonly CampaignAttributionFact[]> {
   const range = resolvePremiumReportRange(query, now);
+  // Reuse the same attribution attribute matcher as campaign ops (no metric formula changes).
+  const attributionMatch = buildAttributeMatchSql(options.attributeMatch ?? {}, "attribution", 4);
   const result = await pool.query<Record<string, unknown>>(
     `select
        to_char(
-         date_trunc('day', coalesce(i.updated_at, i.created_at) at time zone 'Asia/Karachi'),
+         date_trunc('day', coalesce(updated_at, created_at) at time zone 'Asia/Karachi'),
          'YYYY-MM-DD'
        ) as date,
        coalesce(
-         nullif(btrim(i.attribution->>'utm'), ''),
-         nullif(btrim(i.attribution->>'utm_source'), ''),
+         nullif(btrim(attribution->>'utm'), ''),
+         nullif(btrim(attribution->>'utm_source'), ''),
          'none'
        ) as platform,
        coalesce(
-         nullif(btrim(i.attribution->>'package'), ''),
-         case i.plan_code
+         nullif(btrim(attribution->>'package'), ''),
+         case plan_code
            when 'premium-yearly' then '2'
            when 'premium-monthly' then 'default'
            else null
          end,
          'none'
        ) as package,
-       coalesce(nullif(btrim(i.attribution->>'parameter'), ''), 'none') as parameter,
+       coalesce(nullif(btrim(attribution->>'parameter'), ''), 'none') as parameter,
        count(*)::integer as subscriptions,
        0::bigint as "amountMinor"
-     from jazzcash_wallet_link_intents i
-    where i.status = 'completed'
-      and coalesce(i.updated_at, i.created_at) >= $1
-      and coalesce(i.updated_at, i.created_at) < $2
-      and coalesce(i.attribution->>'omitFromCampaignReport', 'false') <> 'true'
-      and ($3::text is null or i.plan_code = $3)
+     from jazzcash_wallet_link_intents
+    where status = 'completed'
+      and coalesce(updated_at, created_at) >= $1
+      and coalesce(updated_at, created_at) < $2
+      and coalesce(attribution->>'omitFromCampaignReport', 'false') <> 'true'
+      and ($3::text is null or plan_code = $3)
+      ${attributionMatch.clause}
     group by 1, 2, 3, 4
     order by 1, 2, 3, 4`,
-    [range.from, range.to, query.planCode ?? null],
+    [range.from, range.to, query.planCode ?? null, ...attributionMatch.values],
   );
 
   return result.rows.map((row) => ({
@@ -338,19 +343,24 @@ export async function loadCampaignAttributionReport(
   pool: DatabaseClient["pool"],
   query: PremiumReportQuery,
   now: Date = new Date(),
+  options: Readonly<{ attributeMatch?: Readonly<Record<string, string>> }> = {},
 ): Promise<CampaignAttributionReport> {
   const range = resolvePremiumReportRange(query, now);
+  const attributeMatch = options.attributeMatch;
+  const matchOptions = attributeMatch === undefined ? {} : { attributeMatch };
   const [facts, opsRows, tiktokPaidOpsRows] = await Promise.all([
-    loadCampaignAttributionFacts(pool, query, now),
+    loadCampaignAttributionFacts(pool, query, now, matchOptions),
     loadCampaignOpsDailyMetricsByDateRange(pool, {
       from: range.from,
       to: range.to,
       trafficFilter: "all",
+      ...matchOptions,
     }),
     loadCampaignOpsDailyMetricsByDateRange(pool, {
       from: range.from,
       to: range.to,
       trafficFilter: "tiktok_paid",
+      ...matchOptions,
     }),
   ]);
   const report = buildCampaignAttributionReport(facts, query, now);

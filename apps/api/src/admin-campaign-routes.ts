@@ -8,7 +8,7 @@ import {
   CampaignDailyLogsQuerySchema,
   CampaignUpsertSchema,
 } from "./admin-campaign-service.js";
-import type { AuthService, AuthenticatedLearner } from "./auth.js";
+import type { AuthenticatedLearner, AuthService } from "./auth.js";
 import type { ApiConfig } from "./config.js";
 import { premiumAccess } from "./premium-reporting-contract.js";
 import {
@@ -110,6 +110,16 @@ export function registerAdminCampaignRoutes(
     const { id } = IdParamsSchema.parse(request.params);
     const query = CampaignDailyLogsQuerySchema.parse(request.query);
     return options.campaignService.dailyLogs(id, {
+      from: new Date(query.from),
+      to: new Date(query.to),
+    });
+  });
+
+  app.get("/v1/admin/campaigns/:id/attribution-report", async (request) => {
+    await requireCampaignAdmin(request, options, "read");
+    const { id } = IdParamsSchema.parse(request.params);
+    const query = CampaignDailyLogsQuerySchema.parse(request.query);
+    return options.campaignService.attributionReport(id, {
       from: new Date(query.from),
       to: new Date(query.to),
     });

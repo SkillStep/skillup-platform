@@ -2,16 +2,13 @@ import { createDatabaseClient } from "@skillup/database";
 
 import { createAccountLifecycleService } from "./account-lifecycle-service.js";
 import { createAdminService } from "./admin.js";
-import { createAdminCampaignService } from "./admin-campaign-service.js";
 import { registerAdminCampaignRoutes } from "./admin-campaign-routes.js";
+import { createAdminCampaignService } from "./admin-campaign-service.js";
 import { createAiJobService, registerAiJobRoutes } from "./ai-job-service.js";
 import { createAiJobStatusService, registerAiJobStatusRoutes } from "./ai-job-status.js";
 import { createAnalyticsService } from "./analytics-service.js";
 import { buildApi } from "./app.js";
 import { createAuthService } from "./auth.js";
-import { createCampaignDailyLogsEmailTask } from "./campaign-daily-logs-email.js";
-import { createCampaignDailyReportEmailTask } from "./campaign-daily-report-email.js";
-import { createCampaignTikTokDailyReportEmailTask } from "./campaign-tiktok-daily-report-email.js";
 import { createCapabilityService } from "./capabilities.js";
 import { createCertificateService, registerCertificateRoutes } from "./certificates.js";
 import { createCommercialService } from "./commercial.js";
@@ -255,26 +252,18 @@ const maintenance = createMaintenanceRunner({
       name: "account-deletion",
       run: () => accountLifecycleService.processDueDeletions(25),
     },
+    // Task 1: daily reporting emails paused for now (re-enable by restoring create*Task runners).
     {
       name: "campaign-daily-report-email",
-      run: createCampaignDailyReportEmailTask({
-        pool: database.pool,
-        config,
-      }),
+      run: async () => ({ status: "paused" }),
     },
     {
       name: "campaign-tiktok-daily-report-email",
-      run: createCampaignTikTokDailyReportEmailTask({
-        pool: database.pool,
-        config,
-      }),
+      run: async () => ({ status: "paused" }),
     },
     {
       name: "campaign-daily-logs-email",
-      run: createCampaignDailyLogsEmailTask({
-        pool: database.pool,
-        config,
-      }),
+      run: async () => ({ status: "paused" }),
     },
   ],
 });
