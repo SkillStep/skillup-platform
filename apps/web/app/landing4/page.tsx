@@ -124,8 +124,8 @@ function Landing4Content({
             alt="SkillUp Premium TikTok campaign banner — Ranchers voucher"
             desktopWidth={1983}
             desktopHeight={793}
-            mobileWidth={1086}
-            mobileHeight={1448}
+            mobileWidth={900}
+            mobileHeight={1600}
           />
         </section>
 
