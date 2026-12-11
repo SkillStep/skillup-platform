@@ -5,16 +5,16 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(new URL("./admin-shell.tsx", import.meta.url), "utf8");
 
 describe("Admin top navigation visibility", () => {
-  it("keeps Overview, Summary, Campaign, Manual grant visible and hides the rest", () => {
-    expect(source).toContain('{ label: "Overview", href: "/en/admin", showInNav: true }');
+  it("keeps Campaign visible and hides Overview, Summary, Manual grant, and the rest", () => {
+    expect(source).toContain('{ label: "Overview", href: "/en/admin", showInNav: false }');
     expect(source).toContain(
-      '{ label: "Summary", href: "/en/admin/premium?tab=summary", showInNav: true }',
+      '{ label: "Summary", href: "/en/admin/premium?tab=summary", showInNav: false }',
     );
     expect(source).toContain(
       '{ label: "Campaign", href: "/en/admin/premium?tab=campaign", showInNav: true }',
     );
     expect(source).toContain(
-      '{ label: "Manual grant", href: "/en/admin/premium/manual-grant", showInNav: true }',
+      '{ label: "Manual grant", href: "/en/admin/premium/manual-grant", showInNav: false }',
     );
 
     expect(source).toContain(

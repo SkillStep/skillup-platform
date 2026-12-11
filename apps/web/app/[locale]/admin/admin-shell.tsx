@@ -10,9 +10,9 @@ import discoveryStyles from "../discovery.module.css";
 import styles from "./admin.module.css";
 
 const ADMIN_TABS = [
-  { label: "Overview", href: "/en/admin", showInNav: true },
+  { label: "Overview", href: "/en/admin", showInNav: false },
   { label: "Course drafts", href: "/en/admin/course-drafts", showInNav: false },
-  { label: "Summary", href: "/en/admin/premium?tab=summary", showInNav: true },
+  { label: "Summary", href: "/en/admin/premium?tab=summary", showInNav: false },
   { label: "Campaign", href: "/en/admin/premium?tab=campaign", showInNav: true },
   { label: "Payments", href: "/en/admin/premium?tab=payments", showInNav: false },
   { label: "Memberships", href: "/en/admin/premium?tab=memberships", showInNav: false },
@@ -20,7 +20,7 @@ const ADMIN_TABS = [
   { label: "Reconciliation", href: "/en/admin/premium?tab=reconciliation", showInNav: false },
   { label: "Plans", href: "/en/admin/premium?tab=plans", showInNav: false },
   { label: "Exports", href: "/en/admin/premium?tab=exports", showInNav: false },
-  { label: "Manual grant", href: "/en/admin/premium/manual-grant", showInNav: true },
+  { label: "Manual grant", href: "/en/admin/premium/manual-grant", showInNav: false },
 ] as const;
 
 const VISIBLE_ADMIN_TABS = ADMIN_TABS.filter((tab) => tab.showInNav);
