@@ -466,3 +466,10 @@ export function evaluateChallenge(
     evaluatedAt,
   });
 }
+
+export {
+  exactChoiceScore,
+  numericMatches,
+  RUBRIC_CRITERIA_V2,
+  rubricPoints,
+} from "./module-scoring-v2.js";

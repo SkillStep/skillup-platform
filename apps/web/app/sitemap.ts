@@ -1,8 +1,7 @@
 import { canonicalUrl } from "@skillup/discoverability";
 import type { MetadataRoute } from "next";
-
-import { launchCategory } from "../lib/public-catalog";
 import { loadPublishedPublicSkills } from "../lib/live-catalog";
+import { launchCategory } from "../lib/public-catalog";
 import { publicContentRoutes } from "../lib/public-content";
 import { publicPolicies } from "../lib/public-policies";
 
