@@ -163,6 +163,25 @@ source = source.replace(
   'console.error(\n    "V2 staging import blocked. Verify target, digests, permissions and release privately.",\n  );',
   'console.error("V2 staging import blocked:", error instanceof Error ? error.stack || error.message : error);',
 );
+// Also patch draft importer: allow importing a subset when older digests are already frozen.
+const draftImporter = `${path.replace("v2-staging-pilot-import.mjs", "v2-private-draft-import.mjs")}`;
+let draftSource = readFileSync(draftImporter, "utf8");
+const draftGate =
+  "if (!Array.isArray(mappings) || mappings.length !== drafts.length) fail();";
+const draftGateFixed = `if (!Array.isArray(mappings) || mappings.length < 1) fail();
+  drafts = drafts.filter((entry) =>
+    mappings.some(
+      (mapping) =>
+        mapping.courseSlug === entry.bank.courseSlug &&
+        mapping.moduleSlug === entry.bank.moduleSlug &&
+        mapping.privateFileSha256 === entry.digest,
+    ),
+  );
+  if (mappings.length !== drafts.length) fail();`;
+if (draftSource.split(draftGate).length !== 2) throw new Error("Unexpected draft importer gate");
+draftSource = draftSource.replace("const { drafts } = loadV2PrivatePilotForImport(directory);", "let { drafts } = loadV2PrivatePilotForImport(directory);");
+draftSource = draftSource.replace(draftGate, draftGateFixed);
+writeFileSync(draftImporter, draftSource, { mode: 0o600 });
 writeFileSync(path, source, { mode: 0o600 });
 NODE
 export V2_STAGING_DATABASE_URL="$DATABASE_URL"
