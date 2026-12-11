@@ -174,3 +174,71 @@ jobs:
       - name: Remove private runner files
         if: always()
         run: rm -rf -- transfer private-bank-source
+
+  approve-grant:
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/integration/v2-staging-import-20261202'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    env:
+      EXPECTED_RELEASE: 7a4ab891da5a535451846ae9d563fe2fbce7da48
+      MARKETING_DIGEST: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
+      INTERVIEW_DIGEST: 1eb8394e449ed631408be991e0e974dc89630e835f3b94ca8d28e748cf02c787
+    steps:
+      - name: Checkout operator branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify release identity
+        env:
+          EXPECTED_RELEASE: ${{ env.EXPECTED_RELEASE }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 15 https://skillupshop.com/api/health |
+            node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.status!=="ok"||j.releaseSha!==process.env.EXPECTED_RELEASE)process.exit(1)})'
+
+      - name: Transfer approve/grant SQL
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          source: tools/ops/v2-pilot-approve-grant.sql
+          target: /opt/skillup/v2-pilot-inbox/approve-${{ github.run_id }}-${{ github.run_attempt }}
+          strip_components: 2
+
+      - name: Apply approvals and QA grants
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          EXPECTED_RELEASE: ${{ env.EXPECTED_RELEASE }}
+          MARKETING_DIGEST: ${{ env.MARKETING_DIGEST }}
+          INTERVIEW_DIGEST: ${{ env.INTERVIEW_DIGEST }}
+          RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          command_timeout: 15m
+          envs: EXPECTED_RELEASE,MARKETING_DIGEST,INTERVIEW_DIGEST,RUN_KEY
+          script: |
+            set -euo pipefail
+            cd /opt/skillup
+            set -a
+            # shellcheck disable=SC1091
+            source .env
+            set +a
+            test "$APP_ENV" = staging
+            test "$RELEASE_SHA" = "$EXPECTED_RELEASE"
+            inbox="/opt/skillup/v2-pilot-inbox/approve-$RUN_KEY"
+            test -f "$inbox/v2-pilot-approve-grant.sql"
+            export PGPASSWORD="$(grep -m1 '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)"
+            psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5443 -U skillup_staging -d skillup_staging \
+              -v marketing_digest="$MARKETING_DIGEST" \
+              -v interview_digest="$INTERVIEW_DIGEST" \
+              -f "$inbox/v2-pilot-approve-grant.sql"
+            unset PGPASSWORD
+            rm -rf -- "$inbox"
+            echo "V2 STAGING APPROVALS + GRANTS: PASS"
