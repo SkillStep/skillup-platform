@@ -33,6 +33,30 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.9,
     },
     {
+      url: new URL("/landing3", publicAppUrl).toString().replace(/\/$/, ""),
+      lastModified,
+      changeFrequency: "weekly",
+      priority: 0.9,
+    },
+    {
+      url: new URL("/landing4", publicAppUrl).toString().replace(/\/$/, ""),
+      lastModified,
+      changeFrequency: "weekly",
+      priority: 0.9,
+    },
+    {
+      url: new URL("/landing5", publicAppUrl).toString().replace(/\/$/, ""),
+      lastModified,
+      changeFrequency: "weekly",
+      priority: 0.9,
+    },
+    {
+      url: new URL("/landing6", publicAppUrl).toString().replace(/\/$/, ""),
+      lastModified,
+      changeFrequency: "weekly",
+      priority: 0.9,
+    },
+    {
       url: canonicalUrl(publicAppUrl, "en", "/skills"),
       lastModified,
       changeFrequency: "weekly",
