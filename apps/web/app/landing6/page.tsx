@@ -127,7 +127,6 @@ function Landing6Content({
             desktopHeight={793}
             mobileWidth={1086}
             mobileHeight={1448}
-            mobileNudgeUp
           />
         </section>
 

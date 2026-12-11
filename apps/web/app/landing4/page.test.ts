@@ -30,6 +30,7 @@ describe("landing4 TikTok Ranchers vouchers campaign", () => {
     expect(source).toContain("LandingBanner");
     expect(source).toContain("/landing/tiktok-campaign-banner-web-ranchers.png");
     expect(source).toContain("/landing/tiktok-campaign-banner-mobile-ranchers.png");
+    expect(source).toContain('mobileNudgeUp="footer"');
     expect(source).toContain('landing="landing4"');
     expect(source).toContain("LandingAnalyticsBoot");
     expect(source).not.toContain("offerNotice");

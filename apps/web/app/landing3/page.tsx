@@ -126,6 +126,7 @@ function Landing3Content({
             desktopHeight={793}
             mobileWidth={412}
             mobileHeight={968}
+            mobileNudgeUp="more"
           />
         </section>
 
