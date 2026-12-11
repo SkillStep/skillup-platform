@@ -109,6 +109,42 @@ for (const [from, to] of [
   if (source.split(from).length !== 2) throw new Error("Unexpected importer source");
   source = source.replace(from, to);
 }
+// Allow re-import when marketing digest already frozen; import only new digests (Interview q02/q08 fix).
+const skipAlready = `if (
+      resolved.rows.length !== 1 ||
+      row.title !== target.title ||
+      !Number.isSafeInteger(row.next_version)
+    ) {
+      throw new Error("Canonical mapping changed or candidate already imported.");
+    }
+    if (row.already_imported) {
+      console.log(JSON.stringify({ skipped: entry.course, reason: "already_imported" }));
+      continue;
+    }`;
+const originalGate = `if (
+      resolved.rows.length !== 1 ||
+      row.title !== target.title ||
+      row.already_imported ||
+      !Number.isSafeInteger(row.next_version)
+    ) {
+      throw new Error("Canonical mapping changed or candidate already imported.");
+    }`;
+if (source.split(originalGate).length !== 2) throw new Error("Unexpected importer already_imported gate");
+source = source.replace(originalGate, skipAlready);
+const originalVerify = `if (counts?.frozen !== 2 || counts.releases || counts.approvals || counts.grants) {
+    throw new Error("Unexpected activation state.");
+  }`;
+const newVerify = `if (ids.length === 0) {
+    console.log(JSON.stringify({ mode, frozenCandidates: 0, skippedAll: true }));
+  } else if (counts?.frozen !== ids.length || counts.releases || counts.approvals || counts.grants) {
+    throw new Error("Unexpected activation state.");
+  }`;
+if (source.split(originalVerify).length !== 2) throw new Error("Unexpected importer verification gate");
+source = source.replace(originalVerify, newVerify);
+const originalFrozenLog = `frozenCandidates: 2,`;
+const newFrozenLog = `frozenCandidates: ids.length,`;
+if (source.split(originalFrozenLog).length !== 2) throw new Error("Unexpected importer frozenCandidates log");
+source = source.replace(originalFrozenLog, newFrozenLog);
 writeFileSync(path, source, { mode: 0o600 });
 NODE
 export V2_STAGING_DATABASE_URL="$DATABASE_URL"
