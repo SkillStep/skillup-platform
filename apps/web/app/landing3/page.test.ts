@@ -30,6 +30,7 @@ describe("landing3 TikTok AI tools campaign", () => {
     expect(source).toContain("LandingBanner");
     expect(source).toContain("/landing/tiktok-campaign-banner-web-aitools.png");
     expect(source).toContain("/landing/tiktok-campaign-banner-mobile-aitools.png");
+    expect(source).toContain('mobileNudgeUp="more"');
     expect(source).toContain('landing="landing3"');
     expect(source).toContain("LandingAnalyticsBoot");
     expect(source).not.toContain("offerNotice");

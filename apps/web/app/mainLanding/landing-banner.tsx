@@ -11,8 +11,11 @@ export type LandingBannerProps = Readonly<{
   desktopHeight: number;
   mobileWidth: number;
   mobileHeight: number;
-  /** Shift mobile cover crop slightly up so bottom CTA stays in frame. */
-  mobileNudgeUp?: boolean;
+  /**
+   * Shift mobile cover crop up so bottom creative stays in frame.
+   * `more` = stronger (AI tools); `footer` = Ranchers bottom logo/T&Cs.
+   */
+  mobileNudgeUp?: boolean | "more" | "footer";
 }>;
 
 /**
@@ -29,8 +32,16 @@ export function LandingBanner({
   mobileHeight,
   mobileNudgeUp = false,
 }: LandingBannerProps): ReactElement {
-  const mobileClassName = mobileNudgeUp
-    ? `${styles["bannerImage"]} ${styles["bannerMobile"]} ${styles["bannerMobileNudgeUp"]}`
+  const nudgeClass =
+    mobileNudgeUp === "footer"
+      ? styles["bannerMobileNudgeUpFooter"]
+      : mobileNudgeUp === "more"
+        ? styles["bannerMobileNudgeUpMore"]
+        : mobileNudgeUp
+          ? styles["bannerMobileNudgeUp"]
+          : null;
+  const mobileClassName = nudgeClass
+    ? `${styles["bannerImage"]} ${styles["bannerMobile"]} ${nudgeClass}`
     : `${styles["bannerImage"]} ${styles["bannerMobile"]}`;
 
   return (

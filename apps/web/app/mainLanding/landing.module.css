@@ -597,9 +597,21 @@
     object-position: center top !important;
   }
 
-  /* Slight upward nudge so tall creatives keep bottom CTA visible. */
+  /*
+   * Campaign landings only: keep cover fill (no white gap / same slot height),
+   * shift which part of the creative is visible.
+   */
   .bannerMobileNudgeUp {
-    object-position: center 40% !important;
+    object-position: center 22% !important;
+  }
+
+  .bannerMobileNudgeUpMore {
+    object-position: center 28% !important;
+  }
+
+  /* Ranchers: keep bottom SkillUp + T&Cs in frame. */
+  .bannerMobileNudgeUpFooter {
+    object-position: center 36% !important;
   }
 
   .paymentCard {
