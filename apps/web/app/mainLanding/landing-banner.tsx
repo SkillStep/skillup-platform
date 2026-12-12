@@ -16,6 +16,8 @@ export type LandingBannerProps = Readonly<{
    * `more` = stronger (AI tools); `footer` = Ranchers bottom logo/T&Cs.
    */
   mobileNudgeUp?: boolean | "more" | "footer";
+  /** Show full mobile creative without top/bottom crop (Fiverr). */
+  mobileFitContain?: boolean;
 }>;
 
 /**
@@ -31,9 +33,11 @@ export function LandingBanner({
   mobileWidth,
   mobileHeight,
   mobileNudgeUp = false,
+  mobileFitContain = false,
 }: LandingBannerProps): ReactElement {
-  const nudgeClass =
-    mobileNudgeUp === "footer"
+  const nudgeClass = mobileFitContain
+    ? styles["bannerMobileFitContain"]
+    : mobileNudgeUp === "footer"
       ? styles["bannerMobileNudgeUpFooter"]
       : mobileNudgeUp === "more"
         ? styles["bannerMobileNudgeUpMore"]

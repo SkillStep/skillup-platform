@@ -113,7 +113,7 @@ function Landing6Content({
     <main className={styles["page"]}>
       <LandingBrowserEscape />
       <LandingAnalyticsBoot campaign={campaign} landing="landing6" />
-      <div className={styles["aboveFold"]}>
+      <div className={`${styles["aboveFold"]} ${styles["aboveFoldNatural"]}`}>
         <section className={styles["hero"]} aria-labelledby="premium-hero-heading">
           <h1 id="premium-hero-heading" className={styles["visuallyHidden"]}>
             Fiverr pe pehla order nahi mil raha? Subscribe to discover your mistakes, fix them and
@@ -127,6 +127,7 @@ function Landing6Content({
             desktopHeight={793}
             mobileWidth={768}
             mobileHeight={1024}
+            mobileFitContain
           />
         </section>
 

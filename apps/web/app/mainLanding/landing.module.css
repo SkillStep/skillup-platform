@@ -614,6 +614,34 @@
     object-position: center 36% !important;
   }
 
+  /*
+   * Fiverr: full-width natural-height banner — no crop, no letterbox gaps.
+   * JazzCash card stays unchanged; above-fold may scroll slightly on short phones.
+   */
+  .aboveFoldNatural {
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  .aboveFoldNatural .hero {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+
+  .aboveFoldNatural .bannerSwap {
+    height: auto;
+  }
+
+  .bannerMobileFitContain {
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    object-fit: unset !important;
+    object-position: center top !important;
+  }
+
   .paymentCard {
     flex: 0 0 auto;
     width: calc(100% - 20px);
