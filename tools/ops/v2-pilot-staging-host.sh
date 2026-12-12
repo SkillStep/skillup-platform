@@ -144,20 +144,73 @@ const originalGate = `const row = resolved.rows[0];
     }`;
 if (source.split(originalGate).length !== 2) throw new Error("Unexpected importer already_imported gate");
 source = source.replace(originalGate, skipAlready);
+const originalPrepare = `  const plan = prepareV2DraftImport(root, mappings);
+  const canonicalTargets = new Map([...targets].map(([course, target]) => [course, target.id]));
+  await persistV2Drafts(client, plan, canonicalTargets);`;
+const skippedAllPrepare = `  if (mappings.length === 0) {
+    await client.query(mode === "--apply" ? "commit" : "rollback");
+    console.log(JSON.stringify({
+      mode,
+      frozenCandidates: 0,
+      skippedAll: true,
+      items: 0,
+      publicationAllowed: false,
+      committed: mode === "--apply",
+      mappings: [],
+    }));
+  } else {
+  const plan = prepareV2DraftImport(root, mappings);
+  const canonicalTargets = new Map([...targets].map(([course, target]) => [course, target.id]));
+  await persistV2Drafts(client, plan, canonicalTargets);`;
+if (source.split(originalPrepare).length !== 2) throw new Error("Unexpected importer prepare call");
+source = source.replace(originalPrepare, skippedAllPrepare);
 const originalVerify = `if (counts?.frozen !== 2 || counts.releases || counts.approvals || counts.grants) {
     throw new Error("Unexpected activation state.");
   }`;
-const newVerify = `if (ids.length === 0) {
-    console.log(JSON.stringify({ mode, frozenCandidates: 0, skippedAll: true }));
-  } else if (counts?.frozen !== ids.length || counts.releases || counts.approvals || counts.grants) {
+const newVerify = `if (counts?.frozen !== ids.length || counts.releases || counts.approvals || counts.grants) {
     throw new Error("Unexpected activation state: " + JSON.stringify(counts) + " ids=" + ids.length);
   }`;
 if (source.split(originalVerify).length !== 2) throw new Error("Unexpected importer verification gate");
 source = source.replace(originalVerify, newVerify);
-const originalFrozenLog = `frozenCandidates: 2,`;
-const newFrozenLog = `frozenCandidates: ids.length,`;
-if (source.split(originalFrozenLog).length !== 2) throw new Error("Unexpected importer frozenCandidates log");
-source = source.replace(originalFrozenLog, newFrozenLog);
+const originalClosingLog = `  console.log(
+    JSON.stringify({
+      mode,
+      frozenCandidates: 2,
+      items: 24,
+      publicationAllowed: false,
+      committed: mode === "--apply",
+      mappings: plan.map((draft) => ({
+        courseSlug: draft.courseSlug,
+        canonicalModuleId: canonicalTargets.get(draft.courseSlug),
+        moduleVersionId: draft.moduleVersionId,
+        assessmentVersionId: draft.assessmentId,
+        version: draft.version,
+        contentDigest: draft.contentDigest,
+      })),
+    }),
+  );
+}`;
+const closedBranchLog = `  console.log(
+    JSON.stringify({
+      mode,
+      frozenCandidates: ids.length,
+      items: plan.reduce((sum, draft) => sum + draft.items.length, 0),
+      publicationAllowed: false,
+      committed: mode === "--apply",
+      mappings: plan.map((draft) => ({
+        courseSlug: draft.courseSlug,
+        canonicalModuleId: canonicalTargets.get(draft.courseSlug),
+        moduleVersionId: draft.moduleVersionId,
+        assessmentVersionId: draft.assessmentId,
+        version: draft.version,
+        contentDigest: draft.contentDigest,
+      })),
+    }),
+  );
+  }
+}`;
+if (source.split(originalClosingLog).length !== 2) throw new Error("Unexpected importer closing log");
+source = source.replace(originalClosingLog, closedBranchLog);
 source = source.replace("} catch {", "} catch (error) {");
 source = source.replace(
   'console.error(\n    "V2 staging import blocked. Verify target, digests, permissions and release privately.",\n  );',
