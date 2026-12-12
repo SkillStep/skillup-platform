@@ -30,6 +30,8 @@ describe("landing6 TikTok Fiverr order campaign", () => {
     expect(source).toContain("LandingBanner");
     expect(source).toContain("/landing/tiktok-campaign-banner-web-fiverr.png");
     expect(source).toContain("/landing/tiktok-campaign-banner-mobile-fiverr.png");
+    expect(source).toContain("mobileFitContain");
+    expect(source).toContain("aboveFoldNatural");
     expect(source).toContain('landing="landing6"');
     expect(source).toContain("LandingAnalyticsBoot");
     expect(source).not.toContain("offerNotice");
