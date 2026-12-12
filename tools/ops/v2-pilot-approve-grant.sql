@@ -5,17 +5,19 @@ create extension if not exists pgcrypto;
 create temporary table tmp_qa (
   alias text primary key,
   email text not null unique,
+  phone text not null unique,
   display_name text not null,
   user_id uuid
 );
 
-insert into tmp_qa(alias, email, display_name) values
-  ('subject', 'skillup+v2-subject@codistan.org', 'V2 Subject Reviewer'),
-  ('a11y', 'skillup+v2-a11y@codistan.org', 'V2 Accessibility Reviewer'),
-  ('publisher', 'skillup+v2-publisher@codistan.org', 'V2 Publisher'),
-  ('learner', 'skillup+v2-learner@codistan.org', 'V2 QA Learner'),
-  ('reviewer', 'skillup+v2-written-reviewer@codistan.org', 'V2 Written Reviewer'),
-  ('negative', 'skillup+v2-negative@codistan.org', 'V2 Negative Learner');
+-- Staging-only phones for fixed OTP path (APP_ENV=staging). Format: +923#########
+insert into tmp_qa(alias, email, phone, display_name) values
+  ('subject', 'skillup+v2-subject@codistan.org', '+923990000001', 'V2 Subject Reviewer'),
+  ('a11y', 'skillup+v2-a11y@codistan.org', '+923990000002', 'V2 Accessibility Reviewer'),
+  ('publisher', 'skillup+v2-publisher@codistan.org', '+923990000003', 'V2 Publisher'),
+  ('learner', 'skillup+v2-learner@codistan.org', '+923990000004', 'V2 QA Learner'),
+  ('reviewer', 'skillup+v2-written-reviewer@codistan.org', '+923990000005', 'V2 Written Reviewer'),
+  ('negative', 'skillup+v2-negative@codistan.org', '+923990000006', 'V2 Negative Learner');
 
 do $body$
 declare
@@ -41,6 +43,17 @@ begin
          set verified_at = coalesce(verified_at, now()), updated_at = now()
        where user_id = uid;
     end if;
+    delete from user_phone_identities
+     where phone_normalized = r.phone
+       and user_id <> uid;
+    insert into user_phone_identities(
+      user_id, phone_normalized, phone_display, verified_at, created_at, updated_at
+    ) values (uid, r.phone, r.phone, now(), now(), now())
+    on conflict (user_id) do update
+      set phone_normalized = excluded.phone_normalized,
+          phone_display = excluded.phone_display,
+          verified_at = coalesce(user_phone_identities.verified_at, now()),
+          updated_at = now();
     insert into learner_profiles(
       user_id, display_name, locale, age_band, onboarding_status, created_at, updated_at
     ) values (uid, r.display_name, 'en', 'unspecified', 'completed', now(), now())
