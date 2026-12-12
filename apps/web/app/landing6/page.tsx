@@ -125,8 +125,8 @@ function Landing6Content({
             alt="SkillUp Premium TikTok campaign banner — Fiverr first order"
             desktopWidth={1983}
             desktopHeight={793}
-            mobileWidth={1086}
-            mobileHeight={1448}
+            mobileWidth={768}
+            mobileHeight={1024}
           />
         </section>
 
