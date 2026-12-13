@@ -212,7 +212,7 @@ jobs:
 
   approve-grant:
     if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/integration/v2-codistan-import-20261213'
-    needs: import-pilot
+    # Independent of import so Premium/grant refresh can run while digests are already frozen.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: codistan-staging
