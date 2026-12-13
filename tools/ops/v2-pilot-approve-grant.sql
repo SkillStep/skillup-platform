@@ -294,6 +294,15 @@ begin
     );
   end if;
 
+  -- Grants are immutable except revoked_at. Renew by revoke-then-insert, never UPDATE expires_at.
+  update v2_assessment_pilot_grants g
+     set revoked_at = now()
+    from tmp_versions v
+   where g.assessment_version_id = v.assessment_version_id
+     and g.user_id = mpin_user
+     and g.revoked_at is null
+     and g.expires_at <= now();
+
   insert into v2_assessment_pilot_grants(assessment_version_id, user_id, expires_at)
   select v.assessment_version_id, mpin_user, now() + interval '30 days'
     from tmp_versions v
@@ -302,14 +311,8 @@ begin
       where g.assessment_version_id = v.assessment_version_id
         and g.user_id = mpin_user
         and g.revoked_at is null
+        and g.expires_at > now()
    );
-
-  update v2_assessment_pilot_grants g
-     set expires_at = now() + interval '30 days'
-    from tmp_versions v
-   where g.assessment_version_id = v.assessment_version_id
-     and g.user_id = mpin_user
-     and g.revoked_at is null;
 end
 $body$;
 
