@@ -67,14 +67,20 @@ try {
 NODE
 
 # Private, host-local backup; verify archive readability without a database restore.
+# Use the Postgres container tooling — Codistan host pg_dump is older than server 18.x.
 install -d -m 700 /opt/skillup/v2-pilot-backups
 backup="/opt/skillup/v2-pilot-backups/staging-$RUN_KEY.dump"
 test ! -e "$backup"
-pg_dump --no-password --format=custom -h 127.0.0.1 -p 5433 -U skillup_staging -d skillup_staging --file="$backup"
+postgres_id="$(compose ps -q postgres)"
+test -n "$postgres_id"
+docker exec -e "PGPASSWORD=$PGPASSWORD" "$postgres_id" \
+  pg_dump -U skillup_staging -d skillup_staging --format=custom -f "/tmp/skillup-v2-pilot-$RUN_KEY.dump"
+docker cp "$postgres_id:/tmp/skillup-v2-pilot-$RUN_KEY.dump" "$backup"
+docker exec "$postgres_id" rm -f -- "/tmp/skillup-v2-pilot-$RUN_KEY.dump"
 chmod 600 "$backup"
 test -s "$backup"
-pg_restore --list "$backup" >/dev/null
-pg_restore --file=/dev/null "$backup"
+docker exec -i "$postgres_id" pg_restore --list <"$backup" >/dev/null
+docker exec -i "$postgres_id" pg_restore --file=/dev/null <"$backup"
 unset PGPASSWORD
 echo "STAGING BACKUP ARCHIVE READABILITY: PASS (not a restore rehearsal)"
 
