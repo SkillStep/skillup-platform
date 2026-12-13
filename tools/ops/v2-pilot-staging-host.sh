@@ -7,7 +7,8 @@ test "$EXPECTED_RELEASE" = "351ae2615c3f8e65273d6c73832c6e53d01e4ed9"
 inbox="$PWD"
 test "$inbox" = "/opt/skillup/v2-pilot-inbox/$RUN_KEY"
 cd /opt/skillup
-compose() { docker compose -f docker-compose.codistan.yml "$@"; }
+# Codistan deploy writes docker-compose.codistan.yml content to this path on the host.
+compose() { docker compose -f docker-compose.staging.yml "$@"; }
 verify_release() {
   for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
     curl --fail --silent --show-error --max-time 10 "$endpoint" |
