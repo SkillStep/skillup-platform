@@ -226,6 +226,42 @@ where not exists (
      and g.revoked_at is null
 );
 
+-- Existing Codistan MPIN tester (+923123456789 / 03123456789). Requires active entitlement.
+do $body$
+declare
+  mpin_user uuid;
+begin
+  select u.id into mpin_user
+    from users u
+    join user_phone_identities ph on ph.user_id = u.id
+   where u.status = 'active'
+     and ph.phone_normalized = '+923123456789'
+   order by u.created_at desc
+   limit 1;
+  if mpin_user is null then
+    raise exception 'MPIN tester +923123456789 not found';
+  end if;
+  if not exists (
+    select 1 from entitlements e
+     where e.user_id = mpin_user
+       and e.status in ('active', 'grace')
+       and e.revoked_at is null
+       and e.starts_at <= statement_timestamp()
+       and coalesce(e.grace_ends_at, e.ends_at) > statement_timestamp()
+  ) then
+    raise exception 'MPIN tester missing active/grace entitlement';
+  end if;
+  insert into v2_assessment_pilot_grants(assessment_version_id, user_id, expires_at)
+  select v.assessment_version_id, mpin_user, now() + interval '30 days'
+    from tmp_versions v
+   where not exists (
+     select 1 from v2_assessment_pilot_grants g
+      where g.assessment_version_id = v.assessment_version_id
+        and g.user_id = mpin_user
+   );
+end
+$body$;
+
 insert into v2_written_reviewer_grants(
   assessment_version_id, reviewer_id, granted_by, expires_at
 )
@@ -263,6 +299,34 @@ select json_build_object(
     select count(*) from v2_written_reviewer_grants g
      where g.assessment_version_id in (select assessment_version_id from tmp_versions)
        and g.revoked_at is null
+  ),
+  'mpinPhone', '+923123456789',
+  'mpinUserId', (
+    select u.id
+      from users u
+      join user_phone_identities ph on ph.user_id = u.id
+     where ph.phone_normalized = '+923123456789'
+       and u.status = 'active'
+     order by u.created_at desc
+     limit 1
+  ),
+  'mpinHasMarketingAccess', (
+    select v2_has_pilot_access(u.id, (select assessment_version_id from tmp_versions where kind = 'marketing'))
+      from users u
+      join user_phone_identities ph on ph.user_id = u.id
+     where ph.phone_normalized = '+923123456789'
+       and u.status = 'active'
+     order by u.created_at desc
+     limit 1
+  ),
+  'mpinHasInterviewAccess', (
+    select v2_has_pilot_access(u.id, (select assessment_version_id from tmp_versions where kind = 'interview'))
+      from users u
+      join user_phone_identities ph on ph.user_id = u.id
+     where ph.phone_normalized = '+923123456789'
+       and u.status = 'active'
+     order by u.created_at desc
+     limit 1
   )
 ) as receipt;
 
