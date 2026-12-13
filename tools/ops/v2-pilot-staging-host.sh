@@ -2,12 +2,12 @@
 # Staging only. Uses the same protected EC2 target as the green deployment.
 set -euo pipefail
 umask 077
-test "$EXPECTED_RELEASE" = "7a4ab891da5a535451846ae9d563fe2fbce7da48"
+test "$EXPECTED_RELEASE" = "351ae2615c3f8e65273d6c73832c6e53d01e4ed9"
 [[ "$RUN_KEY" =~ ^[0-9]+-[0-9]+$ ]]
 inbox="$PWD"
 test "$inbox" = "/opt/skillup/v2-pilot-inbox/$RUN_KEY"
 cd /opt/skillup
-compose() { docker compose -f docker-compose.staging.yml "$@"; }
+compose() { docker compose -f docker-compose.codistan.yml "$@"; }
 verify_release() {
   for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
     curl --fail --silent --show-error --max-time 10 "$endpoint" |
@@ -47,7 +47,7 @@ test "$(docker inspect -f '{{.Config.Image}}' "$(compose ps -q web)")" = "ghcr.i
 export PGPASSWORD="$(grep -m1 '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)"
 test -n "$PGPASSWORD"
 identity_sql="select concat_ws('|', current_database(), current_user, (select oid::text from pg_database where datname=current_database()), extract(epoch from pg_postmaster_start_time())::text)"
-identity="$(psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5443 -U skillup_staging -d skillup_staging -c "$identity_sql")"
+identity="$(psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -U skillup_staging -d skillup_staging -c "$identity_sql")"
 [[ "$identity" == skillup_staging\|skillup_staging\|* ]]
 docker exec -i --user node -e "EXPECTED_DB_IDENTITY=$identity" "$api_id" node --input-type=module - <<'NODE'
 import { createDatabaseClient } from "/app/node_modules/@skillup/database/dist/index.js";
@@ -69,7 +69,7 @@ NODE
 install -d -m 700 /opt/skillup/v2-pilot-backups
 backup="/opt/skillup/v2-pilot-backups/staging-$RUN_KEY.dump"
 test ! -e "$backup"
-pg_dump --no-password --format=custom -h 127.0.0.1 -p 5443 -U skillup_staging -d skillup_staging --file="$backup"
+pg_dump --no-password --format=custom -h 127.0.0.1 -p 5433 -U skillup_staging -d skillup_staging --file="$backup"
 chmod 600 "$backup"
 test -s "$backup"
 pg_restore --list "$backup" >/dev/null

@@ -13,12 +13,12 @@ concurrency:
 
 jobs:
   import-pilot:
-    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/integration/v2-staging-import-20261202'
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/integration/v2-codistan-import-20261213'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: staging
+    environment: codistan-staging
     env:
-      EXPECTED_RELEASE: 7a4ab891da5a535451846ae9d563fe2fbce7da48
+      EXPECTED_RELEASE: 351ae2615c3f8e65273d6c73832c6e53d01e4ed9
       BANK_COMMIT: 50f20edc46a8f259fa0f34ce5d6133d062cf2397
       MARKETING_SHA: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
       INTERVIEW_SHA: 1eb8394e449ed631408be991e0e974dc89630e835f3b94ca8d28e748cf02c787
@@ -31,7 +31,7 @@ jobs:
       - name: Checkout exact deployed engineering release
         uses: actions/checkout@v4
         with:
-          ref: 7a4ab891da5a535451846ae9d563fe2fbce7da48
+          ref: 351ae2615c3f8e65273d6c73832c6e53d01e4ed9
           path: release-source
           persist-credentials: false
 
@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           test "$(git -C release-source rev-parse HEAD)" = "$EXPECTED_RELEASE"
           for endpoint in /api/health /api/v1/ready; do
-            curl --fail --silent --show-error --max-time 15 "https://skillupshop.com$endpoint" |
+            curl --fail --silent --show-error --max-time 15 "https://skillupshop.codistan.org$endpoint" |
               node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.status!=="ok"||j.releaseSha!==process.env.EXPECTED_RELEASE)process.exit(1)})'
           done
           bash -n tools/ops/v2-pilot-staging-host.sh
@@ -146,13 +146,13 @@ jobs:
         run: |
           set -euo pipefail
           for endpoint in /api/health /api/v1/ready; do
-            curl --fail --silent --show-error --max-time 15 "https://skillupshop.com$endpoint" |
+            curl --fail --silent --show-error --max-time 15 "https://skillupshop.codistan.org$endpoint" |
               node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.status!=="ok"||j.releaseSha!==process.env.EXPECTED_RELEASE)process.exit(1)})'
           done
           for page in 94ac9fee-1a34-4c65-8d7c-ac6f869e9631 aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3 review; do
-            test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "https://skillupshop.com/en/assessment-pilot/$page")" = 200
+            test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "https://skillupshop.codistan.org/en/assessment-pilot/$page")" = 200
           done
-          test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' https://skillupshop.com/api/v1/assessments/v2/reviews)" = 401
+          test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' https://skillupshop.codistan.org/api/v1/assessments/v2/reviews)" = 401
           echo "Staging routes visible and anonymous review access denied. No editorial approvals or grants created."
 
       - name: Clean restricted staging inbox
@@ -176,12 +176,12 @@ jobs:
         run: rm -rf -- transfer private-bank-source
 
   approve-grant:
-    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/integration/v2-staging-import-20261202'
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/integration/v2-codistan-import-20261213'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: staging
+    environment: codistan-staging
     env:
-      EXPECTED_RELEASE: 7a4ab891da5a535451846ae9d563fe2fbce7da48
+      EXPECTED_RELEASE: 351ae2615c3f8e65273d6c73832c6e53d01e4ed9
       MARKETING_DIGEST: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
       INTERVIEW_DIGEST: 1eb8394e449ed631408be991e0e974dc89630e835f3b94ca8d28e748cf02c787
     steps:
@@ -195,7 +195,7 @@ jobs:
           EXPECTED_RELEASE: ${{ env.EXPECTED_RELEASE }}
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --max-time 15 https://skillupshop.com/api/health |
+          curl --fail --silent --show-error --max-time 15 https://skillupshop.codistan.org/api/health |
             node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const j=JSON.parse(s);if(j.status!=="ok"||j.releaseSha!==process.env.EXPECTED_RELEASE)process.exit(1)})'
 
       - name: Transfer approve/grant SQL
@@ -235,7 +235,7 @@ jobs:
             inbox="/opt/skillup/v2-pilot-inbox/approve-$RUN_KEY"
             test -f "$inbox/v2-pilot-approve-grant.sql"
             export PGPASSWORD="$(grep -m1 '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)"
-            psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5443 -U skillup_staging -d skillup_staging \
+            psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -U skillup_staging -d skillup_staging \
               -v marketing_digest="$MARKETING_DIGEST" \
               -v interview_digest="$INTERVIEW_DIGEST" \
               -f "$inbox/v2-pilot-approve-grant.sql"
