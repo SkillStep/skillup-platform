@@ -39,7 +39,7 @@ export function LandingSubscribeCard({
   checkoutMode: CheckoutMode;
   offerNotice?: string;
   returnPath?: string;
-  /** Landing slug stamped into attribution (`mainLanding` | `landing2`–`landing6`). */
+  /** Landing slug stamped into attribution (`mainLanding` | `landing2`–`landing7`). */
   landing?: string;
 }>): ReactElement {
   const [msisdn, setMsisdn] = useState("");

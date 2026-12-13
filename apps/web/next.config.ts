@@ -172,6 +172,10 @@ const nextConfig: NextConfig = {
         headers: publicRouteHeaders,
       },
       {
+        source: "/landing7",
+        headers: publicRouteHeaders,
+      },
+      {
         source: "/offline",
         headers: publicRouteHeaders,
       },

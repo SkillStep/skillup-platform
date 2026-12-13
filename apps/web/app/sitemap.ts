@@ -56,6 +56,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.9,
     },
     {
+      url: new URL("/landing7", publicAppUrl).toString().replace(/\/$/, ""),
+      lastModified,
+      changeFrequency: "weekly",
+      priority: 0.9,
+    },
+    {
       url: canonicalUrl(publicAppUrl, "en", "/skills"),
       lastModified,
       changeFrequency: "weekly",
