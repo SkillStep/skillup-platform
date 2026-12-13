@@ -1,27 +1,31 @@
 name: Staging Deploy — V2 protected import only
 
-# One-time operator branch. Never merge this replacement workflow to main.
+# One-time operator branch for Codistan staging. Never merge this replacement workflow to main.
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: staging-deploy
+  group: staging-deploy-codistan-v2-import
   cancel-in-progress: false
 
 jobs:
-  import-pilot:
+  # Private bank token lives on the `staging` GH environment; Codistan SSH secrets live on `codistan-staging`.
+  bundle-private:
     if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/integration/v2-codistan-import-20261213'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: codistan-staging
+    timeout-minutes: 15
+    environment: staging
     env:
       EXPECTED_RELEASE: 351ae2615c3f8e65273d6c73832c6e53d01e4ed9
       BANK_COMMIT: 50f20edc46a8f259fa0f34ce5d6133d062cf2397
       MARKETING_SHA: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
       INTERVIEW_SHA: 1eb8394e449ed631408be991e0e974dc89630e835f3b94ca8d28e748cf02c787
+    outputs:
+      archive_sha: ${{ steps.bundle.outputs.archive_sha }}
     steps:
       - name: Checkout operator branch
         uses: actions/checkout@v4
@@ -35,7 +39,7 @@ jobs:
           path: release-source
           persist-credentials: false
 
-      - name: Verify deployed release identity
+      - name: Verify Codistan release identity (preflight)
         shell: bash
         run: |
           set -euo pipefail
@@ -78,6 +82,35 @@ jobs:
           echo "archive_sha=$(sha256sum transfer/pilot.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "Pinned private files verified; no private item content logged."
 
+      - name: Upload restricted package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2-codistan-pilot-${{ github.run_id }}-${{ github.run_attempt }}
+          path: transfer/pilot.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Remove private runner files
+        if: always()
+        run: rm -rf -- transfer private-bank-source
+
+  import-pilot:
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/integration/v2-codistan-import-20261213'
+    needs: bundle-private
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: codistan-staging
+    env:
+      EXPECTED_RELEASE: 351ae2615c3f8e65273d6c73832c6e53d01e4ed9
+      MARKETING_SHA: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
+      INTERVIEW_SHA: 1eb8394e449ed631408be991e0e974dc89630e835f3b94ca8d28e748cf02c787
+    steps:
+      - name: Download restricted package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: v2-codistan-pilot-${{ github.run_id }}-${{ github.run_attempt }}
+          path: transfer
+
       - name: Prepare restricted staging inbox
         uses: appleboy/ssh-action@v1.2.0
         env:
@@ -101,8 +134,8 @@ jobs:
             test ! -e "/opt/skillup/v2-pilot-inbox/$RUN_KEY"
             install -d -m 700 "/opt/skillup/v2-pilot-inbox/$RUN_KEY"
 
-      - name: Transfer private package over staging SSH
-        uses: appleboy/scp-action@v1
+      - name: Transfer private package over Codistan SSH
+        uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_SSH_USER }}
@@ -117,7 +150,7 @@ jobs:
         env:
           RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
           EXPECTED_RELEASE: ${{ env.EXPECTED_RELEASE }}
-          EXPECTED_ARCHIVE: ${{ steps.bundle.outputs.archive_sha }}
+          EXPECTED_ARCHIVE: ${{ needs.bundle-private.outputs.archive_sha }}
           MARKETING_SHA: ${{ env.MARKETING_SHA }}
           INTERVIEW_SHA: ${{ env.INTERVIEW_SHA }}
         with:
@@ -143,6 +176,8 @@ jobs:
 
       - name: Verify public identity, pilot pages and anonymous access denial
         shell: bash
+        env:
+          EXPECTED_RELEASE: ${{ env.EXPECTED_RELEASE }}
         run: |
           set -euo pipefail
           for endpoint in /api/health /api/v1/ready; do
@@ -153,7 +188,7 @@ jobs:
             test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "https://skillupshop.codistan.org/en/assessment-pilot/$page")" = 200
           done
           test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' https://skillupshop.codistan.org/api/v1/assessments/v2/reviews)" = 401
-          echo "Staging routes visible and anonymous review access denied. No editorial approvals or grants created."
+          echo "Codistan staging routes visible and anonymous review access denied."
 
       - name: Clean restricted staging inbox
         if: always()
@@ -173,10 +208,11 @@ jobs:
 
       - name: Remove private runner files
         if: always()
-        run: rm -rf -- transfer private-bank-source
+        run: rm -rf -- transfer
 
   approve-grant:
     if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/integration/v2-codistan-import-20261213'
+    needs: import-pilot
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: codistan-staging
@@ -241,4 +277,4 @@ jobs:
               -f "$inbox/v2-pilot-approve-grant.sql"
             unset PGPASSWORD
             rm -rf -- "$inbox"
-            echo "V2 STAGING APPROVALS + GRANTS: PASS"
+            echo "V2 CODISTAN STAGING APPROVALS + GRANTS: PASS"
