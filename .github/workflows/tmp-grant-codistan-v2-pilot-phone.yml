@@ -1,0 +1,222 @@
+name: Temporary Grant Codistan V2 Pilot By Phone
+
+# Staging-only. Grants an existing Codistan learner cohort access to frozen V2
+# pilot assessment versions. Does not touch production. Do not merge as a
+# permanent product path; delete after the certification window.
+
+on:
+  workflow_dispatch:
+    inputs:
+      phone_local:
+        description: Local PK phone digits (e.g. 03123456789)
+        required: true
+        type: string
+        default: "03123456789"
+      days:
+        description: Grant lifetime in days (1-30)
+        required: true
+        type: string
+        default: "30"
+
+permissions:
+  contents: read
+
+jobs:
+  grant:
+    name: Grant V2 pilot cohort access
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: codistan-staging
+    steps:
+      - name: Resolve phone user and insert pilot grants
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          PHONE_LOCAL: ${{ inputs.phone_local }}
+          GRANT_DAYS: ${{ inputs.days }}
+          MARKETING_DIGEST: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
+          INTERVIEW_DIGEST: 1eb8394e449ed631408be991e0e974dc89630e835f3b94ca8d28e748cf02c787
+          EXPECTED_RELEASE: 351ae2615c3f8e65273d6c73832c6e53d01e4ed9
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${STAGING_HOST:-}"
+          test -n "${STAGING_SSH_USER:-}"
+          test -n "${STAGING_SSH_KEY:-}"
+          test -n "${PHONE_LOCAL:-}"
+          days="$(printf '%s' "$GRANT_DAYS" | tr -cd '0-9')"
+          if [ -z "$days" ] || [ "$days" -lt 1 ] || [ "$days" -gt 30 ]; then
+            echo "days must be 1-30" >&2
+            exit 1
+          fi
+
+          key_file="$RUNNER_TEMP/codistan-v2-grant-key"
+          known_hosts_file="$RUNNER_TEMP/codistan-v2-grant-known-hosts"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$STAGING_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          echo "Granting V2 pilot access phone=${PHONE_LOCAL} days=${days} host=${STAGING_HOST}"
+
+          ssh \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$known_hosts_file" \
+            -o StrictHostKeyChecking=yes \
+            "$STAGING_SSH_USER@$STAGING_HOST" \
+            "PHONE_LOCAL=$(printf '%q' "$PHONE_LOCAL") GRANT_DAYS=$(printf '%q' "$days") MARKETING_DIGEST=$(printf '%q' "$MARKETING_DIGEST") INTERVIEW_DIGEST=$(printf '%q' "$INTERVIEW_DIGEST") EXPECTED_RELEASE=$(printf '%q' "$EXPECTED_RELEASE") bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          set -a
+          # shellcheck disable=SC1091
+          source .env
+          set +a
+
+          health="$(curl --fail --silent --show-error --max-time 15 https://skillupshop.codistan.org/api/health)"
+          echo "=== live health ==="
+          echo "$health"
+          python3 -c 'import json,os,sys; j=json.loads(sys.argv[1]); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"], j' "$health"
+
+          digits="$(printf '%s' "$PHONE_LOCAL" | tr -cd '0-9')"
+          if [ "${#digits}" -lt 10 ]; then
+            echo "phone digits too short: $digits" >&2
+            exit 1
+          fi
+          last10="${digits: -10}"
+          e164="+92${last10}"
+
+          export PGUSER="${POSTGRES_USER:-skillup_staging}"
+          export PGDATABASE="${POSTGRES_DB:-skillup_staging}"
+          export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}"
+
+          psql_exec() {
+            # Preserve stdin for SQL heredocs (docker exec -i / host psql).
+            if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'skillup-postgres-staging-container'; then
+              echo "Using docker postgres container skillup-postgres-staging-container"
+              docker exec -i \
+                -e PGPASSWORD="$PGPASSWORD" \
+                skillup-postgres-staging-container \
+                psql -X -v ON_ERROR_STOP=1 -U "$PGUSER" -d "$PGDATABASE" "$@"
+            else
+              export PGHOST=127.0.0.1
+              if (echo >/dev/tcp/127.0.0.1/5443) >/dev/null 2>&1; then
+                export PGPORT=5443
+              elif (echo >/dev/tcp/127.0.0.1/5433) >/dev/null 2>&1; then
+                export PGPORT=5433
+              else
+                echo "No postgres listener on 5443/5433 and no skillup-postgres-staging-container" >&2
+                exit 1
+              fi
+              echo "Using host postgres PGPORT=$PGPORT"
+              psql -X -v ON_ERROR_STOP=1 "$@"
+            fi
+          }
+
+          echo "=== target phone ==="
+          echo "input=$PHONE_LOCAL digits=$digits last10=$last10 e164=$e164 days=$GRANT_DAYS"
+
+          echo "=== resolve learner ==="
+          psql_exec -v e164="$e164" -v last10="$last10" <<'SQL'
+          select u.id::text as user_id, u.status, ph.phone_normalized, ph.phone_display
+            from users u
+            join user_phone_identities ph on ph.user_id = u.id
+           where ph.phone_normalized = :'e164'
+              or right(regexp_replace(coalesce(ph.phone_normalized,''), '[^0-9]', '', 'g'), 10) = :'last10'
+           order by u.created_at desc;
+          SQL
+
+          echo "=== apply grants ==="
+          psql_exec \
+            -v e164="$e164" \
+            -v last10="$last10" \
+            -v grant_days="$GRANT_DAYS" \
+            -v marketing_digest="$MARKETING_DIGEST" \
+            -v interview_digest="$INTERVIEW_DIGEST" <<'SQL'
+          begin;
+
+          create temporary table tmp_target as
+          select u.id as user_id
+            from users u
+            join user_phone_identities ph on ph.user_id = u.id
+           where u.status = 'active'
+             and (
+               ph.phone_normalized = :'e164'
+               or right(regexp_replace(coalesce(ph.phone_normalized,''), '[^0-9]', '', 'g'), 10) = :'last10'
+             )
+           order by u.created_at desc
+           limit 1;
+
+          do $body$
+          begin
+            if (select count(*) from tmp_target) <> 1 then
+              raise exception 'active learner not found for phone';
+            end if;
+            if not exists (
+              select 1 from entitlements e
+               join tmp_target t on t.user_id = e.user_id
+               where e.status in ('active', 'grace')
+                 and e.revoked_at is null
+                 and e.starts_at <= statement_timestamp()
+                 and coalesce(e.grace_ends_at, e.ends_at) > statement_timestamp()
+            ) then
+              raise exception 'active/grace entitlement required before pilot grant';
+            end if;
+          end
+          $body$;
+
+          create temporary table tmp_versions as
+          select a.id as assessment_version_id, a.content_digest
+            from v2_module_assessment_versions a
+            join v2_assessment_pilot_releases r on r.assessment_version_id = a.id
+           where a.state = 'frozen'
+             and r.withdrawn_at is null
+             and r.approved_digest = a.content_digest
+             and a.content_digest in (:'marketing_digest', :'interview_digest');
+
+          do $body$
+          begin
+            if (select count(*) from tmp_versions) <> 2 then
+              raise exception 'expected 2 active released frozen versions, found %',
+                (select count(*) from tmp_versions);
+            end if;
+          end
+          $body$;
+
+          insert into v2_assessment_pilot_grants(assessment_version_id, user_id, expires_at)
+          select v.assessment_version_id, t.user_id, now() + make_interval(days => :'grant_days'::int)
+            from tmp_versions v
+            cross join tmp_target t
+           where not exists (
+             select 1 from v2_assessment_pilot_grants g
+              where g.assessment_version_id = v.assessment_version_id
+                and g.user_id = t.user_id
+           );
+
+          select json_build_object(
+            'userId', (select user_id from tmp_target),
+            'phone', :'e164',
+            'grantDays', :'grant_days'::int,
+            'versions', (
+              select json_agg(json_build_object(
+                'assessmentVersionId', v.assessment_version_id,
+                'contentDigest', v.content_digest,
+                'hasAccess', v2_has_pilot_access(t.user_id, v.assessment_version_id),
+                'grantExpiresAt', g.expires_at,
+                'revokedAt', g.revoked_at
+              ) order by v.content_digest)
+              from tmp_versions v
+              cross join tmp_target t
+              left join v2_assessment_pilot_grants g
+                on g.assessment_version_id = v.assessment_version_id
+               and g.user_id = t.user_id
+            )
+          ) as receipt;
+
+          commit;
+          SQL
+
+          echo "V2 CODISTAN PILOT PHONE GRANT: PASS"
+          REMOTE
