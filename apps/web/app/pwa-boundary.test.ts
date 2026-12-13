@@ -57,12 +57,14 @@ describe("installable PWA privacy boundary", () => {
     const landing4 = readFileSync(new URL("./landing4/page.tsx", import.meta.url), "utf8");
     const landing5 = readFileSync(new URL("./landing5/page.tsx", import.meta.url), "utf8");
     const landing6 = readFileSync(new URL("./landing6/page.tsx", import.meta.url), "utf8");
+    const landing7 = readFileSync(new URL("./landing7/page.tsx", import.meta.url), "utf8");
     expect(mainLanding).toContain("LandingBrowserEscape");
     expect(landing2).toContain("LandingBrowserEscape");
     expect(landing3).toContain("LandingBrowserEscape");
     expect(landing4).toContain("LandingBrowserEscape");
     expect(landing5).toContain("LandingBrowserEscape");
     expect(landing6).toContain("LandingBrowserEscape");
+    expect(landing7).toContain("LandingBrowserEscape");
     const association = readFileSync(
       new URL("../public/.well-known/web-app-origin-association", import.meta.url),
       "utf8",
@@ -72,6 +74,7 @@ describe("installable PWA privacy boundary", () => {
     expect(association).toContain('"/landing4"');
     expect(association).toContain('"/landing5"');
     expect(association).toContain('"/landing6"');
+    expect(association).toContain('"/landing7"');
     expect(association).toContain('"/mainLanding"');
     expect(association).toContain('"/en/*"');
     const pwaStatusPaths = readFileSync(new URL("./pwa-status.tsx", import.meta.url), "utf8");
@@ -79,6 +82,7 @@ describe("installable PWA privacy boundary", () => {
     expect(pwaStatusPaths).toContain('"/landing4"');
     expect(pwaStatusPaths).toContain('"/landing5"');
     expect(pwaStatusPaths).toContain('"/landing6"');
+    expect(pwaStatusPaths).toContain('"/landing7"');
   });
 
   it("does not surface an in-app install SkillUp prompt", () => {

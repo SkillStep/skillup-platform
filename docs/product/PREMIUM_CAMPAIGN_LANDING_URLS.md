@@ -61,7 +61,13 @@ Base (replace host if needed): `https://skillupshop.codistan.org`
 /landing6?utm=T&package=6&parameter=Fiverorder&payment=jazzcash
 ```
 
-Campaign landings `/landing2`–`/landing6` always check out as **premium monthly (PKR 990)**. The `package` query value is kept for attribution only.
+### TikTok English Seekho (`/landing7`)
+
+```
+/landing7?utm=T&package=7&parameter=englishseekho&payment=jazzcash
+```
+
+Campaign landings `/landing2`–`/landing7` always check out as **premium monthly (PKR 990)**. The `package` query value is kept for attribution only.
 
 ### Meta monthly example
 

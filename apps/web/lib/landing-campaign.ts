@@ -53,6 +53,14 @@ export const LANDING6_CAMPAIGN: LandingCampaign = {
   payment: "jazzcash",
 };
 
+/** TikTok English Seekho landing (`/landing7`). */
+export const LANDING7_CAMPAIGN: LandingCampaign = {
+  utm: "T",
+  package: "7",
+  parameter: "englishseekho",
+  payment: "jazzcash",
+};
+
 const PACKAGE_TO_PLAN: Readonly<Record<string, "premium-monthly" | "premium-yearly">> = {
   default: "premium-monthly",
   "1": "premium-monthly",
@@ -67,6 +75,7 @@ const MONTHLY_CHECKOUT_LANDINGS = new Set([
   "landing4",
   "landing5",
   "landing6",
+  "landing7",
 ]);
 
 function readCampaignParam(
@@ -110,7 +119,7 @@ export function planCodeForPackage(packageId: string): "premium-monthly" | "prem
 
 /**
  * Plan actually sent to JazzCash.
- * Campaign landings (`/landing2`–`/landing6`) always check out as monthly (PKR 990).
+ * Campaign landings (`/landing2`–`/landing7`) always check out as monthly (PKR 990).
  * `package` in the URL remains for attribution only on those routes.
  */
 export function planCodeForLanding(
@@ -155,6 +164,10 @@ export function buildLanding6Path(campaign: LandingCampaign = LANDING6_CAMPAIGN)
   return `/landing6?${buildLandingQuery(campaign)}`;
 }
 
+export function buildLanding7Path(campaign: LandingCampaign = LANDING7_CAMPAIGN): string {
+  return `/landing7?${buildLandingQuery(campaign)}`;
+}
+
 export function normalizeLanding2Campaign(
   input: Readonly<
     Partial<Record<"utm" | "package" | "parameter" | "payment", string | string[] | undefined>>
@@ -193,4 +206,12 @@ export function normalizeLanding6Campaign(
   >,
 ): LandingCampaign {
   return normalizeWithDefaults(input, LANDING6_CAMPAIGN);
+}
+
+export function normalizeLanding7Campaign(
+  input: Readonly<
+    Partial<Record<"utm" | "package" | "parameter" | "payment", string | string[] | undefined>>
+  >,
+): LandingCampaign {
+  return normalizeWithDefaults(input, LANDING7_CAMPAIGN);
 }

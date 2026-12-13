@@ -29,7 +29,8 @@ export function PwaStatus() {
       window.location.pathname === "/landing3" ||
       window.location.pathname === "/landing4" ||
       window.location.pathname === "/landing5" ||
-      window.location.pathname === "/landing6";
+      window.location.pathname === "/landing6" ||
+      window.location.pathname === "/landing7";
 
     if ("serviceWorker" in navigator && !onCampaignLanding) {
       // Scope matches the web app manifest (/en) so campaign landings stay browser-only.

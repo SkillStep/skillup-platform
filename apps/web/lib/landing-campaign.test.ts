@@ -6,6 +6,7 @@ import {
   buildLanding4Path,
   buildLanding5Path,
   buildLanding6Path,
+  buildLanding7Path,
   buildLandingPath,
   DEFAULT_LANDING_CAMPAIGN,
   LANDING2_CAMPAIGN,
@@ -13,11 +14,13 @@ import {
   LANDING4_CAMPAIGN,
   LANDING5_CAMPAIGN,
   LANDING6_CAMPAIGN,
+  LANDING7_CAMPAIGN,
   normalizeLanding2Campaign,
   normalizeLanding3Campaign,
   normalizeLanding4Campaign,
   normalizeLanding5Campaign,
   normalizeLanding6Campaign,
+  normalizeLanding7Campaign,
   normalizeLandingCampaign,
   planCodeForLanding,
   planCodeForPackage,
@@ -37,7 +40,7 @@ describe("landing-campaign", () => {
     expect(normalizeLanding2Campaign({})).toEqual(LANDING2_CAMPAIGN);
   });
 
-  it("builds landing3–6 TikTok campaign UTM URLs", () => {
+  it("builds landing3–7 TikTok campaign UTM URLs", () => {
     expect(buildLanding3Path(LANDING3_CAMPAIGN)).toBe(
       "/landing3?utm=T&package=3&parameter=3AItools&payment=jazzcash",
     );
@@ -50,10 +53,14 @@ describe("landing-campaign", () => {
     expect(buildLanding6Path(LANDING6_CAMPAIGN)).toBe(
       "/landing6?utm=T&package=6&parameter=Fiverorder&payment=jazzcash",
     );
+    expect(buildLanding7Path(LANDING7_CAMPAIGN)).toBe(
+      "/landing7?utm=T&package=7&parameter=englishseekho&payment=jazzcash",
+    );
     expect(normalizeLanding3Campaign({})).toEqual(LANDING3_CAMPAIGN);
     expect(normalizeLanding4Campaign({})).toEqual(LANDING4_CAMPAIGN);
     expect(normalizeLanding5Campaign({})).toEqual(LANDING5_CAMPAIGN);
     expect(normalizeLanding6Campaign({})).toEqual(LANDING6_CAMPAIGN);
+    expect(normalizeLanding7Campaign({})).toEqual(LANDING7_CAMPAIGN);
   });
 
   it("normalizes missing campaign params to defaults", () => {
@@ -74,5 +81,7 @@ describe("landing-campaign", () => {
     expect(planCodeForLanding("5", "landing5")).toBe("premium-monthly");
     expect(planCodeForLanding("6", "landing6")).toBe("premium-monthly");
     expect(planCodeForLanding("2", "landing6")).toBe("premium-monthly");
+    expect(planCodeForLanding("7", "landing7")).toBe("premium-monthly");
+    expect(planCodeForLanding("2", "landing7")).toBe("premium-monthly");
   });
 });
