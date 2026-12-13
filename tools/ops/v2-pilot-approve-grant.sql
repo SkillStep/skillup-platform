@@ -226,10 +226,13 @@ where not exists (
      and g.revoked_at is null
 );
 
--- Existing Codistan MPIN tester (+923123456789 / 03123456789). Requires active entitlement.
+-- Existing Codistan MPIN tester (+923123456789 / 03123456789).
+-- Access needs BOTH an unexpired pilot grant AND current active/grace Premium.
 do $body$
 declare
   mpin_user uuid;
+  plan_version uuid;
+  entitlement uuid;
 begin
   select u.id into mpin_user
     from users u
@@ -241,16 +244,56 @@ begin
   if mpin_user is null then
     raise exception 'MPIN tester +923123456789 not found';
   end if;
-  if not exists (
-    select 1 from entitlements e
-     where e.user_id = mpin_user
-       and e.status in ('active', 'grace')
-       and e.revoked_at is null
-       and e.starts_at <= statement_timestamp()
-       and coalesce(e.grace_ends_at, e.ends_at) > statement_timestamp()
-  ) then
-    raise exception 'MPIN tester missing active/grace entitlement';
+
+  select plan_version_id into plan_version
+    from active_commercial_plan_catalog
+   where code = 'premium-monthly'
+   limit 1;
+  if plan_version is null then
+    raise exception 'premium-monthly plan missing';
   end if;
+
+  -- Extend current Premium if present; otherwise create a staging QA entitlement.
+  update entitlements
+     set status = 'active',
+         revoked_at = null,
+         ends_at = greatest(coalesce(ends_at, now()), now()) + interval '30 days',
+         grace_ends_at = null,
+         updated_at = now()
+   where id = (
+     select e.id
+       from entitlements e
+      where e.user_id = mpin_user
+        and e.revoked_at is null
+      order by
+        case when e.status in ('active', 'grace') then 0 else 1 end,
+        coalesce(e.grace_ends_at, e.ends_at) desc nulls last,
+        e.created_at desc
+      limit 1
+   )
+  returning id into entitlement;
+
+  if entitlement is null then
+    insert into entitlements(
+      user_id, plan_version_id, source_order_id, status, starts_at, ends_at,
+      grace_ends_at, created_at, updated_at
+    ) values (
+      mpin_user, plan_version, null, 'active', now(), now() + interval '30 days',
+      null, now(), now()
+    ) returning id into entitlement;
+    insert into entitlement_events(
+      entitlement_id, action, actor_type, reason, previous_status, next_status, created_at
+    ) values (
+      entitlement, 'activate', 'system', 'V2 Codistan MPIN tester premium refresh', null, 'active', now()
+    );
+  else
+    insert into entitlement_events(
+      entitlement_id, action, actor_type, reason, previous_status, next_status, created_at
+    ) values (
+      entitlement, 'activate', 'system', 'V2 Codistan MPIN tester premium refresh', null, 'active', now()
+    );
+  end if;
+
   insert into v2_assessment_pilot_grants(assessment_version_id, user_id, expires_at)
   select v.assessment_version_id, mpin_user, now() + interval '30 days'
     from tmp_versions v
@@ -258,7 +301,15 @@ begin
      select 1 from v2_assessment_pilot_grants g
       where g.assessment_version_id = v.assessment_version_id
         and g.user_id = mpin_user
+        and g.revoked_at is null
    );
+
+  update v2_assessment_pilot_grants g
+     set expires_at = now() + interval '30 days'
+    from tmp_versions v
+   where g.assessment_version_id = v.assessment_version_id
+     and g.user_id = mpin_user
+     and g.revoked_at is null;
 end
 $body$;
 
