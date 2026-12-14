@@ -134,6 +134,8 @@ jobs:
           pnpm shared:build
           DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
             pnpm --filter @skillup/api exec node --import tsx src/v2-written-http-smoke.ts
+          DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
+            pnpm --filter @skillup/api exec node --import tsx src/v2-expansion-db-smoke.mjs
 
       - name: Validate repository foundation
         run: pnpm foundation:check
