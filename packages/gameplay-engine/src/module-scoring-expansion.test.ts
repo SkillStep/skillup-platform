@@ -35,12 +35,18 @@ describe("isolated expansion rules", () => {
     const pairs = keys.map((leftKey) => ({ leftKey, rightKey: leftKey }));
     expect(matchingScore([...pairs].reverse(), pairs, keys, keys)).toBe(10);
     expect(() => matchingScore(pairs.slice(1), pairs, keys, keys)).toThrow();
-    expect(matchingScore(
-      [{ leftKey: "a", rightKey: "b" }, { leftKey: "b", rightKey: "a" }, { leftKey: "c", rightKey: "c" }],
-      pairs,
-      keys,
-      keys,
-    )).toBe(0);
+    expect(
+      matchingScore(
+        [
+          { leftKey: "a", rightKey: "b" },
+          { leftKey: "b", rightKey: "a" },
+          { leftKey: "c", rightKey: "c" },
+        ],
+        pairs,
+        keys,
+        keys,
+      ),
+    ).toBe(0);
   });
 
   it("normalizes exact pass boundaries, pending work and duplicate slots", () => {
@@ -60,10 +66,15 @@ describe("isolated expansion rules", () => {
     expect(result(5)).toMatchObject({ earned: 105, scoreOutOf100: 70, passed: true });
     expect(result(null)).toMatchObject({ complete: false, passed: null });
     expect(expansionCourseScore(Array(6).fill(result(5)))).toEqual({ score: 70, passed: true });
-    expect(expansionCourseScore(Array(6).fill(result(null)))).toEqual({ score: null, passed: null });
-    expect(() => expansionModuleScore(slots, [
-      { slotId: "0", points: 10 },
-      { slotId: "0", points: 10 },
-    ])).toThrow();
+    expect(expansionCourseScore(Array(6).fill(result(null)))).toEqual({
+      score: null,
+      passed: null,
+    });
+    expect(() =>
+      expansionModuleScore(slots, [
+        { slotId: "0", points: 10 },
+        { slotId: "0", points: 10 },
+      ]),
+    ).toThrow();
   });
 });

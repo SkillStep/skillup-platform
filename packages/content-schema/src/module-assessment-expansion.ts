@@ -141,7 +141,9 @@ export const ExpansionPrivateBankSchema = z
             item.category !== primary.category ||
             item.selectionLimit !== primary.selectionLimit ||
             !distinctOptions(item.options) ||
-            (item.category === "multi_select" ? item.selectionLimit < 2 : item.selectionLimit !== 1) ||
+            (item.category === "multi_select"
+              ? item.selectionLimit < 2
+              : item.selectionLimit !== 1) ||
             !unique(rule.correctOptionKeys) ||
             rule.correctOptionKeys.length !== item.selectionLimit ||
             rule.correctOptionKeys.some((key) => !keys.includes(key)) ||
@@ -154,7 +156,10 @@ export const ExpansionPrivateBankSchema = z
             primary.type !== "ordering" ||
             item.options.length !== primary.options.length ||
             !distinctOptions(item.options) ||
-            !sameSet(rule.correctOrder, item.options.map((o) => o.id))
+            !sameSet(
+              rule.correctOrder,
+              item.options.map((o) => o.id),
+            )
           ) {
             fail("Invalid ordering key");
           }
@@ -165,8 +170,14 @@ export const ExpansionPrivateBankSchema = z
             item.right.length !== primary.right.length ||
             !distinctOptions(item.left) ||
             !distinctOptions(item.right) ||
-            !sameSet(rule.correctPairs.map((p) => p.leftKey), item.left.map((o) => o.id)) ||
-            !sameSet(rule.correctPairs.map((p) => p.rightKey), item.right.map((o) => o.id))
+            !sameSet(
+              rule.correctPairs.map((p) => p.leftKey),
+              item.left.map((o) => o.id),
+            ) ||
+            !sameSet(
+              rule.correctPairs.map((p) => p.rightKey),
+              item.right.map((o) => o.id),
+            )
           ) {
             fail("Invalid one-to-one matching key");
           }
@@ -176,7 +187,9 @@ export const ExpansionPrivateBankSchema = z
             item.unit !== primary.unit ||
             item.unit !== rule.unit ||
             rule.tolerance.startsWith("-") ||
-            [rule.expected, rule.tolerance].some((n) => (n.split(".")[1]?.length ?? 0) > rule.places)
+            [rule.expected, rule.tolerance].some(
+              (n) => (n.split(".")[1]?.length ?? 0) > rule.places,
+            )
           ) {
             fail("Invalid numeric evaluator");
           }
@@ -202,7 +215,10 @@ export const ExpansionPrivateBankSchema = z
       fail("Insufficient primary assessment or objective coverage");
     }
     const choiceCount = Object.values(categories).reduce((sum, n) => sum + n, 0);
-    if (choiceCount === 10 && (difficulty.beginner !== 2 || difficulty.intermediate !== 5 || difficulty.advanced !== 3)) {
+    if (
+      choiceCount === 10 &&
+      (difficulty.beginner !== 2 || difficulty.intermediate !== 5 || difficulty.advanced !== 3)
+    ) {
       fail("Ten primary MCQs require 2/5/3 difficulty distribution");
     }
   });

@@ -65,8 +65,14 @@ export function matchingScore(
   right: readonly string[],
 ): number {
   const valid = (pairs: readonly Pair[]) =>
-    exactPermutation(pairs.map((p) => p.leftKey), left) &&
-    exactPermutation(pairs.map((p) => p.rightKey), right);
+    exactPermutation(
+      pairs.map((p) => p.leftKey),
+      left,
+    ) &&
+    exactPermutation(
+      pairs.map((p) => p.rightKey),
+      right,
+    );
   if (left.length < 3 || left.length > 10 || !valid(expected)) {
     throw new Error("Invalid matching evaluator");
   }
@@ -137,7 +143,7 @@ export function expansionCourseScore(modules: readonly ExpansionModuleScore[]) {
       m.maximum < 1 ||
       m.earned < 0 ||
       m.earned > m.maximum ||
-      m.passed !== (m.earned * 100 >= m.maximum * EXPANSION_PASS_PERCENT)
+      m.passed !== m.earned * 100 >= m.maximum * EXPANSION_PASS_PERCENT
     ) {
       throw new Error("Invalid module result");
     }
@@ -145,5 +151,8 @@ export function expansionCourseScore(modules: readonly ExpansionModuleScore[]) {
   const average = modules.reduce((sum, m) => sum + m.earned / m.maximum, 0) / 6;
   // Proposed policy: every module must pass, hence exact per-module comparisons
   // imply the course average is at least 70 without floating-point pass decisions.
-  return { score: Math.floor(average * 10000 + 1e-9) / 100, passed: modules.every((m) => m.passed) };
+  return {
+    score: Math.floor(average * 10000 + 1e-9) / 100,
+    passed: modules.every((m) => m.passed),
+  };
 }

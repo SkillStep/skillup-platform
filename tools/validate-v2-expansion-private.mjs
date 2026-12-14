@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { ExpansionPrivateBankSchema } from "../packages/content-schema/dist/index.js";
 import { validatePrivateBankRoot } from "./validate-private-assessment-bank.mjs";
@@ -12,7 +20,13 @@ function readProtected(root, name) {
   const fd = openSync(join(root, name), constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const s = fstatSync(fd);
-    if (!s.isFile() || s.nlink !== 1 || s.size > MAX_BYTES || s.mode & 0o077 || s.uid !== process.getuid()) {
+    if (
+      !s.isFile() ||
+      s.nlink !== 1 ||
+      s.size > MAX_BYTES ||
+      s.mode & 0o077 ||
+      s.uid !== process.getuid()
+    ) {
       reject();
     }
     const data = readFileSync(fd);
@@ -29,7 +43,9 @@ export function validateExpansionPrivateBanks(directory) {
   const root = validatePrivateBankRoot(directory);
   const stat = lstatSync(root);
   if (stat.uid !== process.getuid()) reject();
-  const files = readdirSync(root).filter((name) => /^[a-z0-9-]+\.expansion\.json$/.test(name)).sort();
+  const files = readdirSync(root)
+    .filter((name) => /^[a-z0-9-]+\.expansion\.json$/.test(name))
+    .sort();
   if (!files.length || files.length > 60) reject();
   const bankIds = new Set();
   const itemIds = new Set();
