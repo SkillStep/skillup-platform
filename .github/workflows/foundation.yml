@@ -111,7 +111,6 @@ jobs:
           test "$APP_ENV" = test
           {
             printf 'BEGIN;\n'
-            cat tools/sql/v2-expansion-persistence-candidate.sql
             cat tools/sql/v2-expansion-persistence-smoke.sql
             printf 'ROLLBACK;\n'
           } | docker compose -f infra/compose.yaml exec -T postgres \

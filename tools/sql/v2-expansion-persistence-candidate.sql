@@ -1,5 +1,5 @@
 -- Expansion candidate: additive, separate from V1 and frozen V2 pilot.
--- Rehearse in disposable CI transaction only; NOT registered in migration journal.
+-- Additive candidate for migration 0040. No activation, grants or legacy writes.
 create table v2x_banks (
   id uuid primary key default gen_random_uuid(),
   module_version_id uuid not null references learning_module_versions(id) on delete restrict,
@@ -327,3 +327,23 @@ end;
 $$;
 create trigger v2x_attempt_guard before insert on v2x_attempts
 for each row execute function v2x_guard_attempt();
+
+create function v2x_guard_manual_review() returns trigger language plpgsql as $$
+declare expected_points integer;
+begin
+  select sum(n) into expected_points from unnest(new.criteria) n;
+  if new.points is distinct from expected_points or not exists (
+    select 1 from v2x_attempts a join v2x_runs r on r.id=a.run_id
+    join v2x_slots s on s.bank_id=a.bank_id and s.slot_id=a.slot_id
+    join v2x_reviewer_grants g on g.bank_id=a.bank_id and g.reviewer_id=new.reviewer_id
+    join v2x_releases rel on rel.bank_id=g.bank_id and rel.publisher_id=g.granted_by
+    where a.id=new.attempt_id and a.points is null and s.response_type='written'
+      and r.user_id<>new.reviewer_id and rel.withdrawn_at is null
+      and g.revoked_at is null and g.expires_at>clock_timestamp()
+      and v2_has_editorial_role(new.reviewer_id,'content_reviewer')
+  ) then raise exception 'Review unavailable' using errcode='42501'; end if;
+  return new;
+end;
+$$;
+create trigger v2x_manual_review_guard before insert on v2x_manual_reviews
+for each row execute function v2x_guard_manual_review();
