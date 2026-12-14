@@ -150,8 +150,19 @@ export default async function PathPage({ params }: PageProps) {
                   </li>
                 ))}
               </ol>
-              {process.env["APP_ENV"] === "staging" && process.env["FEATURE_V2_EXPANSION"] === "true" ? (
-                <ExpansionCoursePanel slug={skill.slug} modules={Array.from(new Map((skill.levels ?? []).map((level) => [level.moduleId, { id: level.moduleId, title: level.moduleTitle }])).values())} />
+              {process.env["APP_ENV"] === "staging" &&
+              process.env["FEATURE_V2_EXPANSION"] === "true" ? (
+                <ExpansionCoursePanel
+                  slug={skill.slug}
+                  modules={Array.from(
+                    new Map(
+                      (skill.levels ?? []).map((level) => [
+                        level.moduleId,
+                        { id: level.moduleId, title: level.moduleTitle },
+                      ]),
+                    ).values(),
+                  )}
+                />
               ) : null}
             </section>
           </MotionReveal>
