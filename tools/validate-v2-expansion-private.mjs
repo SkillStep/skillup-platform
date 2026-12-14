@@ -38,7 +38,7 @@ function readProtected(root, name) {
 }
 
 // Structural and exact duplicate gate only. Human/semantic approval is deliberately not inferred.
-export function validateExpansionPrivateBanks(directory) {
+export function loadExpansionPrivateBanks(directory) {
   if (typeof process.getuid !== "function") reject();
   const root = validatePrivateBankRoot(directory);
   const stat = lstatSync(root);
@@ -52,6 +52,7 @@ export function validateExpansionPrivateBanks(directory) {
   const versionIds = new Set();
   const prompts = new Set();
   const banks = [];
+  const drafts = [];
   for (const name of files) {
     const bytes = readProtected(root, name);
     const parsed = ExpansionPrivateBankSchema.safeParse(JSON.parse(bytes.toString("utf8")));
@@ -75,6 +76,7 @@ export function validateExpansionPrivateBanks(directory) {
         prompts.add(prompt);
       }
     }
+    drafts.push({ bank, digest: createHash("sha256").update(bytes).digest("hex") });
     banks.push({
       courseSlug: bank.courseSlug,
       moduleVersionId: bank.moduleVersionId,
@@ -85,7 +87,10 @@ export function validateExpansionPrivateBanks(directory) {
       privateFileSha256: createHash("sha256").update(bytes).digest("hex"),
     });
   }
-  return { status: "structural_drafts_only", publicationAllowed: false, banks };
+  return { summary: { status: "structural_drafts_only", publicationAllowed: false, banks }, drafts };
+}
+export function validateExpansionPrivateBanks(directory) {
+  return loadExpansionPrivateBanks(directory).summary;
 }
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   try {
