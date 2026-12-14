@@ -7,7 +7,11 @@ const reject = () => {
   throw new Error("Curriculum draft creation rejected; inspect restricted diagnostics.");
 };
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const slug = (title) =>
+  title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 
 export async function createExpansionCurriculumDrafts(client, manifestPath, pins, options) {
   if (
@@ -105,7 +109,9 @@ export async function createExpansionCurriculumDrafts(client, manifestPath, pins
             moduleId,
             pin.pathVersionId,
             addition.title,
-            "Provisional curriculum outline for " + addition.title + ". Editorial development required.",
+            "Provisional curriculum outline for " +
+              addition.title +
+              ". Editorial development required.",
           ],
         );
         const moduleVersionId = version.rows[0].id;
@@ -149,7 +155,13 @@ export async function createExpansionCurriculumDrafts(client, manifestPath, pins
           );
           objectiveIds.push(objective.rows[0].id);
         }
-        results.push({ courseSlug: course.courseSlug, key: addition.key, moduleId, moduleVersionId, objectiveIds });
+        results.push({
+          courseSlug: course.courseSlug,
+          key: addition.key,
+          moduleId,
+          moduleVersionId,
+          objectiveIds,
+        });
       }
     }
     if (results.length !== 23) reject();
