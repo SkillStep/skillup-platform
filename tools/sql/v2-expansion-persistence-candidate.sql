@@ -220,3 +220,51 @@ $$;
 -- Keep candidate private; actual restricted app/operator role grants require security review.
 revoke all on v2x_banks,v2x_slots,v2x_variants,v2x_evaluators,v2x_approvals,
   v2x_releases,v2x_grants,v2x_runs,v2x_attempts,v2x_manual_reviews from public;
+-- Explicit, separate written-review authorization. No grant is created by migration/import.
+create table v2x_reviewer_grants (
+  bank_id uuid not null references v2x_releases(bank_id) on delete restrict,
+  reviewer_id uuid not null references users(id) on delete restrict,
+  granted_by uuid not null references users(id) on delete restrict,
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  primary key (bank_id,reviewer_id),
+  check (reviewer_id<>granted_by)
+);
+create trigger v2x_approval_immutable before update or delete on v2x_approvals
+for each row execute function v2_reject_evidence_update();
+create function v2x_guard_approval() returns trigger language plpgsql as $$
+begin
+  if not v2_has_editorial_role(new.reviewer_id,'content_reviewer')
+    or not exists (select 1 from v2x_banks where id=new.bank_id
+      and state='frozen' and content_digest=new.content_digest) then
+    raise exception 'Approval unavailable' using errcode='23514';
+  end if;
+  return new;
+end;
+$$;
+create trigger v2x_approval_guard before insert on v2x_approvals
+for each row execute function v2x_guard_approval();
+create function v2x_guard_release() returns trigger language plpgsql as $$
+begin
+  if tg_op='DELETE' then raise exception 'Release immutable' using errcode='23514'; end if;
+  if tg_op='UPDATE' then
+    if old.withdrawn_at is not null or new.withdrawn_at is null
+      or (to_jsonb(new)-'withdrawn_at') is distinct from (to_jsonb(old)-'withdrawn_at') then
+      raise exception 'Release immutable' using errcode='23514';
+    end if;
+    return new;
+  end if;
+  if new.withdrawn_at is not null or not v2_has_editorial_role(new.publisher_id,'publisher')
+    or not exists(select 1 from v2x_banks b where b.id=new.bank_id and b.state='frozen'
+      and b.content_digest=new.content_digest)
+    or (select count(*) from v2x_approvals a where a.bank_id=new.bank_id
+      and a.content_digest=new.content_digest and a.reviewer_id<>new.publisher_id
+      and v2_has_editorial_role(a.reviewer_id,'content_reviewer'))<>2 then
+    raise exception 'Independent approvals required' using errcode='23514';
+  end if;
+  return new;
+end;
+$$;
+create trigger v2x_release_guard before insert or update or delete on v2x_releases
+for each row execute function v2x_guard_release();
+revoke all on v2x_reviewer_grants from public;
