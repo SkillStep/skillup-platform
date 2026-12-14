@@ -104,6 +104,22 @@ jobs:
           } | docker compose -f infra/compose.yaml exec -T postgres \
             psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
 
+      - name: Rehearse expansion schema and read-only curriculum map
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$APP_ENV" = test
+          {
+            printf 'BEGIN;\n'
+            cat tools/sql/v2-expansion-persistence-candidate.sql
+            cat tools/sql/v2-expansion-persistence-smoke.sql
+            printf 'ROLLBACK;\n'
+          } | docker compose -f infra/compose.yaml exec -T postgres \
+            psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+          docker compose -f infra/compose.yaml exec -T postgres \
+            psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            < tools/sql/v2-expansion-curriculum-map.sql > /dev/null
+
       - name: Verify registered V2 Drizzle migration in isolated synthetic database
         shell: bash
         run: |
