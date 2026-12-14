@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
 import { createExpansionCurriculumDrafts } from "../../../tools/v2-expansion-curriculum-drafts.mjs";
@@ -15,14 +17,15 @@ if (
   throw new Error("Isolated CI clone required for curriculum rehearsal.");
 }
 
-const manifestPath = fileURLToPath(
+const sourcePath = fileURLToPath(
   new URL(
     "../../../docs/product/course-expansion/V2_CURRICULUM_DRAFT_MANIFEST.json",
     import.meta.url,
   ),
 );
-const bytes = readFileSync(manifestPath);
-const manifest = JSON.parse(bytes.toString("utf8"));
+const manifest = JSON.parse(readFileSync(sourcePath, "utf8"));
+const root = mkdtempSync(join(tmpdir(), "skillup-curriculum-ci-"));
+const manifestPath = join(root, "curriculum.json");
 const pool = new Pool({ connectionString: url.toString(), max: 1 });
 const client = await pool.connect();
 const countsSql = `select
@@ -39,6 +42,7 @@ const countsSql = `select
 
 try {
   const pins = [];
+  let syntheticCourses = 0;
   for (const course of manifest.courses) {
     const result = await client.query(
       `select p.id as path_id,pv.id as version_id
@@ -49,6 +53,50 @@ try {
        and pv.published_at<=now()`,
       [course.courseSlug, course.pathSlug],
     );
+    // The CI seed contains five courses, not the ten-course deployment catalogue.
+    // For absent courses only, create disposable fixture identities. Never reuse
+    // these IDs or the rewritten manifest outside this CI clone.
+    if (result.rowCount === 0) {
+      course.courseSlug = `ci-expansion-${course.courseSlug}`;
+      course.pathSlug = `ci-expansion-${course.pathSlug}`;
+      const skill = await client.query(
+        "insert into skills(slug,status) values($1,'published') returning id",
+        [course.courseSlug],
+      );
+      const fixturePath = await client.query(
+        "insert into learning_paths(skill_id,slug,status) values($1,$2,'published') returning id",
+        [skill.rows[0].id, course.pathSlug],
+      );
+      const pathId = fixturePath.rows[0].id;
+      const version = await client.query(
+        `insert into learning_path_versions(learning_path_id,version,locale,title,summary,
+         estimated_minutes,status,reviewed_at,published_at)
+         values($1,1,'en','Synthetic CI path','Synthetic CI fixture for curriculum expansion only.',
+         30,'published',now(),now()) returning id`,
+        [pathId],
+      );
+      const pathVersionId = version.rows[0].id;
+      const moduleIds = [];
+      for (let i = 0; i < course.expectedExistingModuleIds.length; i++) {
+        const module = await client.query(
+          "insert into learning_modules(learning_path_id,slug,sort_order) values($1,$2,$3) returning id",
+          [pathId, `fixture-module-${i}`, i],
+        );
+        const id = module.rows[0].id;
+        await client.query(
+          `insert into learning_module_versions(module_id,learning_path_version_id,version,locale,
+           title,summary,state,index_policy,reviewed_at,published_at)
+           values($1,$2,1,'en',$3,'Synthetic baseline module used only for isolated CI.',
+           'published','noindex',now(),now())`,
+          [id, pathVersionId, `Fixture module ${i}`],
+        );
+        moduleIds.push(id);
+      }
+      course.expectedExistingModuleIds = moduleIds;
+      pins.push({ courseSlug: course.courseSlug, pathId, pathVersionId });
+      syntheticCourses++;
+      continue;
+    }
     assert.equal(result.rowCount, 1, `Expected one published path for ${course.courseSlug}`);
     const row = result.rows[0];
     const current = await client.query(
@@ -71,6 +119,9 @@ try {
     });
   }
   assert.equal(pins.length, 10);
+  assert.equal(syntheticCourses, 5, "Update this fixture if the CI catalogue changes.");
+  const bytes = Buffer.from(JSON.stringify(manifest));
+  writeFileSync(manifestPath, bytes, { mode: 0o600 });
   const settings = {
     environment: "test",
     expectedDatabase: "skillup_v2_ci",
@@ -128,4 +179,5 @@ try {
 } finally {
   client.release();
   await pool.end();
+  rmSync(root, { recursive: true, force: true });
 }
