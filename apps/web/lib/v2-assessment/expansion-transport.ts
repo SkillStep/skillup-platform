@@ -5,7 +5,13 @@ type Definition =
   | { type: "matching"; prompt: string; left: Option[]; right: Option[] }
   | { type: "numeric"; prompt: string; unit: string }
   | { type: "written"; prompt: string; maxLength: number };
-type Score = { earned: number; maximum: number; complete: boolean; scoreOutOf100: number; passed: boolean | null };
+type Score = {
+  earned: number;
+  maximum: number;
+  complete: boolean;
+  scoreOutOf100: number;
+  passed: boolean | null;
+};
 type State = "active" | "locked" | "passed" | "superseded";
 export type ExpansionRun = {
   runId: string;
@@ -21,7 +27,12 @@ export type ExpansionRun = {
   } | null;
 };
 export type CourseProjection = {
-  modules: { moduleId: string; state: State | "not_started"; score: Score | null; unlockAt: string | null }[];
+  modules: {
+    moduleId: string;
+    state: State | "not_started";
+    score: Score | null;
+    unlockAt: string | null;
+  }[];
   courseResult: { score: number | null; passed: boolean | null };
 };
 export type ExpansionAnswer =
@@ -32,7 +43,9 @@ export type ExpansionAnswer =
   | { type: "written"; value: string };
 
 type Data = Record<string, unknown>;
-const fail = (): never => { throw new Error("Invalid assessment response."); };
+const fail = (): never => {
+  throw new Error("Invalid assessment response.");
+};
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function data(raw: unknown): Data {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fail();
@@ -70,11 +83,21 @@ function definition(raw: unknown): Definition {
   const prompt = text(value["prompt"]);
   switch (value["type"]) {
     case "choice":
-      return { type: "choice", prompt, options: options(value["options"]), selectionLimit: num(value["selectionLimit"], 1, 4) };
+      return {
+        type: "choice",
+        prompt,
+        options: options(value["options"]),
+        selectionLimit: num(value["selectionLimit"], 1, 4),
+      };
     case "ordering":
       return { type: "ordering", prompt, options: options(value["options"]) };
     case "matching":
-      return { type: "matching", prompt, left: options(value["left"]), right: options(value["right"]) };
+      return {
+        type: "matching",
+        prompt,
+        left: options(value["left"]),
+        right: options(value["right"]),
+      };
     case "numeric":
       return { type: "numeric", prompt, unit: text(value["unit"], 32) };
     case "written":
@@ -106,13 +129,15 @@ export function parseExpansionRun(raw: unknown): ExpansionRun {
     state: runState,
     unlockAt: timestamp(v["unlockAt"]),
     score: score(v["score"]),
-    next: next ? {
-      slotId: text(next["slotId"], 128),
-      variantId: text(next["variantId"], 128),
-      definition: definition(next["definition"]),
-      attemptsRemaining: num(next["attemptsRemaining"], 1, 2),
-      hint: next["hint"] === null ? null : text(next["hint"], 1000),
-    } : null,
+    next: next
+      ? {
+          slotId: text(next["slotId"], 128),
+          variantId: text(next["variantId"], 128),
+          definition: definition(next["definition"]),
+          attemptsRemaining: num(next["attemptsRemaining"], 1, 2),
+          hint: next["hint"] === null ? null : text(next["hint"], 1000),
+        }
+      : null,
   };
 }
 export function parseCourseProjection(raw: unknown): CourseProjection {
@@ -120,12 +145,23 @@ export function parseCourseProjection(raw: unknown): CourseProjection {
   if (!Array.isArray(v["modules"]) || v["modules"].length > 6) return fail();
   const modules = v["modules"].map((entry) => {
     const m = data(entry);
-    const moduleState = m["state"] === "not_started" ? "not_started" as const : state(m["state"]);
-    return { moduleId: id(m["moduleId"]), state: moduleState, score: m["score"] === null ? null : score(m["score"]), unlockAt: timestamp(m["unlockAt"]) };
+    const moduleState = m["state"] === "not_started" ? ("not_started" as const) : state(m["state"]);
+    return {
+      moduleId: id(m["moduleId"]),
+      state: moduleState,
+      score: m["score"] === null ? null : score(m["score"]),
+      unlockAt: timestamp(m["unlockAt"]),
+    };
   });
   if (new Set(modules.map((m) => m.moduleId)).size !== modules.length) return fail();
   const result = data(v["courseResult"]);
-  return { modules, courseResult: { score: result["score"] === null ? null : num(result["score"], 0, 100), passed: result["passed"] === null ? null : flag(result["passed"]) } };
+  return {
+    modules,
+    courseResult: {
+      score: result["score"] === null ? null : num(result["score"], 0, 100),
+      passed: result["passed"] === null ? null : flag(result["passed"]),
+    },
+  };
 }
 export function createExpansionTransport(fetcher: typeof fetch = fetch) {
   const base = "/api/v1/assessments/expansion";
@@ -135,7 +171,9 @@ export function createExpansionTransport(fetcher: typeof fetch = fetch) {
       credentials: "same-origin",
       cache: "no-store",
       redirect: "error",
-      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      ...(body === undefined
+        ? {}
+        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     });
     if (!response.ok) throw new Error("Assessment request unavailable.");
     return response.json() as Promise<unknown>;
@@ -154,7 +192,10 @@ export function createExpansionTransport(fetcher: typeof fetch = fetch) {
       return parseExpansionRun(await request(`/modules/${id(moduleId)}/runs`, { locale: "en" }));
     },
     read,
-    async submit(runId: string, payload: { slotId: string; variantId: string; requestKey: string; response: ExpansionAnswer }) {
+    async submit(
+      runId: string,
+      payload: { slotId: string; variantId: string; requestKey: string; response: ExpansionAnswer },
+    ) {
       await request(`/runs/${id(runId)}/submissions`, payload);
       return read(runId);
     },
