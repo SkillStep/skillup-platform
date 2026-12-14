@@ -87,7 +87,10 @@ export function loadExpansionPrivateBanks(directory) {
       privateFileSha256: createHash("sha256").update(bytes).digest("hex"),
     });
   }
-  return { summary: { status: "structural_drafts_only", publicationAllowed: false, banks }, drafts };
+  return {
+    summary: { status: "structural_drafts_only", publicationAllowed: false, banks },
+    drafts,
+  };
 }
 export function validateExpansionPrivateBanks(directory) {
   return loadExpansionPrivateBanks(directory).summary;

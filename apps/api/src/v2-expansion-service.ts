@@ -20,7 +20,10 @@ import { requireAuthenticatedLearner, requireTrustedRequestOrigin } from "./requ
 const uuid = z.string().uuid();
 const key = z.string().min(1).max(128);
 const keys = z.array(key).min(1).max(10);
-const pairs = z.array(z.object({ leftKey: key, rightKey: key }).strict()).min(3).max(10);
+const pairs = z
+  .array(z.object({ leftKey: key, rightKey: key }).strict())
+  .min(3)
+  .max(10);
 const decimal = z.string().regex(/^-?\d{1,12}(?:\.\d{1,6})?$/);
 const response = z.discriminatedUnion("type", [
   z.object({ type: z.literal("choice"), selected: keys.max(4) }).strict(),
@@ -29,9 +32,7 @@ const response = z.discriminatedUnion("type", [
   z.object({ type: z.literal("numeric"), value: decimal, unit: z.string().max(32) }).strict(),
   z.object({ type: z.literal("written"), value: z.string().trim().min(1).max(10000) }).strict(),
 ]);
-const submission = z
-  .object({ slotId: key, variantId: key, requestKey: uuid, response })
-  .strict();
+const submission = z.object({ slotId: key, variantId: key, requestKey: uuid, response }).strict();
 const rubric = z
   .object({
     accuracy: z.number().int().min(0).max(5),
@@ -43,7 +44,10 @@ const rubric = z
   .strict();
 
 class ExpansionError extends Error {
-  constructor(readonly statusCode: number, message: string) {
+  constructor(
+    readonly statusCode: number,
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -74,8 +78,14 @@ export function evaluateExpansionItem(
       );
     }
     if (item.type === "ordering" && answer.type === "ordering") {
-      const config = z.object({ type: z.literal("ordering"), correctOrder: keys.min(3) }).parse(rule);
-      return orderingScore(answer.ordered, config.correctOrder, item.options.map((o) => o.id));
+      const config = z
+        .object({ type: z.literal("ordering"), correctOrder: keys.min(3) })
+        .parse(rule);
+      return orderingScore(
+        answer.ordered,
+        config.correctOrder,
+        item.options.map((o) => o.id),
+      );
     }
     if (item.type === "matching" && answer.type === "matching") {
       const config = z.object({ type: z.literal("matching"), correctPairs: pairs }).parse(rule);
@@ -143,8 +153,7 @@ async function withTransaction<T>(pool: Pool, task: (client: PoolClient) => Prom
   } catch (error) {
     await client.query("rollback").catch(() => undefined);
     if (error instanceof ExpansionError) throw error;
-    const code =
-      typeof error === "object" && error !== null && "code" in error ? error.code : null;
+    const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
     if (["23505", "23514", "40001", "55000"].includes(String(code))) throw conflict();
     if (code === "42501") throw unavailable();
     throw new ExpansionError(503, "Assessment temporarily unavailable.");
@@ -216,9 +225,7 @@ async function getVariant(client: PoolClient, run: Run, slot: SlotRow, used: num
 function score(rows: readonly SlotRow[]) {
   return expansionModuleScore(
     rows.map((s) => ({ slotId: s.slot_id, maxPoints: s.max_points })),
-    rows
-      .filter((s) => s.attempts > 0)
-      .map((s) => ({ slotId: s.slot_id, points: s.points })),
+    rows.filter((s) => s.attempts > 0).map((s) => ({ slotId: s.slot_id, points: s.points })),
   );
 }
 
@@ -369,7 +376,11 @@ export function createExpansionService(pool: Pool, enabled = false) {
         const outcome =
           points === null
             ? { state: "pending" as const, attemptsUsed: 1 }
-            : objectiveOutcome(selected.attempts as 0 | 1, points === selected.max_points, serverNow);
+            : objectiveOutcome(
+                selected.attempts as 0 | 1,
+                points === selected.max_points,
+                serverNow,
+              );
         const receipt = { slotId: selected.slot_id, points, ...outcome };
         await client.query(
           `insert into v2x_attempts(run_id,bank_id,slot_id,variant_id,attempt_no,
@@ -389,10 +400,10 @@ export function createExpansionService(pool: Pool, enabled = false) {
           ],
         );
         if (outcome.state === "locked") {
-          await client.query(
-            "update v2x_runs set state='locked',unlock_at=$2 where id=$1",
-            [run.id, outcome.unlockAt],
-          );
+          await client.query("update v2x_runs set state='locked',unlock_at=$2 where id=$1", [
+            run.id,
+            outcome.unlockAt,
+          ]);
         } else {
           await finalize(client, run);
         }
@@ -423,13 +434,18 @@ export function createExpansionService(pool: Pool, enabled = false) {
         await client.query(
           `insert into v2x_manual_reviews(attempt_id,reviewer_id,criteria,points)
              values($1,$2,$3::integer[],$4)`,
-          [id, reviewer, [
+          [
+            id,
+            reviewer,
+            [
               criteria.data.accuracy,
               criteria.data.reasoning,
               criteria.data.completeness,
               criteria.data.practical_relevance,
               criteria.data.clarity,
-            ], points],
+            ],
+            points,
+          ],
         );
         // A historical review can never revive a locked or superseded run.
         await finalize(client, run);
@@ -459,7 +475,10 @@ export function registerExpansionRoutes(
     if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
     const { moduleId } = z.object({ moduleId: uuid }).parse(request.params);
-    const { locale } = z.object({ locale: z.enum(["en", "ur"]) }).strict().parse(request.body);
+    const { locale } = z
+      .object({ locale: z.enum(["en", "ur"]) })
+      .strict()
+      .parse(request.body);
     return options.service.start(learner.id, moduleId, locale);
   });
   app.get("/v1/assessments/expansion/runs/:runId", async (request, reply) => {
@@ -480,7 +499,11 @@ export function registerExpansionRoutes(
     reply.header("cache-control", "private, no-store");
     requireTrustedRequestOrigin(request, options.config);
     if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
-    const reviewer = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const reviewer = await requireAuthenticatedLearner(
+      request,
+      options.config,
+      options.authService,
+    );
     const { attemptId } = z.object({ attemptId: uuid }).parse(request.params);
     return options.service.settleWritten(reviewer.id, attemptId, request.body);
   });
