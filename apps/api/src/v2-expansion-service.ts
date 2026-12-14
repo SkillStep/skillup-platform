@@ -307,9 +307,7 @@ export function createExpansionService(pool: Pool, enabled = false) {
         const modules = [];
         const completed = [];
         for (const row of rows.rows) {
-          const run = row.run_id
-            ? await getRun(client, actor, row.run_id)
-            : null;
+          const run = row.run_id ? await getRun(client, actor, row.run_id) : null;
           const result = run ? score(await slots(client, run)) : null;
           if (result?.complete) completed.push(result);
           modules.push({
@@ -319,9 +317,10 @@ export function createExpansionService(pool: Pool, enabled = false) {
             unlockAt: run?.unlock_at?.toISOString() ?? null,
           });
         }
-        const courseResult = modules.length === 6 && completed.length === 6
-          ? expansionCourseScore(completed)
-          : { score: null, passed: null };
+        const courseResult =
+          modules.length === 6 && completed.length === 6
+            ? expansionCourseScore(completed)
+            : { score: null, passed: null };
         return { modules, courseResult };
       });
     },
@@ -517,7 +516,9 @@ export function registerExpansionRoutes(
   app.get("/v1/assessments/expansion/courses/:slug", async (request, reply) => {
     reply.header("cache-control", "private, no-store");
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
-    const { slug } = z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) }).parse(request.params);
+    const { slug } = z
+      .object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) })
+      .parse(request.params);
     const { locale } = z.object({ locale: z.enum(["en", "ur"]) }).parse(request.query);
     return options.service.course(learner.id, slug, locale);
   });
