@@ -24,12 +24,17 @@ export function ExpansionCoursePanel({ slug, modules }: { slug: string; modules:
   const guard = useRef(false);
   useEffect(() => {
     let alive = true;
-    void transport.course(slug).then((value) => {
-      if (alive) setProjection(value);
-    }).catch(() => {
-      if (alive) setProjection(null);
-    });
-    return () => { alive = false; };
+    void transport
+      .course(slug)
+      .then((value) => {
+        if (alive) setProjection(value);
+      })
+      .catch(() => {
+        if (alive) setProjection(null);
+      });
+    return () => {
+      alive = false;
+    };
   }, [slug]);
   useEffect(() => {
     if (run?.state !== "locked") return;
@@ -75,7 +80,12 @@ export function ExpansionCoursePanel({ slug, modules }: { slug: string; modules:
     const next = run.next;
     if (!pending.current && !answer) return;
     if (!pending.current && answer) {
-      pending.current = { slotId: next.slotId, variantId: next.variantId, requestKey: crypto.randomUUID(), response: answer };
+      pending.current = {
+        slotId: next.slotId,
+        variantId: next.variantId,
+        requestKey: crypto.randomUUID(),
+        response: answer,
+      };
     }
     const request = pending.current;
     if (!request) return;
@@ -91,23 +101,33 @@ export function ExpansionCoursePanel({ slug, modules }: { slug: string; modules:
   const current = run?.next;
   const item = current?.definition;
   const disabled = busy || pending.current !== null;
-  const seconds = run?.unlockAt ? Math.max(0, Math.ceil((Date.parse(run.unlockAt) - now) / 1000)) : 0;
-  const ready = item && answer && item.type === answer.type && (
-    answer.type === "choice" ? answer.selected.length > 0 :
-    answer.type === "ordering" ? item.type === "ordering" && answer.ordered.length === item.options.length :
-    answer.type === "matching" ? item.type === "matching" && answer.matches.length === item.left.length :
-    answer.value.trim().length > 0
-  );
+  const seconds = run?.unlockAt
+    ? Math.max(0, Math.ceil((Date.parse(run.unlockAt) - now) / 1000))
+    : 0;
+  const ready =
+    item &&
+    answer &&
+    item.type === answer.type &&
+    (answer.type === "choice"
+      ? answer.selected.length > 0
+      : answer.type === "ordering"
+        ? item.type === "ordering" && answer.ordered.length === item.options.length
+        : answer.type === "matching"
+          ? item.type === "matching" && answer.matches.length === item.left.length
+          : answer.value.trim().length > 0);
   return (
     <section aria-label="Professional module assessments">
       <h2>Module assessments</h2>
       <p>Pass each reviewed assessment at 70/100. Written responses require manual review.</p>
-      {projection.courseResult.score !== null ? <p>Course score: {projection.courseResult.score}/100</p> : null}
+      {projection.courseResult.score !== null ? (
+        <p>Course score: {projection.courseResult.score}/100</p>
+      ) : null}
       <ul>
         {projection.modules.map((entry) => (
           <li key={entry.moduleId}>
             <button type="button" disabled={disabled} onClick={() => void start(entry.moduleId)}>
-              {modules.find((m) => m.id === entry.moduleId)?.title ?? "Reviewed module"} — {entry.state.replaceAll("_", " ")}
+              {modules.find((m) => m.id === entry.moduleId)?.title ?? "Reviewed module"} —{" "}
+              {entry.state.replaceAll("_", " ")}
               {entry.score ? ` · ${entry.score.scoreOutOf100}/100` : ""}
             </button>
           </li>
@@ -118,29 +138,63 @@ export function ExpansionCoursePanel({ slug, modules }: { slug: string; modules:
           <p role="status">Module score: {run.score.scoreOutOf100}/100</p>
           {run.state === "locked" ? (
             <div>
-              <p>Daily retry limit reached. Retry after {run.unlockAt ? new Date(run.unlockAt).toLocaleString("en-PK", { timeZone: "Asia/Karachi" }) : "the server unlock time"} PKT.</p>
-              <p>{Math.floor(seconds / 3600)}h {Math.floor((seconds % 3600) / 60)}m {seconds % 60}s remaining</p>
-              <button type="button" disabled={busy || seconds > 0} onClick={() => void start(moduleId)}>Start next attempt</button>
+              <p>
+                Daily retry limit reached. Retry after{" "}
+                {run.unlockAt
+                  ? new Date(run.unlockAt).toLocaleString("en-PK", { timeZone: "Asia/Karachi" })
+                  : "the server unlock time"}{" "}
+                PKT.
+              </p>
+              <p>
+                {Math.floor(seconds / 3600)}h {Math.floor((seconds % 3600) / 60)}m {seconds % 60}s
+                remaining
+              </p>
+              <button
+                type="button"
+                disabled={busy || seconds > 0}
+                onClick={() => void start(moduleId)}
+              >
+                Start next attempt
+              </button>
             </div>
           ) : null}
           {run.state === "passed" ? <p>Module passed.</p> : null}
-          {run.state === "active" && !current ? <p>Written submissions await review. Refresh to check your result.</p> : null}
+          {run.state === "active" && !current ? (
+            <p>Written submissions await review. Refresh to check your result.</p>
+          ) : null}
           {current && item ? (
             <fieldset disabled={disabled}>
               <legend>{item.prompt}</legend>
               <p>{current.attemptsRemaining} attempt(s) remaining</p>
               {current.hint ? <p>Hint: {current.hint}</p> : null}
-              {item.type === "choice" ? item.options.map((option) => {
-                const selected = answer?.type === "choice" ? answer.selected : [];
-                return (
-                  <label key={option.id} style={{ display: "block", marginBlock: 8 }}>
-                    <input type={item.selectionLimit === 1 ? "radio" : "checkbox"} name={current.variantId}
-                      checked={selected.includes(option.id)}
-                      onChange={() => setAnswer({ type: "choice", selected: item.selectionLimit === 1 ? [option.id] : selected.includes(option.id) ? selected.filter((id) => id !== option.id) : selected.length < item.selectionLimit ? [...selected, option.id] : selected })}
-                    /> {option.label}
-                  </label>
-                );
-              }) : null}
+              {item.type === "choice"
+                ? item.options.map((option) => {
+                    const selected = answer?.type === "choice" ? answer.selected : [];
+                    return (
+                      <label key={option.id} style={{ display: "block", marginBlock: 8 }}>
+                        <input
+                          type={item.selectionLimit === 1 ? "radio" : "checkbox"}
+                          name={current.variantId}
+                          checked={selected.includes(option.id)}
+                          onChange={() =>
+                            setAnswer({
+                              type: "choice",
+                              selected:
+                                item.selectionLimit === 1
+                                  ? [option.id]
+                                  : selected.includes(option.id)
+                                    ? selected.filter((id) => id !== option.id)
+                                    : selected.length < item.selectionLimit
+                                      ? [...selected, option.id]
+                                      : selected,
+                            })
+                          }
+                        />{" "}
+                        {option.label}
+                      </label>
+                    );
+                  })
+                : null}
               {item.type === "ordering" ? (
                 <div>
                   <p>Choose items in the correct order.</p>
