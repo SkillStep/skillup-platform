@@ -42,8 +42,10 @@ try {
   const journal = JSON.parse(
     await readFile(new URL("../../drizzle/meta/_journal.json", import.meta.url), "utf8"),
   );
-  if (journal.entries.at(-1)?.tag !== "0040_v2_expansion" ||
-    !journal.entries.some((entry: { tag: string }) => entry.tag === "0039_v2_assessment_pilot")) {
+  if (
+    journal.entries.at(-1)?.tag !== "0040_v2_expansion" ||
+    !journal.entries.some((entry: { tag: string }) => entry.tag === "0039_v2_assessment_pilot")
+  ) {
     throw new Error("V2 migration is not registered");
   }
   const candidateFiles = [

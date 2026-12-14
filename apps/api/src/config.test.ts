@@ -285,3 +285,22 @@ describe("V2 staging pilot flags", () => {
     expect(config.FEATURE_V2_PILOT_ADMIN).toBe(true);
   });
 });
+
+describe("V2 expansion activation", () => {
+  it("defaults off and accepts explicit staging activation only", () => {
+    expect(readApiConfig(requiredEnvironment).FEATURE_V2_EXPANSION).toBe(false);
+    const config = readApiConfig({
+      ...requiredEnvironment,
+      APP_ENV: "staging",
+      FEATURE_V2_EXPANSION: "true",
+    });
+    expect(config.FEATURE_V2_EXPANSION).toBe(true);
+    expect(() =>
+      readApiConfig({
+        ...requiredEnvironment,
+        APP_ENV: "production",
+        FEATURE_V2_EXPANSION: "true",
+      }),
+    ).toThrow("V2 assessment activation is restricted to staging and test.");
+  });
+});
