@@ -200,32 +200,97 @@ export function ExpansionCoursePanel({ slug, modules }: { slug: string; modules:
                   <p>Choose items in the correct order.</p>
                   {item.options.map((option) => {
                     const ordered = answer?.type === "ordering" ? answer.ordered : [];
-                    return <button key={option.id} type="button" disabled={ordered.includes(option.id)} onClick={() => setAnswer({ type: "ordering", ordered: [...ordered, option.id] })}>{option.label}{ordered.includes(option.id) ? ` (${ordered.indexOf(option.id) + 1})` : ""}</button>;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        disabled={ordered.includes(option.id)}
+                        onClick={() =>
+                          setAnswer({ type: "ordering", ordered: [...ordered, option.id] })
+                        }
+                      >
+                        {option.label}
+                        {ordered.includes(option.id) ? ` (${ordered.indexOf(option.id) + 1})` : ""}
+                      </button>
+                    );
                   })}
-                  <button type="button" onClick={() => setAnswer({ type: "ordering", ordered: [] })}>Reset order</button>
+                  <button
+                    type="button"
+                    onClick={() => setAnswer({ type: "ordering", ordered: [] })}
+                  >
+                    Reset order
+                  </button>
                 </div>
               ) : null}
-              {item.type === "matching" ? item.left.map((left) => {
-                const matches = answer?.type === "matching" ? answer.matches : [];
-                return (
-                  <label key={left.id} style={{ display: "block", marginBlock: 8 }}>
-                    {left.label}{" "}
-                    <select value={matches.find((m) => m.leftKey === left.id)?.rightKey ?? ""} onChange={(event) => {
-                      const rightKey = event.target.value;
-                      setAnswer({ type: "matching", matches: [...matches.filter((m) => m.leftKey !== left.id && m.rightKey !== rightKey), ...(rightKey ? [{ leftKey: left.id, rightKey }] : [])] });
-                    }}>
-                      <option value="">Choose a match</option>
-                      {item.right.map((right) => <option key={right.id} value={right.id}>{right.label}</option>)}
-                    </select>
-                  </label>
-                );
-              }) : null}
-              {item.type === "numeric" ? <label>Answer ({item.unit}) <input inputMode="decimal" value={answer?.type === "numeric" ? answer.value : ""} onChange={(e) => setAnswer({ type: "numeric", value: e.target.value, unit: item.unit })} /></label> : null}
-              {item.type === "written" ? <label>Written response<textarea rows={6} maxLength={item.maxLength} value={answer?.type === "written" ? answer.value : ""} onChange={(e) => setAnswer({ type: "written", value: e.target.value })} /></label> : null}
+              {item.type === "matching"
+                ? item.left.map((left) => {
+                    const matches = answer?.type === "matching" ? answer.matches : [];
+                    return (
+                      <label key={left.id} style={{ display: "block", marginBlock: 8 }}>
+                        {left.label}{" "}
+                        <select
+                          value={matches.find((m) => m.leftKey === left.id)?.rightKey ?? ""}
+                          onChange={(event) => {
+                            const rightKey = event.target.value;
+                            setAnswer({
+                              type: "matching",
+                              matches: [
+                                ...matches.filter(
+                                  (m) => m.leftKey !== left.id && m.rightKey !== rightKey,
+                                ),
+                                ...(rightKey ? [{ leftKey: left.id, rightKey }] : []),
+                              ],
+                            });
+                          }}
+                        >
+                          <option value="">Choose a match</option>
+                          {item.right.map((right) => (
+                            <option key={right.id} value={right.id}>
+                              {right.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })
+                : null}
+              {item.type === "numeric" ? (
+                <label>
+                  Answer ({item.unit}){" "}
+                  <input
+                    inputMode="decimal"
+                    value={answer?.type === "numeric" ? answer.value : ""}
+                    onChange={(e) =>
+                      setAnswer({ type: "numeric", value: e.target.value, unit: item.unit })
+                    }
+                  />
+                </label>
+              ) : null}
+              {item.type === "written" ? (
+                <label>
+                  Written response
+                  <textarea
+                    rows={6}
+                    maxLength={item.maxLength}
+                    value={answer?.type === "written" ? answer.value : ""}
+                    onChange={(e) => setAnswer({ type: "written", value: e.target.value })}
+                  />
+                </label>
+              ) : null}
             </fieldset>
           ) : null}
-          {current ? <button type="button" disabled={busy || (!pending.current && !ready)} onClick={() => void submit()}>{pending.current ? "Retry same response" : "Submit response"}</button> : null}
-          <button type="button" disabled={disabled} onClick={() => void refresh()}>Refresh progress</button>
+          {current ? (
+            <button
+              type="button"
+              disabled={busy || (!pending.current && !ready)}
+              onClick={() => void submit()}
+            >
+              {pending.current ? "Retry same response" : "Submit response"}
+            </button>
+          ) : null}
+          <button type="button" disabled={disabled} onClick={() => void refresh()}>
+            Refresh progress
+          </button>
         </div>
       ) : null}
       <p role="status">{message}</p>
