@@ -1,0 +1,62 @@
+import type { Pool } from "pg";
+import { describe, expect, it } from "vitest";
+
+import { createExpansionService, evaluateExpansionItem } from "./v2-expansion-service.js";
+
+const common = {
+  id: "synthetic",
+  versionId: "synthetic-v",
+  objectiveIds: ["synthetic-objective"],
+  difficulty: "intermediate",
+  prompt: "Synthetic test scenario for assessment engine.",
+  sourceReference: "Synthetic fixture",
+};
+const options = ["a", "b", "c", "d"].map((id) => ({ id, label: "Synthetic option " + id }));
+
+describe("isolated expansion API evaluator", () => {
+  it("scores choice and rejects forged responses", () => {
+    const item = {
+      ...common,
+      type: "choice",
+      points: 10,
+      options,
+      category: "multi_select",
+      selectionLimit: 2,
+    };
+    const rule = { evaluation: { type: "choice", correctOptionKeys: ["a", "b"] } };
+    expect(evaluateExpansionItem(item, rule, { type: "choice", selected: ["b", "a"] })).toBe(10);
+    expect(evaluateExpansionItem(item, rule, { type: "choice", selected: ["a"] })).toBe(0);
+    expect(() => evaluateExpansionItem(item, rule, { type: "choice", selected: ["x"] })).toThrow();
+  });
+  it("scores ordering and matching without exposing their keys", () => {
+    const item = { ...common, type: "ordering", points: 10, options };
+    const rule = { evaluation: { type: "ordering", correctOrder: ["a", "b", "c", "d"] } };
+    expect(
+      evaluateExpansionItem(item, rule, { type: "ordering", ordered: ["a", "b", "c", "d"] }),
+    ).toBe(10);
+    expect(
+      evaluateExpansionItem(item, rule, { type: "ordering", ordered: ["b", "a", "c", "d"] }),
+    ).toBe(0);
+    const matches = options.map((o) => ({ leftKey: o.id, rightKey: o.id }));
+    expect(
+      evaluateExpansionItem(
+        { ...common, type: "matching", points: 10, left: options, right: options },
+        { evaluation: { type: "matching", correctPairs: matches } },
+        { type: "matching", matches: [...matches].reverse() },
+      ),
+    ).toBe(10);
+  });
+  it("keeps written pending and denies default-off service before any database access", async () => {
+    expect(
+      evaluateExpansionItem(
+        { ...common, type: "written", points: 25, rubricVersionId: "rubric", maxLength: 500 },
+        { evaluation: {} },
+        { type: "written", value: "Synthetic response" },
+      ),
+    ).toBeNull();
+    const service = createExpansionService({} as Pool);
+    await expect(service.start("not-used", "not-used", "en")).rejects.toMatchObject({
+      statusCode: 404,
+    });
+  });
+});

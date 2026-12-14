@@ -28,6 +28,7 @@ create table v2x_variants (
   response_type text not null,
   max_points integer not null,
   public_payload jsonb not null check (jsonb_typeof(public_payload)='object'
+    and public_payload ?& array['type','points','versionId']
     and public_payload->>'type'=response_type
     and (public_payload->>'points')::integer=max_points
     and public_payload->>'versionId'=variant_id
@@ -268,3 +269,61 @@ $$;
 create trigger v2x_release_guard before insert or update or delete on v2x_releases
 for each row execute function v2x_guard_release();
 revoke all on v2x_reviewer_grants from public;
+
+create function v2x_guard_run() returns trigger language plpgsql as $$
+begin
+  if tg_op='INSERT' then
+    if new.state<>'active' or not v2x_has_access(new.user_id,new.bank_id)
+      or not exists(select 1 from v2x_banks b join learning_module_versions mv
+        on mv.id=b.module_version_id where b.id=new.bank_id and mv.module_id=new.module_id)
+      or new.run_no<>(select coalesce(max(run_no),0)+1 from v2x_runs
+        where user_id=new.user_id and module_id=new.module_id) then
+      raise exception 'Run unavailable' using errcode='42501';
+    end if;
+    return new;
+  end if;
+  if tg_op='DELETE' then raise exception 'Run history immutable' using errcode='23514'; end if;
+  if (to_jsonb(new)-'state'-'unlock_at') is distinct from (to_jsonb(old)-'state'-'unlock_at')
+    or not ((old.state='active' and new.state in ('locked','passed'))
+      or (old.state='locked' and new.state='superseded' and old.unlock_at<=clock_timestamp()
+        and new.unlock_at=old.unlock_at)) then
+    raise exception 'Invalid run transition' using errcode='23514';
+  end if;
+  return new;
+end;
+$$;
+create trigger v2x_run_guard before insert or update or delete on v2x_runs
+for each row execute function v2x_guard_run();
+
+create function v2x_guard_attempt() returns trigger language plpgsql as $$
+declare run_row v2x_runs%rowtype; slot_row v2x_slots%rowtype;
+  attempt_count integer; variant_count integer; selected_variant text;
+begin
+  select * into run_row from v2x_runs where id=new.run_id and bank_id=new.bank_id for update;
+  if not found or run_row.state<>'active' or not v2x_has_access(run_row.user_id,run_row.bank_id) then
+    raise exception 'Run unavailable' using errcode='42501';
+  end if;
+  select * into slot_row from v2x_slots where bank_id=new.bank_id and slot_id=new.slot_id;
+  if not found then raise exception 'Slot unavailable' using errcode='42501'; end if;
+  select count(*) into attempt_count from v2x_attempts
+    where run_id=new.run_id and slot_id=new.slot_id;
+  select count(*) into variant_count from v2x_variants where bank_id=new.bank_id and slot_id=new.slot_id;
+  if variant_count=0 then raise exception 'Variant unavailable' using errcode='23514'; end if;
+  select variant_id into selected_variant from v2x_variants where bank_id=new.bank_id
+    and slot_id=new.slot_id and variant_no=mod(run_row.run_no-1+attempt_count,variant_count);
+  if new.variant_id is distinct from selected_variant or new.attempt_no<>attempt_count+1
+    or attempt_count>=2 or (slot_row.response_type='written' and (attempt_count<>0 or new.points is not null))
+    or (slot_row.response_type<>'written' and (new.points is null or new.points not in (0,slot_row.max_points)))
+    or exists(select 1 from v2x_attempts a join v2x_slots s
+      on s.bank_id=a.bank_id and s.slot_id=a.slot_id where a.run_id=new.run_id
+      and ((a.slot_id=new.slot_id and a.points=s.max_points) or (a.attempt_no=2 and a.points=0)))
+    or exists(select 1 from v2x_slots s where s.bank_id=new.bank_id and s.ordinal<slot_row.ordinal
+      and not exists(select 1 from v2x_attempts a where a.run_id=new.run_id and a.slot_id=s.slot_id
+        and (s.response_type='written' or a.points=s.max_points))) then
+    raise exception 'Invalid attempt transition' using errcode='23514';
+  end if;
+  return new;
+end;
+$$;
+create trigger v2x_attempt_guard before insert on v2x_attempts
+for each row execute function v2x_guard_attempt();

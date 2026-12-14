@@ -9,8 +9,13 @@ import {
   orderingScore,
   rubricPoints,
 } from "@skillup/gameplay-engine";
+import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+
+import type { AuthService } from "./auth.js";
+import type { ApiConfig } from "./config.js";
+import { requireAuthenticatedLearner, requireTrustedRequestOrigin } from "./request-auth.js";
 
 const uuid = z.string().uuid();
 const key = z.string().min(1).max(128);
@@ -418,7 +423,13 @@ export function createExpansionService(pool: Pool, enabled = false) {
         await client.query(
           `insert into v2x_manual_reviews(attempt_id,reviewer_id,criteria,points)
              values($1,$2,$3::integer[],$4)`,
-          [id, reviewer, Object.values(criteria.data), points],
+          [id, reviewer, [
+              criteria.data.accuracy,
+              criteria.data.reasoning,
+              criteria.data.completeness,
+              criteria.data.practical_relevance,
+              criteria.data.clarity,
+            ], points],
         );
         // A historical review can never revive a locked or superseded run.
         await finalize(client, run);
@@ -426,4 +437,51 @@ export function createExpansionService(pool: Pool, enabled = false) {
       });
     },
   };
+}
+
+/** Explicit staging/test-only route registration. Not wired to the live application. */
+export function registerExpansionRoutes(
+  app: FastifyInstance,
+  options: Readonly<{
+    enabled?: boolean;
+    config: ApiConfig;
+    authService: AuthService;
+    service: ReturnType<typeof createExpansionService>;
+  }>,
+): void {
+  if (options.enabled !== true) return;
+  if (options.config.APP_ENV !== "staging" && options.config.APP_ENV !== "test") {
+    throw new Error("Expansion routes unavailable outside staging/test.");
+  }
+  app.post("/v1/assessments/expansion/modules/:moduleId/runs", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    requireTrustedRequestOrigin(request, options.config);
+    if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
+    const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const { moduleId } = z.object({ moduleId: uuid }).parse(request.params);
+    const { locale } = z.object({ locale: z.enum(["en", "ur"]) }).strict().parse(request.body);
+    return options.service.start(learner.id, moduleId, locale);
+  });
+  app.get("/v1/assessments/expansion/runs/:runId", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const { runId } = z.object({ runId: uuid }).parse(request.params);
+    return options.service.read(learner.id, runId);
+  });
+  app.post("/v1/assessments/expansion/runs/:runId/submissions", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    requireTrustedRequestOrigin(request, options.config);
+    if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
+    const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const { runId } = z.object({ runId: uuid }).parse(request.params);
+    return options.service.submit(learner.id, runId, request.body);
+  });
+  app.post("/v1/assessments/expansion/reviews/:attemptId/settle", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    requireTrustedRequestOrigin(request, options.config);
+    if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
+    const reviewer = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const { attemptId } = z.object({ attemptId: uuid }).parse(request.params);
+    return options.service.settleWritten(reviewer.id, attemptId, request.body);
+  });
 }
