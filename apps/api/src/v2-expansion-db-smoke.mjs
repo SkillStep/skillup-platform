@@ -106,12 +106,16 @@ try {
           evaluation: {
             type: "written",
             rubricVersionId: "synthetic-x-rubric",
-            criteria: ["accuracy", "reasoning", "completeness", "practical_relevance", "clarity"].map(
-              (key) => ({
-                key,
-                anchors: Array.from({ length: 6 }, (_, n) => "Synthetic anchor " + n),
-              }),
-            ),
+            criteria: [
+              "accuracy",
+              "reasoning",
+              "completeness",
+              "practical_relevance",
+              "clarity",
+            ].map((key) => ({
+              key,
+              anchors: Array.from({ length: 6 }, (_, n) => "Synthetic anchor " + n),
+            })),
             reference: "Synthetic reference response.",
           },
           hint: null,
@@ -186,7 +190,9 @@ try {
     ]);
   }
   const service = createExpansionService(pool, true);
-  await assert.rejects(service.start(learner, target.module_id, target.locale), { statusCode: 404 });
+  await assert.rejects(service.start(learner, target.module_id, target.locale), {
+    statusCode: 404,
+  });
   for (const [kind, actor] of [
     ["subject", subject],
     ["accessibility", accessibility],
@@ -197,13 +203,13 @@ try {
       [bank, kind, actor, digest, "a".repeat(64)],
     );
   }
-  await pool.query("insert into v2x_releases(bank_id,publisher_id,content_digest) values($1,$2,$3)", [
-    bank,
-    publisher,
-    digest,
-  ]);
-  const plan = (await pool.query("select id from commercial_plan_versions where status='active' limit 1"))
-    .rows[0].id;
+  await pool.query(
+    "insert into v2x_releases(bank_id,publisher_id,content_digest) values($1,$2,$3)",
+    [bank, publisher, digest],
+  );
+  const plan = (
+    await pool.query("select id from commercial_plan_versions where status='active' limit 1")
+  ).rows[0].id;
   for (const actor of [learner, second]) {
     await pool.query(
       `insert into entitlements(user_id,plan_version_id,status,starts_at,ends_at)
@@ -271,11 +277,19 @@ try {
   }
   assert.equal(current.score.complete, false);
   const written = (
-    await pool.query("select id from v2x_attempts where run_id=$1 and points is null", [current.runId])
+    await pool.query("select id from v2x_attempts where run_id=$1 and points is null", [
+      current.runId,
+    ])
   ).rows;
   assert.equal(written.length, 2);
   for (const row of written) {
-    const rubric = { accuracy: 5, reasoning: 5, completeness: 5, practical_relevance: 5, clarity: 5 };
+    const rubric = {
+      accuracy: 5,
+      reasoning: 5,
+      completeness: 5,
+      practical_relevance: 5,
+      clarity: 5,
+    };
     await assert.rejects(service.settleWritten(second, row.id, rubric), { statusCode: 404 });
     await service.settleWritten(subject, row.id, rubric);
   }
@@ -283,7 +297,9 @@ try {
   assert.equal(passed.state, "passed");
   assert.equal(passed.score.scoreOutOf100, 100);
   assert.deepEqual((await pool.query(legacy)).rows, before);
-  console.log("Expansion import, replay, concurrent retry, access, manual settlement and legacy checks passed.");
+  console.log(
+    "Expansion import, replay, concurrent retry, access, manual settlement and legacy checks passed.",
+  );
 } finally {
   await pool.end();
   await rm(root, { recursive: true, force: true });
