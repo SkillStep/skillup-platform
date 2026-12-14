@@ -216,3 +216,5 @@ export function assertAcyclicPrerequisites(
 }
 
 export { ModuleAssessmentItemV2Schema } from "./module-assessment-v2.js";
+export { ExpansionPrivateBankSchema, ExpansionPublicItemSchema } from "./module-assessment-expansion.js";
+export type { ExpansionPrivateBank, ExpansionPublicItem } from "./module-assessment-expansion.js";
