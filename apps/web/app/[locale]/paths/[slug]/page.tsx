@@ -130,8 +130,9 @@ export default async function PathPage({ params }: PageProps) {
             <section className={styles["contentCard"]} aria-labelledby="path-structure-title">
               <h2 id="path-structure-title">Start learning</h2>
               <p>
-                Published levels by module are listed below with verified practice challenges. Starting a
-                particular level may require signing in, completing prerequisites or having Premium.
+                Published levels by module are listed below with verified practice challenges.
+                Starting a particular level may require signing in, completing prerequisites or
+                having Premium.
               </p>
               <ol>
                 {skill.modules.map((module) => (
