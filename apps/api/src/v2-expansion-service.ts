@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { ExpansionPublicItemSchema } from "@skillup/content-schema";
 import {
   exactChoiceScore,
+  expansionCourseScore,
   expansionModuleScore,
   matchingScore,
   numericMatches,
@@ -280,6 +281,50 @@ export function createExpansionService(pool: Pool, enabled = false) {
     if (!enabled) throw unavailable();
   };
   return {
+    async course(actorId: string, courseSlug: string, locale: "en" | "ur") {
+      check();
+      const actor = uuid.parse(actorId);
+      return withTransaction(pool, async (client) => {
+        const rows = await client.query<{
+          module_id: string;
+          bank_id: string;
+          run_id: string | null;
+        }>(
+          `select mv.module_id,b.id as bank_id,r.id as run_id
+             from v2x_banks b join learning_module_versions mv on mv.id=b.module_version_id
+             join learning_modules m on m.id=mv.module_id
+             join learning_paths p on p.id=m.learning_path_id
+             join skills sk on sk.id=p.skill_id
+             left join v2x_runs r on r.bank_id=b.id and r.user_id=$1
+               and r.state in ('active','locked','passed')
+             where sk.slug=$2 and mv.locale=$3 and v2x_has_access($1,b.id)
+             order by m.sort_order,m.id`,
+          [actor, courseSlug, locale],
+        );
+        if (new Set(rows.rows.map((row) => row.module_id)).size !== rows.rows.length) {
+          throw unavailable();
+        }
+        const modules = [];
+        const completed = [];
+        for (const row of rows.rows) {
+          const run = row.run_id
+            ? await getRun(client, actor, row.run_id)
+            : null;
+          const result = run ? score(await slots(client, run)) : null;
+          if (result?.complete) completed.push(result);
+          modules.push({
+            moduleId: row.module_id,
+            state: run?.state ?? "not_started",
+            score: result,
+            unlockAt: run?.unlock_at?.toISOString() ?? null,
+          });
+        }
+        const courseResult = modules.length === 6 && completed.length === 6
+          ? expansionCourseScore(completed)
+          : { score: null, passed: null };
+        return { modules, courseResult };
+      });
+    },
     async start(actorId: string, moduleId: string, locale: "en" | "ur") {
       check();
       const actor = uuid.parse(actorId);
@@ -469,6 +514,13 @@ export function registerExpansionRoutes(
   if (options.config.APP_ENV !== "staging" && options.config.APP_ENV !== "test") {
     throw new Error("Expansion routes unavailable outside staging/test.");
   }
+  app.get("/v1/assessments/expansion/courses/:slug", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const { slug } = z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) }).parse(request.params);
+    const { locale } = z.object({ locale: z.enum(["en", "ur"]) }).parse(request.query);
+    return options.service.course(learner.id, slug, locale);
+  });
   app.post("/v1/assessments/expansion/modules/:moduleId/runs", async (request, reply) => {
     reply.header("cache-control", "private, no-store");
     requireTrustedRequestOrigin(request, options.config);

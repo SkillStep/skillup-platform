@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 
 import { publicSkills } from "../../../../lib/public-catalog";
 import { loadPublishedPublicSkill } from "../../../../lib/live-catalog";
+import { ExpansionCoursePanel } from "../../../../lib/v2-assessment/expansion-course-panel";
 import styles from "../../discovery.module.css";
 import { Breadcrumbs, JsonLd, PublicFooter, PublicHeader } from "../../discovery-shell";
 import { MotionReveal } from "../../motion-reveal";
@@ -149,6 +150,9 @@ export default async function PathPage({ params }: PageProps) {
                   </li>
                 ))}
               </ol>
+              {process.env["APP_ENV"] === "staging" && process.env["FEATURE_V2_EXPANSION"] === "true" ? (
+                <ExpansionCoursePanel slug={skill.slug} modules={Array.from(new Map((skill.levels ?? []).map((level) => [level.moduleId, { id: level.moduleId, title: level.moduleTitle }])).values())} />
+              ) : null}
             </section>
           </MotionReveal>
 
