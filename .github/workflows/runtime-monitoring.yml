@@ -42,4 +42,7 @@ jobs:
           if pg -c "delete from v2x_activation_authority"; then exit 1; fi
           test "$(pg -c 'select count(*) from v2x_activation_history')" = 3
           test "$(pg -c 'select enabled from v2x_activation_authority')" = f
+          if pg -c "delete from v2x_activation_history"; then exit 1; fi
+          if pg -c "update v2x_activation_history set generation=7"; then exit 1; fi
+          if pg -c "truncate v2x_activation_history"; then exit 1; fi
           echo "Authority SQL monotonic history, revocation and replay protection passed"

@@ -21,6 +21,7 @@ create table v2x_activation_history (
 create function v2x_record_activation_transition() returns trigger language plpgsql as $$
 begin
   if tg_op='DELETE' then raise exception 'activation authority cannot be deleted'; end if;
+  if tg_op='INSERT' and new.enabled then raise exception 'initial authority must be disabled'; end if;
   if tg_op='UPDATE' then
     if new.generation <= old.generation then raise exception 'activation generation must increase'; end if;
     if new.request_id = old.request_id then raise exception 'activation request cannot be replayed'; end if;
@@ -31,6 +32,13 @@ begin
 end $$;
 create trigger v2x_activation_authority_transition before insert or update or delete on v2x_activation_authority
 for each row execute function v2x_record_activation_transition();
+create function v2x_reject_activation_history_mutation() returns trigger language plpgsql as $
+begin
+  raise exception 'activation history is append-only';
+end $;
+create trigger v2x_activation_history_immutable before update or delete or truncate on v2x_activation_history
+for each statement execute function v2x_reject_activation_history_mutation();
 revoke all on v2x_activation_authority,v2x_activation_history from public;
+revoke all on function v2x_reject_activation_history_mutation() from public;
 revoke all on function v2x_record_activation_transition() from public;
 commit;
