@@ -62,18 +62,19 @@ function ensureGtag(): GtagFunction | null {
     };
   }
 
-  if (gtagScriptAlreadyPresent(id)) {
-    // GTM (or a prior boot) already owns gtag/js + config. Do not inject a second copy.
-    return window.gtag;
+  if (!gtagScriptAlreadyPresent(id)) {
+    const script = document.createElement("script");
+    script.id = SCRIPT_ID;
+    script.async = true;
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}`;
+    document.head.appendChild(script);
+    window.gtag("js", new Date());
   }
 
-  const script = document.createElement("script");
-  script.id = SCRIPT_ID;
-  script.async = true;
-  script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}`;
-  document.head.appendChild(script);
-  window.gtag("js", new Date());
-  // Keep auto page_view off so SPA navigations do not double-count; we send page_view explicitly.
+  // Always disable automatic page_view (including when reusing GTM's gtag/js).
+  // Ga4Boot sends explicit page_view with the correct page_path for /en, /mainLanding,
+  // /landing2–/landing7, etc. Relying on GTM alone omitted campaign landings from the
+  // GA4 Landing Page report when the container path/config did not match.
   window.gtag("config", id, { send_page_view: false });
 
   return window.gtag;
@@ -95,7 +96,8 @@ export function trackGa4PageView(
   try {
     const gtag = ensureGtag();
     if (!gtag) return;
-    const pagePath = options.pagePath ?? window.location.pathname + window.location.search;
+    // Prefer pathname (stable Landing Page rows). Callers may pass query if needed.
+    const pagePath = options.pagePath ?? window.location.pathname;
     const pageLocation = options.pageLocation ?? window.location.href;
     const pageTitle = options.pageTitle ?? document.title;
     gtag("event", "page_view", {
