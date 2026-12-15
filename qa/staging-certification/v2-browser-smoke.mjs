@@ -19,8 +19,10 @@ const bundle = await build({
     contents: `import { createRoot } from "react-dom/client";
       import { V2AssessmentEntry } from "./lib/v2-assessment/v2-assessment-entry";
       import { V2ReviewerDashboard } from "./lib/v2-assessment/v2-review-dashboard";
+      import { ExpansionCoursePanel } from "./lib/v2-assessment/expansion-course-panel";
       createRoot(document.getElementById("root")).render(
-        location.pathname === "/review" ? <V2ReviewerDashboard /> :
+        location.pathname.endsWith("/review") ? <V2ReviewerDashboard expansion={location.pathname === "/expansion/review"} /> :
+          location.pathname === "/expansion" ? <ExpansionCoursePanel slug="synthetic-course" modules={[{id:"${id}", title:"Synthetic module"}]} /> :
           <V2AssessmentEntry moduleId="${id}" locale="en" />
       );`,
     resolveDir: web,
@@ -41,7 +43,12 @@ const server = createServer((request, response) => {
   if (request.url === "/bundle.js") {
     response.setHeader("content-type", "application/javascript");
     response.end(bundle.outputFiles[0].contents);
-  } else if (request.url === "/" || request.url === "/review") {
+  } else if (
+    request.url === "/" ||
+    request.url === "/review" ||
+    request.url === "/expansion/review" ||
+    request.url === "/expansion"
+  ) {
     response.setHeader("content-type", "text/html; charset=utf-8");
     response.end(html);
   } else {
@@ -130,20 +137,139 @@ async function learner(page) {
   await expect(page.getByRole("button", { name: "Submit response" })).toBeEnabled();
 }
 
-async function reviewer(page) {
-  const job = { attemptId: id, evaluatorVersion: "synthetic-only", reviewMode: "advisory_review" };
+async function expansionLearner(page) {
+  const score = { earned: 0, maximum: 150, complete: false, scoreOutOf100: 0, passed: null };
+  const options = ["a", "b", "c", "d"].map((key) => ({ id: key, label: "Option " + key }));
+  const definitions = [
+    { type: "choice", prompt: "Choose one option", options, selectionLimit: 1 },
+    { type: "numeric", prompt: "Enter amount", unit: "PKR" },
+    { type: "written", prompt: "Explain decision", maxLength: 500 },
+  ];
+  let index = 0;
+  const submissions = [];
+  const committed = new Set();
+  let interruptRead = false;
+  function snapshot() {
+    return {
+      runId: id,
+      state: "active",
+      unlockAt: null,
+      score,
+      next: definitions[index]
+        ? {
+            slotId: "slot-" + index,
+            variantId: "variant-" + index,
+            definition: definitions[index],
+            attemptsRemaining: 2,
+            hint: null,
+          }
+        : null,
+    };
+  }
+  await page.route("**/api/v1/assessments/expansion/**", async (route) => {
+    const request = route.request();
+    if (request.url().includes("/courses/")) {
+      await route.fulfill({
+        json: {
+          modules: [{ moduleId: id, state: "not_started", score: null, unlockAt: null }],
+          courseResult: { score: null, passed: null },
+        },
+      });
+    } else if (request.url().endsWith("/submissions")) {
+      const body = request.postDataJSON();
+      submissions.push(body);
+      if (!committed.has(body.requestKey)) {
+        committed.add(body.requestKey);
+        index++;
+        if (index === 1) {
+          // Simulate loss of the response after the server committed the request.
+          await route.abort("failed");
+          return;
+        }
+        if (index === 2) interruptRead = true;
+      }
+      await route.fulfill({ json: { state: "recorded" } });
+    } else {
+      if (interruptRead) {
+        interruptRead = false;
+        await route.fulfill({ status: 503 });
+        return;
+      }
+      await route.fulfill({ json: snapshot() });
+    }
+  });
+  await page.goto(origin + "/expansion");
+  const start = page.getByRole("button", { name: /Synthetic module/ });
+  await expect(start).toBeVisible();
+  await start.focus();
+  await expect(start).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("group", { name: "Choose one option" })).toBeVisible();
+  const submit = page.getByRole("button", { name: "Submit response" });
+  await expect(submit).toBeDisabled();
+  const option = page.getByRole("radio", { name: "Option a" });
+  await option.focus();
+  await expect(option).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(option).toBeChecked();
+  await submit.click();
+  const retry = page.getByRole("button", { name: "Retry same response" });
+  await expect(retry).toBeEnabled();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Request could not be confirmed" }),
+  ).toBeVisible();
+  await retry.click();
+  const amount = page.getByRole("textbox", { name: "Answer (PKR)" });
+  await expect(amount).toBeVisible();
+  assert.deepEqual(submissions[0], submissions[1]);
+  for (const invalid of ["invalid", "1e3", "1.1234567"]) {
+    await amount.fill(invalid);
+    await expect(submit).toBeDisabled();
+  }
+  await amount.fill("20.05");
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  const written = page.getByRole("textbox", { name: "Written response" });
+  await expect(written).toBeVisible();
+  await written.fill("   ");
+  await expect(submit).toBeDisabled();
+  await written.fill("Synthetic written response");
+  await submit.click();
+  await expect(page.getByText(/Written submissions await review/)).toBeVisible();
+  assert.deepEqual(submissions[2], submissions[3]);
+  assert.equal(submissions.length, 5);
+  assert.equal(committed.size, 3);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+}
+
+async function reviewer(page, expansion = false) {
+  const job = {
+    attemptId: id,
+    evaluatorVersion: "synthetic-only",
+    reviewMode: expansion ? "manual_fallback" : "advisory_review",
+  };
   const criteria = ["accuracy", "reasoning", "completeness", "practical_relevance", "clarity"];
   const detail = {
     ...job,
     prompt: "Synthetic workplace review scenario.",
     response: "Synthetic learner response.",
     reference: "Synthetic reference.",
-    anchors: Object.fromEntries(criteria.map((key) => [key, ["0: none", "3: partial", "5: full"]])),
+    anchors: Object.fromEntries(
+      criteria.map((key) => [
+        key,
+        expansion
+          ? Array.from({ length: 6 }, (_, n) => `Synthetic ${key} anchor ${n}`)
+          : ["0: none", "3: partial", "5: full"],
+      ]),
+    ),
   };
   let requests = 0;
-  await page.route("**/api/v1/assessments/v2/reviews**", async (route) => {
+  const pattern = `**/api/v1/assessments/${expansion ? "expansion" : "v2"}/reviews**`;
+  await page.route(pattern, async (route) => {
     const request = route.request();
-    if (request.url().endsWith("/settlement")) {
+    if (request.url().endsWith(expansion ? "/settle" : "/settlement")) {
       requests++;
       assert.deepEqual(request.postDataJSON(), {
         evaluatorVersion: "synthetic-only",
@@ -156,10 +282,21 @@ async function reviewer(page) {
       await route.fulfill({ json: request.url().endsWith(id) ? detail : [job] });
     }
   });
-  await page.goto(`${origin}/review`);
-  await page.getByRole("button", { name: "Reload review queue" }).click();
-  await page.getByRole("button", { name: /Advisory review/ }).click();
+  await page.goto(`${origin}${expansion ? "/expansion" : ""}/review`);
+  const reload = page.getByRole("button", { name: "Reload review queue" });
+  if (expansion) {
+    await reload.focus();
+    await expect(reload).toBeFocused();
+    await page.keyboard.press("Enter");
+  } else {
+    await reload.click();
+  }
+  await page.getByRole("button", { name: expansion ? /Manual review/ : /Advisory review/ }).click();
   await expect(page.getByText(detail.response)).toBeVisible();
+  if (expansion) {
+    await expect(page.getByText("0: Synthetic accuracy anchor 0")).toBeVisible();
+    await expect(page.getByText("5: Synthetic accuracy anchor 5")).toBeVisible();
+  }
   const submit = page.getByRole("button", { name: "Confirm final settlement" });
   await expect(submit).toBeDisabled();
   for (const key of criteria) {
@@ -168,7 +305,15 @@ async function reviewer(page) {
     await field.selectOption("4");
   }
   await expect(submit).toBeDisabled();
-  await page.getByRole("checkbox", { name: /independently reviewed/ }).check();
+  const confirmation = page.getByRole("checkbox", { name: /independently reviewed/ });
+  if (expansion) {
+    await confirmation.focus();
+    await expect(confirmation).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(confirmation).toBeChecked();
+  } else {
+    await confirmation.check();
+  }
   await submit.click();
   await expect(page.getByRole("status")).toHaveText("Review recorded: 20/25 points.");
   await expect(page.getByText(detail.response)).toHaveCount(0);
@@ -180,6 +325,7 @@ try {
   for (const viewport of [
     { width: 1280, height: 800 },
     { width: 390, height: 844 },
+    { width: 768, height: 1024 },
   ]) {
     const context = await browser.newContext({ viewport });
     try {
@@ -187,12 +333,19 @@ try {
       await learner(page);
       await page.unrouteAll({ behavior: "wait" });
       await reviewer(page);
+      await page.unrouteAll({ behavior: "wait" });
+      await reviewer(page, true);
+      await page.unrouteAll({ behavior: "wait" });
+      await expansionLearner(page);
       assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
     } finally {
       await context.close();
     }
   }
-  console.log("V2 synthetic Chromium learner and reviewer flows passed on desktop and mobile.");
+  console.log("V2 synthetic Chromium flows passed on desktop, mobile and tablet.");
+  console.log(
+    "Expansion learner keyboard, labeled inputs, invalid numeric and replay smoke passed.",
+  );
 } finally {
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));

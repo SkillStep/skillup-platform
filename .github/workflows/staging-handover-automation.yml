@@ -1,0 +1,66 @@
+name: Staging handover automation
+on:
+  push:
+    branches: [qa/staging-handover-automation-20261215]
+  workflow_dispatch:
+    inputs:
+      expected_release_sha:
+        description: Full deployed staging commit SHA
+        required: true
+        type: string
+      expansion_mode:
+        description: Expected expansion route boundary
+        required: true
+        default: disabled
+        type: choice
+        options: [disabled, enabled]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Test read-only smoke and report contracts
+        run: node --test tools/staging-handover-check.test.mjs
+      - name: Validate retired billing workflow has no secret or mutation path
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path(".github/workflows/tmp-reconcile-staging-billing-user.yml").read_text()
+          assert "workflow_dispatch:" in s and "exit 1" in s
+          for forbidden in ("secrets.", "ssh ", "curl ", "psql", "auth_sessions", "phone_local", "environment: staging"):
+              assert forbidden not in s, forbidden
+          print("Retired billing workflow is fail-closed.")
+          PY
+  post-deploy-readonly:
+    if: github.event_name == 'workflow_dispatch'
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Collect post-deployment smoke and QA handover evidence
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_release_sha }}
+          EXPANSION_MODE: ${{ inputs.expansion_mode }}
+        run: node tools/staging-handover-check.mjs smoke "$EXPECTED_SHA" "$EXPANSION_MODE" "$RUNNER_TEMP/staging-handover"
+      - name: Attach aggregate evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: staging-handover-evidence
+          path: ${{ runner.temp }}/staging-handover/
+          if-no-files-found: warn
+          retention-days: 14

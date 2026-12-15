@@ -75,13 +75,13 @@ export function reviewTotal(scores: Partial<ReviewScores>): number | null {
   return total;
 }
 
-export function parseReviewDetail(raw: unknown): ReviewDetail {
+export function parseReviewDetail(raw: unknown, anchorCount = 3): ReviewDetail {
   const data = fields(raw, [...jobKeys, "prompt", "response", "anchors", "reference"]);
   const source = fields(data["anchors"], reviewCriteria);
   const anchors = Object.fromEntries(
     reviewCriteria.map((key) => {
       const values = source[key];
-      if (!Array.isArray(values) || values.length !== 3) return invalid();
+      if (!Array.isArray(values) || values.length !== anchorCount) return invalid();
       return [key, values.map((value) => text(value, 10000))];
     }),
   ) as ReviewDetail["anchors"];
@@ -101,8 +101,10 @@ export class ReviewRequestError extends Error {
 }
 
 /** Same-origin, memory-only reviewer transport. Never persist response or rubric. */
-export function createReviewTransport(fetcher: typeof fetch = fetch) {
-  const base = "/api/v1/assessments/v2/reviews";
+export function createReviewTransport(fetcher: typeof fetch = fetch, expansion = false) {
+  const base = expansion
+    ? "/api/v1/assessments/expansion/reviews"
+    : "/api/v1/assessments/v2/reviews";
   async function request(path: string, body?: unknown): Promise<unknown> {
     const init: RequestInit = {
       method: body === undefined ? "GET" : "POST",
@@ -127,7 +129,7 @@ export function createReviewTransport(fetcher: typeof fetch = fetch) {
       return jobs;
     },
     async read(attemptId: string): Promise<ReviewDetail> {
-      const detail = parseReviewDetail(await request(`/${id(attemptId)}`));
+      const detail = parseReviewDetail(await request(`/${id(attemptId)}`), expansion ? 6 : 3);
       if (detail.attemptId !== attemptId) return invalid();
       return detail;
     },
@@ -135,7 +137,7 @@ export function createReviewTransport(fetcher: typeof fetch = fetch) {
       const total = reviewTotal(scores);
       if (total === null) return invalid();
       const result = fields(
-        await request(`/${id(detail.attemptId)}/settlement`, {
+        await request(`/${id(detail.attemptId)}/${expansion ? "settle" : "settlement"}`, {
           evaluatorVersion: text(detail.evaluatorVersion, 128),
           criteria: scores,
         }),

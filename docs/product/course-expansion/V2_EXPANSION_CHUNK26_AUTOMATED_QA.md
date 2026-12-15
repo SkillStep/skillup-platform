@@ -1,0 +1,8 @@
+# Chunk 26 — automated QA expansion
+
+This intentionally supersedes the earlier frozen platform head with a candidate-only QA expansion and one learner input fix. No merge, live DB, staging deployment, grant or activation.
+
+- Actual Fastify route handlers + disposable migrated PostgreSQL, synthetic cookie-to-actor auth only: anonymous, missing/foreign origin, invalid session, foreign learner, unauthorized reviewer, invalid/forged submission cases.
+- Twelve synthetic learners in four-way batches, eight concurrent competing submissions for one slot, eleven learner submit/replay/read sequences, eight concurrent grading requests per written attempt. Assert one durable attempt/settlement. Measure in-process HTTP latency p50/p95/max, not production network capacity or SLA. Aggregate report artifact excludes identities, submissions and evaluator content.
+- Actual expansion learner React component rendered in existing isolated Chromium harness (mocked network): keyboard start/radio, accessible labels, disabled invalid numeric and whitespace-only written submission, retry identical request after 503, pending review, viewport overflow check. Numeric readiness now matches server decimal syntax and prevents malformed input becoming stuck in retry state. This is targeted automated accessibility, not a WCAG audit or screen-reader certification.
+- CI must validate every new check. Previous Chunk 24 exact-head quality and repeatable seed were green, but new head requires fresh CI and candidate certification. Real mapping, independent approval, exact runtime clone rehearsal and authorized staging UAT still pending.

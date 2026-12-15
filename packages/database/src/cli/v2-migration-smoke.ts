@@ -42,7 +42,10 @@ try {
   const journal = JSON.parse(
     await readFile(new URL("../../drizzle/meta/_journal.json", import.meta.url), "utf8"),
   );
-  if (journal.entries.at(-1)?.tag !== "0039_v2_assessment_pilot") {
+  if (
+    journal.entries.at(-1)?.tag !== "0040_v2_expansion" ||
+    !journal.entries.some((entry: { tag: string }) => entry.tag === "0039_v2_assessment_pilot")
+  ) {
     throw new Error("V2 migration is not registered");
   }
   const candidateFiles = [
@@ -64,6 +67,17 @@ try {
   );
   if (reviewedSql !== registeredSql)
     throw new Error("Registered migration differs from reviewed SQL");
+  const expansionCandidate = await readFile(
+    new URL("v2-expansion-persistence-candidate.sql", candidate),
+    "utf8",
+  );
+  const expansionRegistered = await readFile(
+    new URL("../../drizzle/0040_v2_expansion.sql", import.meta.url),
+    "utf8",
+  );
+  if (expansionCandidate !== expansionRegistered) {
+    throw new Error("Registered expansion differs from reviewed candidate");
+  }
   // The clone already contains the migrated, seeded legacy baseline and the additive schema.
   await migrate(client.db, { migrationsFolder });
   await migrate(client.db, { migrationsFolder });
@@ -86,6 +100,10 @@ try {
     "v2_written_grade_jobs",
     "v2_written_reviewer_grants",
     "v2_written_human_reviews",
+    "v2x_banks",
+    "v2x_runs",
+    "v2x_attempts",
+    "v2x_manual_reviews",
   ];
   const procedures = [
     "v2_record_submission(uuid,uuid,uuid,uuid,jsonb)",
@@ -120,7 +138,10 @@ try {
       (select count(*)::int from v2_assessment_pilot_releases) as releases,
       (select count(*)::int from v2_assessment_pilot_grants) as learner_grants,
       (select count(*)::int from v2_written_reviewer_grants) as reviewer_grants,
-      (select count(*)::int from v2_assessment_editorial_approvals) as approvals`,
+      (select count(*)::int from v2_assessment_editorial_approvals) as approvals,
+      (select count(*)::int from v2x_releases) as expansion_releases,
+      (select count(*)::int from v2x_grants) as expansion_grants,
+      (select count(*)::int from v2x_runs) as expansion_runs`,
   );
   if (Object.values(empty.rows[0] ?? {}).some((value) => value !== 0)) {
     throw new Error("Migration must never activate a pilot");
