@@ -1,0 +1,33 @@
+name: Deployment preflight and learning-quality checks
+on:
+  push:
+    branches: [qa/v2-preflight-analytics-20261215]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U test" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - run: node --test tools/staging-deployment-preflight.test.mjs
+      - name: Test aggregate analytics against disposable fixture
+        env:
+          PGPASSWORD: test-only
+        run: |
+          psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U test -d test -f tools/sql/v2-learning-quality-fixture.sql
+          psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U test -d test -f tools/sql/v2-learning-quality.sql > "$RUNNER_TEMP/analytics.json"
+          node --input-type=module -e 'import assert from "node:assert/strict";import fs from "node:fs";const r=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/analytics.json"));assert.equal(r.banks.length,1);assert.equal(r.banks[0].learners,12);assert.equal(r.banks[0].firstAttempts,12);assert.equal(r.banks[0].firstCorrect,6);assert.equal(r.banks[0].retries,1);assert.equal(r.courses[0].learners,13);assert.equal(r.courses[0].notYetSixBanksPassed,13);console.log("Analytics fixture and small-cohort suppression passed")'

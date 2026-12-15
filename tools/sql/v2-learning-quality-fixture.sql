@@ -1,0 +1,18 @@
+create table v2x_runs(id int,user_id int,bank_id int,state text,started_at timestamptz);
+create table v2x_attempts(id int,run_id int,bank_id int,slot_id text,attempt_no int,points int);
+create table v2x_slots(bank_id int,slot_id text,response_type text,max_points int);
+create table v2x_banks(id int,module_version_id int,content_digest text);
+create table learning_module_versions(id int,module_id int);
+create table learning_modules(id int,learning_path_id int);
+create table learning_paths(id int,skill_id int);
+create table skills(id int,slug text);
+insert into skills values (1,'synthetic');
+insert into learning_paths values (1,1);
+insert into learning_modules values (1,1),(2,1);
+insert into learning_module_versions values (1,1),(2,2);
+insert into v2x_banks values (1,1,repeat('a',64)),(2,2,repeat('b',64));
+insert into v2x_slots values (1,'x','choice',10),(2,'x','choice',10);
+insert into v2x_runs select i,i,1,case when i<=6 then 'passed' else 'active' end,now()-interval '1 day' from generate_series(1,12) i;
+insert into v2x_runs values (100,100,2,'active',now()-interval '1 day');
+insert into v2x_attempts select i,i,1,'x',1,case when i<=6 then 10 else 0 end from generate_series(1,12) i;
+insert into v2x_attempts values (101,7,1,'x',2,10);
