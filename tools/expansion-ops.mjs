@@ -3,7 +3,7 @@ import { mkdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifyActivation } from "./expansion-activation-control.mjs";
 import { readProtected, ownerDir, replaceState, writeNew } from "./expansion-ops-io.mjs";
-import { snapshotReport, unavailableReport, notificationPlan, deliver } from "./expansion-notification.mjs";
+import { snapshotReport, unavailableReport, notificationPlan, deliver, flushOutbox } from "./expansion-notification.mjs";
 import { consolidate, reportMarkdown } from "./expansion-consolidated-qa.mjs";
 const json = p => JSON.parse(readProtected(p));
 async function main() {
@@ -22,17 +22,22 @@ async function main() {
     try {
       let state;
       try { state = json(join(stateDir,"state.json")); }
-      catch(e) { if(e.code !== "ENOENT") throw e; state={schemaVersion:1,environment,releaseSha,active:{}}; }
+      catch(e) { if(e.code !== "ENOENT") throw e; state={schemaVersion:1,environment,releaseSha,sequence:0,active:{},outbox:[]}; }
       let report;
       try { report=snapshotReport(json(inputPath),readProtected(logPath,25*1024*1024).toString("utf8"),environment,releaseSha); }
       catch { report=unavailableReport(environment,releaseSha); }
+      assert.equal(state.environment,environment);
+      assert.equal(state.releaseSha,releaseSha);
+      const persist = value => replaceState(stateDir,value);
+      const send = event => deliver(event,{adapter:process.env.SKILLUP_MONITOR_ADAPTER??"journal",url:process.env.SKILLUP_MONITOR_WEBHOOK_URL,approvedOrigin:process.env.SKILLUP_MONITOR_APPROVED_ORIGIN,token:process.env.SKILLUP_MONITOR_WEBHOOK_TOKEN});
+      // An earlier pending delivery is retried before evaluating a new state transition.
+      if (state.outbox?.length) state=await flushOutbox(state,persist,send);
       const result=notificationPlan(report,state);
-      for (const event of result.events) {
-        await deliver(event,{adapter:process.env.SKILLUP_MONITOR_ADAPTER??"journal",url:process.env.SKILLUP_MONITOR_WEBHOOK_URL,approvedOrigin:process.env.SKILLUP_MONITOR_APPROVED_ORIGIN,token:process.env.SKILLUP_MONITOR_WEBHOOK_TOKEN});
-      }
-      // Persist only after all notifications were acknowledged. Retrying a partial delivery
-      // uses the same event ID; receiver is responsible for idempotency.
-      replaceState(stateDir,result.next);
+      const pending={...result.next,outbox:result.events};
+      persist(pending);
+      replaceState(stateDir,{...report,notificationDelivery:"PENDING"},"monitor.json");
+      await flushOutbox(pending,persist,send);
+      replaceState(stateDir,{...report,notificationDelivery:"ACKNOWLEDGED"},"monitor.json");
       console.log(JSON.stringify({event:"assessment_monitor_heartbeat",environment,releaseSha,decision:report.decision,notifications:result.events.length}));
       process.exitCode=["CRITICAL","BLOCKED"].includes(report.decision)?2:report.decision==="WARNING"?1:0;
     } finally { rmdirSync(lock); }

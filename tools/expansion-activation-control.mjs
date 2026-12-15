@@ -78,7 +78,10 @@ export function verifyActivation(envelope, policy, evidence, now = Date.now()) {
 
 // Independent checks are still required on each future request. This is an
 // admission predicate, not a replacement for v2x_has_access or the hard runtime deny.
-export function withinActivationScope(manifest, actor, bank, now = Date.now()) {
-  return Date.parse(manifest.expiresAt) > now && manifest.cohort.includes(actor) &&
-    manifest.banks.some(b => b.bankId === bank.bankId && b.moduleVersionId === bank.moduleVersionId && b.contentDigest === bank.contentDigest);
+export function withinActivationScope(envelope, policy, evidence, actor, bank, now = Date.now()) {
+  try {
+    verifyActivation(envelope,policy,evidence,now);
+    const manifest=envelope.manifest;
+    return manifest.cohort.includes(actor) && manifest.banks.some(b => b.bankId === bank.bankId && b.moduleVersionId === bank.moduleVersionId && b.contentDigest === bank.contentDigest);
+  } catch { return false; }
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { activationBytes, verifyActivation, withinActivationScope } from "./expansion-activation-control.mjs";
-import { deliver, notificationPlan, snapshotReport, unavailableReport } from "./expansion-notification.mjs";
+import { deliver, notificationPlan, snapshotReport, unavailableReport, flushOutbox } from "./expansion-notification.mjs";
 import { consolidate, reportMarkdown } from "./expansion-consolidated-qa.mjs";
 const now = Date.parse("2026-12-15T12:00:00Z"), sha = "a".repeat(40), content = "b".repeat(40);
 const id = n => "00000000-0000-4000-8000-"+String(n).padStart(12,"0");
@@ -15,11 +15,11 @@ function fixture() {
   return {envelope:{manifest,signatures},policy,evidence};
 }
 const verify=x=>verifyActivation(x.envelope,x.policy,x.evidence,now);
-test("valid dual signature preflight never authorizes activation",()=>{const x=fixture(),r=verify(x);assert.equal(r.status,"SIGNATURES_AND_PINS_VERIFIED");assert.equal(r.activationAllowed,false);assert.equal(r.productionAuthorized,false);assert.equal(withinActivationScope(x.envelope.manifest,id(2),x.envelope.manifest.banks[0],now),true);assert.equal(withinActivationScope(x.envelope.manifest,id(8),x.envelope.manifest.banks[0],now),false);assert.equal(withinActivationScope(x.envelope.manifest,id(2),x.envelope.manifest.banks[0],now+3600_000),false);});
+test("valid dual signature preflight never authorizes activation",()=>{const x=fixture(),r=verify(x);assert.equal(r.status,"SIGNATURES_AND_PINS_VERIFIED");assert.equal(r.activationAllowed,false);assert.equal(r.productionAuthorized,false);assert.equal(withinActivationScope(x.envelope,x.policy,x.evidence,id(2),x.envelope.manifest.banks[0],now),true);assert.equal(withinActivationScope(x.envelope,x.policy,x.evidence,id(8),x.envelope.manifest.banks[0],now),false);assert.equal(withinActivationScope(x.envelope,x.policy,x.evidence,id(2),x.envelope.manifest.banks[0],now+3600_000),false);});
 for(const [name,mutate] of [
  ["default deny",x=>x.policy.enabled=false],["missing signature",x=>x.envelope.signatures.pop()],["tampered signature",x=>x.envelope.signatures[0].signature=Buffer.alloc(64).toString("base64")],["same key",x=>x.policy.keys.security_owner.publicKeyPem=x.policy.keys.release_owner.publicKeyPem],["wrong SHA",x=>x.policy.platformCommit=content],["wrong evidence",x=>x.evidence=Buffer.from("changed")],["expired",x=>x.envelope.manifest.expiresAt=new Date(now).toISOString()],["unapproved cohort",x=>x.envelope.manifest.cohort.push(id(6))],["unapproved bank digest",x=>x.envelope.manifest.banks[0].contentDigest="d".repeat(64)],["unexpected field",x=>x.envelope.manifest.wildcard=true]
 ])test(name+" rejected",()=>{const x=fixture();mutate(x);assert.throws(()=>verify(x));});
-const old={schemaVersion:1,environment:"staging",releaseSha:sha,active:{}};
+const old={schemaVersion:1,environment:"staging",releaseSha:sha,sequence:0,active:{},outbox:[]};
 const report=(decision,alerts=[])=>({environment:"staging",releaseSha:sha,decision,alerts});
 const backlog={code:"GRADING_BACKLOG",severity:"WARNING"};
 test("open, dedup, stable retry, reminder, escalation, resolve",()=>{
@@ -49,3 +49,20 @@ const input={releaseSha:sha,gateBytes:bytes(g),smokeBytes:bytes(smoke),monitorBy
 test("consolidated report preserves pending approvals, hashes and no authorization",()=>{const r=consolidate(input,now);assert.equal(r.decision,"RECORDED_EVIDENCE_REQUIRES_OWNER_REVIEW");assert.equal(r.productionDecision,"NO-GO");assert.equal(r.deploymentAuthorized,false);assert.equal(Object.keys(r.inputDigests).length,3);assert.ok(reportMarkdown(r).includes("NO-GO"));});
 test("missing, stale, no traffic and enabled evidence block",()=>{for(const x of [{smokeBytes:null},{monitorBytes:null},{monitorBytes:bytes({...monitor,decision:"NO_TRAFFIC"})},{monitorBytes:bytes({...monitor,asOf:new Date(now-900001).toISOString()})},{smokeBytes:bytes({...smoke,mode:"enabled"})}])assert.equal(consolidate({...input,...x},now).decision,"BLOCKED_OR_INCOMPLETE");});
 test("release mismatch, forged engineering status and missing check rejected",()=>{assert.throws(()=>consolidate({...input,releaseSha:content},now));assert.throws(()=>consolidate({...input,gateBytes:bytes({...g,engineeringDecision:"BLOCKED"})},now));assert.throws(()=>consolidate({...input,gateBytes:bytes({...g,checks:g.checks.slice(1)})},now));});
+
+test("resolved incidents reopen with new event ID",()=>{
+ const opened=notificationPlan(report("WARNING",[backlog]),old,now);
+ const resolved=notificationPlan(report("OK"),opened.next,now+1000);
+ const reopened=notificationPlan(report("WARNING",[backlog]),resolved.next,now+2000);
+ assert.notEqual(reopened.events[0].id,opened.events[0].id);
+});
+test("durable outbox replays same IDs after partial delivery",async()=>{
+ const planned=notificationPlan(report("CRITICAL",[{code:"REVIEWER_UNAVAILABLE",severity:"CRITICAL"},backlog]),old,now);
+ const pending={...planned.next,outbox:planned.events};
+ let persisted=pending;const sent=[];
+ const persist=x=>{persisted=x;};
+ await assert.rejects(flushOutbox(pending,persist,async event=>{sent.push(event.id);if(sent.length===2)throw Error("failed");}));
+ assert.deepEqual(persisted,pending);
+ const retried=[];await flushOutbox(persisted,persist,async event=>retried.push(event.id));
+ assert.deepEqual(retried,sent);assert.deepEqual(persisted.outbox,[]);
+});

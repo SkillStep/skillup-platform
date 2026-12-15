@@ -36,9 +36,13 @@ export function notificationPlan(report, old, now = Date.now()) {
     assert.ok(codes.has(alert.code) && severities.has(alert.severity) && !current.has(alert.code));
     current.set(alert.code, alert.severity);
   }
+  assert.ok(Number.isSafeInteger(old.sequence) && old.sequence >= 0);
+  let sequence = old.sequence;
   const events = [];
   const emit = (code, severity, kind, previous) => {
-    const id = hash([report.environment, report.releaseSha, code, severity, kind, previous ?? "initial"].join("|"));
+    sequence++;
+    assert.ok(Number.isSafeInteger(sequence));
+    const id = hash([report.environment, report.releaseSha, code, severity, kind, previous ?? "initial", sequence].join("|"));
     events.push({ id, environment: report.environment, releaseSha: report.releaseSha, code, severity, kind });
   };
   for (const [code, severity] of current) {
@@ -58,7 +62,7 @@ export function notificationPlan(report, old, now = Date.now()) {
       }
     }
   }
-  return { events, next: { schemaVersion: 1, environment: report.environment, releaseSha: report.releaseSha, active } };
+  return { events, next: { schemaVersion: 1, environment: report.environment, releaseSha: report.releaseSha, sequence, active } };
 }
 export async function deliver(event, options, fetcher = fetch, logger = console.log) {
   assert.ok(codes.has(event.code) && severities.has(event.severity) && sha.test(event.releaseSha));
@@ -79,4 +83,17 @@ export async function deliver(event, options, fetcher = fetch, logger = console.
   const r = await fetcher(url.href, { method: "POST", redirect: "error", signal: AbortSignal.timeout(8000), headers: { "content-type": "application/json", authorization: "Bearer " + options.token, "idempotency-key": event.id }, body });
   await r.body?.cancel();
   assert.ok(r.status >= 200 && r.status < 300, "Notification rejected");
+}
+
+// Persist the full outbox before delivery; a crash or partial delivery can only replay the same IDs.
+export async function flushOutbox(state, persist, send) {
+  assert.ok(Array.isArray(state.outbox) && state.outbox.length <= 16);
+  for (const event of state.outbox) {
+    assert.equal(event.environment, state.environment);
+    assert.equal(event.releaseSha, state.releaseSha);
+    await send(event);
+  }
+  const next = { ...state, outbox: [] };
+  await persist(next);
+  return next;
 }
