@@ -138,10 +138,11 @@ jobs:
           restore_url=postgresql://skillup_local:skillup_local_only@127.0.0.1:5432/skillup_chunk45_restore
           stop_pair() { docker rm -f chunk45-api chunk45-web >/dev/null 2>&1 || true; }
           trap stop_pair EXIT
+          # Mirror Quality CI's staging-mode runtime on loopback only, preserving HSTS checks.
           start_pair() {
             local sha="$1" flag="$2"
             stop_pair
-            docker run -d --name chunk45-api --network host --env APP_ENV=test --env API_HOST=127.0.0.1 --env API_PORT=3001 --env PUBLIC_APP_URL=http://127.0.0.1:3000 --env DATABASE_URL="$restore_url" --env SESSION_SECRET="$SESSION_SECRET" --env EMAIL_PROVIDER=disabled --env FEATURE_V2_EXPANSION="$flag" --env FEATURE_AI_GENERATION_ENABLED=false --env AI_PROVIDER=disabled --env AI_FALLBACK_PROVIDER=disabled --env RELEASE_SHA="$sha" "chunk45-api:$sha" >/dev/null
+            docker run -d --name chunk45-api --network host --env APP_ENV=staging --env API_HOST=127.0.0.1 --env API_PORT=3001 --env PUBLIC_APP_URL=http://127.0.0.1:3000 --env DATABASE_URL="$restore_url" --env SESSION_SECRET="$SESSION_SECRET" --env EMAIL_PROVIDER=disabled --env FEATURE_V2_EXPANSION="$flag" --env FEATURE_AI_GENERATION_ENABLED=false --env AI_PROVIDER=disabled --env AI_FALLBACK_PROVIDER=disabled --env RELEASE_SHA="$sha" "chunk45-api:$sha" >/dev/null
             docker run -d --name chunk45-web --network host --env PORT=3000 --env HOSTNAME=127.0.0.1 --env PUBLIC_APP_URL=http://127.0.0.1:3000 --env API_BASE_URL=http://127.0.0.1:3001 --env RELEASE_SHA="$sha" "chunk45-web:$sha" >/dev/null
             for attempt in $(seq 1 60); do
               if curl -fsS http://127.0.0.1:3001/v1/ready >/dev/null && curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then return 0; fi
@@ -149,7 +150,12 @@ jobs:
             done
             return 1
           }
-          assert_route() { test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/v1/assessments/expansion/reviews)" = "$1"; }
+          assert_route() {
+            local actual
+            actual="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/v1/assessments/expansion/reviews)"
+            printf 'Expansion route status: expected=%s actual=%s\n' "$1" "$actual"
+            test "$actual" = "$1"
+          }
           smoke_pair() { (cd "$1" && SKILLUP_WEB_URL=http://127.0.0.1:3000 SKILLUP_API_URL=http://127.0.0.1:3001 SKILLUP_EXPECTED_RELEASE_SHA="$2" pnpm smoke:live); }
           start_pair "$CANDIDATE_SHA" false
           assert_route 404
