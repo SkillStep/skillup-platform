@@ -1,0 +1,269 @@
+name: Consolidated V2 isolated release and recovery rehearsal
+on:
+  push:
+    branches: [qa/v2-consolidated-rehearsal-20261215]
+    paths: ['.github/workflows/consolidated-release-rehearsal.yml']
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      APP_ENV: test
+      FEATURE_AI_GENERATION_ENABLED: "false"
+      AI_PROVIDER: disabled
+      AI_FALLBACK_PROVIDER: disabled
+      EMAIL_PROVIDER: disabled
+      FEATURE_V2_EXPANSION: "false"
+      POSTGRES_DB: skillup
+      POSTGRES_USER: skillup_local
+      POSTGRES_PASSWORD: skillup_local_only
+      DATABASE_URL: postgresql://skillup_local:skillup_local_only@127.0.0.1:5432/skillup
+      PUBLIC_APP_URL: https://skillup.example
+      SESSION_SECRET: ci-only-session-secret-at-least-32-random-bytes
+      CANDIDATE_SHA: 0a2c501a90944a1275d8442a2caf4bbf1fac3073
+      BASE_SHA: f4744e032c19970b687e284c2ae620588f3c9edb
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 0a2c501a90944a1275d8442a2caf4bbf1fac3073
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: f4744e032c19970b687e284c2ae620588f3c9edb
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: candidate/.node-version
+      - name: Install exact revisions and prepare synthetic legacy database
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$CI" = true
+          test "$APP_ENV" = test
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git -C baseline rev-parse HEAD)" = "$BASE_SHA"
+          corepack enable
+          corepack prepare pnpm@11.17.0 --activate
+          (cd baseline && pnpm install --frozen-lockfile && pnpm shared:build && pnpm --filter @skillup/api build)
+          (cd candidate && pnpm install --frozen-lockfile && pnpm shared:build && pnpm --filter @skillup/api build)
+          docker compose -f candidate/infra/compose.yaml up -d postgres
+          (cd baseline && pnpm db:wait && pnpm db:migrate && pnpm db:seed && pnpm db:smoke)
+          (cd baseline && pnpm --filter @skillup/api smoke:commercial && node tools/smoke-gameplay-resume.mjs)
+          echo '{"gate":"legacy_migrations_seed_commercial_resume","status":"passed"}'
+      - name: Preserve all existing public table rows across additive V2 migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          evidence="$RUNNER_TEMP/chunk45-evidence"
+          mkdir -p "$evidence"
+          psql_ci() { docker compose -f candidate/infra/compose.yaml exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$1" "${@:2}"; }
+          psql_ci skillup -c "select format('select %L || ''|'' || count(*) || ''|'' || md5(coalesce(string_agg(to_jsonb(t)::text, E''\\n'' order by to_jsonb(t)::text), '''')) from %I.%I t;', tablename, schemaname, tablename) from pg_tables where schemaname='public' order by tablename" > "$RUNNER_TEMP/legacy-fingerprint.sql"
+          test -s "$RUNNER_TEMP/legacy-fingerprint.sql"
+          psql_ci skillup < "$RUNNER_TEMP/legacy-fingerprint.sql" > "$RUNNER_TEMP/legacy-before.txt"
+          test "$(psql_ci skillup -c 'select count(*) from users')" -gt 0
+          test "$(psql_ci skillup -c 'select count(*) from payment_orders')" -gt 0
+          test "$(psql_ci skillup -c 'select count(*) from level_play_sessions')" -gt 0
+          (cd candidate && node --test tools/staging-handover-check.test.mjs tools/expansion-monitor.test.mjs)
+          (cd candidate && pnpm db:migrate)
+          psql_ci skillup < "$RUNNER_TEMP/legacy-fingerprint.sql" > "$RUNNER_TEMP/legacy-after.txt"
+          cmp -s "$RUNNER_TEMP/legacy-before.txt" "$RUNNER_TEMP/legacy-after.txt"
+          test "$(psql_ci skillup -c "select count(*) from pg_tables where schemaname='public' and tablename like 'v2x_%'")" -gt 0
+          export LEGACY_TABLES="$(wc -l < "$RUNNER_TEMP/legacy-before.txt")"
+          node -e 'console.log(JSON.stringify({gate:"forward_migration_legacy_row_integrity",status:"passed",legacyTables:Number(process.env.LEGACY_TABLES)}))' | tee "$evidence/migration.json"
+      - name: Candidate legacy business regression and flag policy tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          pnpm --filter @skillup/api smoke:commercial
+          pnpm --filter @skillup/api smoke:premium-reporting
+          pnpm certificates:policy:check
+          pnpm certificates:history:check
+          pnpm --filter @skillup/api exec vitest run src/config.test.ts
+          node --test tools/validate-v2-expansion-release-evidence.test.mjs tools/verify-v2-expansion-evidence-bytes.test.mjs
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createDatabaseClient} from './packages/database/dist/index.js';
+          import {createGameplayService} from './apps/api/dist/gameplay.js';
+          const db=createDatabaseClient({connectionString:process.env.DATABASE_URL,applicationName:'chunk45-resume',maxConnections:2});
+          try {
+            const user='17171717-1717-4171-8171-171717171717',level='3c315a1a-824a-413e-836d-69a9fc8bad1f';
+            const q=await db.pool.query("select id from level_play_sessions where user_id=$1 and level_id=$2 and state='active'",[user,level]);
+            assert.equal(q.rowCount,1);
+            const service=createGameplayService({pool:db.pool,now:()=>new Date('2026-07-30T15:00:00.000Z')});
+            const session=await service.startLevel(user,level,{locale:'en'});
+            assert.equal(session.id,q.rows[0].id);
+            console.log(JSON.stringify({gate:'legacy_session_resume_after_migration',status:'passed'}));
+          } finally {await db.close();}
+          NODE
+          echo '{"gate":"commercial_reporting_certificates_flags_release_evidence","status":"passed"}' | tee "$RUNNER_TEMP/chunk45-evidence/regression.json"
+      - name: Real PostgreSQL archive and restore of populated synthetic database
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          psql_ci() { docker compose -f candidate/infra/compose.yaml exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$1" "${@:2}"; }
+          psql_ci skillup -c "select format('select %L || ''|'' || count(*) || ''|'' || md5(coalesce(string_agg(to_jsonb(t)::text, E''\\n'' order by to_jsonb(t)::text), '''')) from %I.%I t;', schemaname||'.'||tablename, schemaname, tablename) from pg_tables where schemaname in ('public','drizzle') order by schemaname,tablename" > "$RUNNER_TEMP/restore-fingerprint.sql"
+          psql_ci skillup < "$RUNNER_TEMP/restore-fingerprint.sql" > "$RUNNER_TEMP/restore-before.txt"
+          docker compose -f candidate/infra/compose.yaml exec -T postgres pg_dump -U "$POSTGRES_USER" -d skillup --format=custom --no-owner > "$RUNNER_TEMP/synthetic.backup"
+          test -s "$RUNNER_TEMP/synthetic.backup"
+          docker compose -f candidate/infra/compose.yaml exec -T postgres createdb -U "$POSTGRES_USER" skillup_chunk45_restore
+          docker compose -f candidate/infra/compose.yaml exec -T postgres pg_restore -U "$POSTGRES_USER" -d skillup_chunk45_restore --exit-on-error --no-owner < "$RUNNER_TEMP/synthetic.backup"
+          psql_ci skillup_chunk45_restore < "$RUNNER_TEMP/restore-fingerprint.sql" > "$RUNNER_TEMP/restore-after.txt"
+          cmp -s "$RUNNER_TEMP/restore-before.txt" "$RUNNER_TEMP/restore-after.txt"
+          export RESTORED_TABLES="$(wc -l < "$RUNNER_TEMP/restore-before.txt")"
+          export ARCHIVE_BYTES="$(wc -c < "$RUNNER_TEMP/synthetic.backup")"
+          node -e 'console.log(JSON.stringify({gate:"synthetic_postgresql_backup_restore",status:"passed",tables:Number(process.env.RESTORED_TABLES),archiveBytes:Number(process.env.ARCHIVE_BYTES)}))' | tee "$RUNNER_TEMP/chunk45-evidence/restore.json"
+          rm -f "$RUNNER_TEMP/synthetic.backup" "$RUNNER_TEMP/"*-fingerprint.sql "$RUNNER_TEMP/legacy-before.txt" "$RUNNER_TEMP/legacy-after.txt" "$RUNNER_TEMP/restore-before.txt" "$RUNNER_TEMP/restore-after.txt" "$RUNNER_TEMP/rollback-before.txt" "$RUNNER_TEMP/rollback-after.txt" "$RUNNER_TEMP/rollback-initial.txt"
+          (cd candidate && DATABASE_URL=postgresql://skillup_local:skillup_local_only@127.0.0.1:5432/skillup_chunk45_restore pnpm db:migrate)
+      - name: Build both exact API and web image pairs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for revision in candidate baseline; do
+            sha="$(git -C "$revision" rev-parse HEAD)"
+            for service in api web; do
+              docker build --build-arg RELEASE_SHA="$sha" -f "$revision/infra/docker/$service.Dockerfile" -t "chunk45-$service:$sha" "$revision"
+              test "$(docker image inspect "chunk45-$service:$sha" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$sha"
+            done
+          done
+      - name: Candidate activation guard, flag rollback and previous image pair on restored forward schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          restore_url=postgresql://skillup_local:skillup_local_only@127.0.0.1:5432/skillup_chunk45_restore
+          stop_pair() {
+            for container in chunk45-web chunk45-api; do
+              if docker inspect "$container" >/dev/null 2>&1; then
+                docker stop -t 10 "$container" >/dev/null
+                docker rm "$container" >/dev/null
+              fi
+            done
+          }
+          trap stop_pair EXIT
+          # Mirror Quality CI's staging-mode runtime on loopback only, preserving HSTS checks.
+          start_pair() {
+            local sha="$1" flag="$2"
+            stop_pair
+            docker run -d --name chunk45-api --network host --env APP_ENV=staging --env API_HOST=127.0.0.1 --env API_PORT=3001 --env PUBLIC_APP_URL=http://127.0.0.1:3000 --env DATABASE_URL="$restore_url" --env SESSION_SECRET="$SESSION_SECRET" --env EMAIL_PROVIDER=disabled --env FEATURE_V2_EXPANSION="$flag" --env FEATURE_AI_GENERATION_ENABLED=false --env AI_PROVIDER=disabled --env AI_FALLBACK_PROVIDER=disabled --env RELEASE_SHA="$sha" "chunk45-api:$sha" >/dev/null
+            docker run -d --name chunk45-web --network host --env APP_ENV=staging --env FEATURE_V2_EXPANSION="$flag" --env PORT=3000 --env HOSTNAME=127.0.0.1 --env PUBLIC_APP_URL=http://127.0.0.1:3000 --env API_BASE_URL=http://127.0.0.1:3001 --env RELEASE_SHA="$sha" "chunk45-web:$sha" >/dev/null
+            for attempt in $(seq 1 60); do
+              if curl -fsS http://127.0.0.1:3001/v1/ready >/dev/null && curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then
+                # The scheduler immediately runs a maintenance pass on startup.
+                # Wait for its final task, not an arbitrary delay or a racing snapshot.
+                if docker logs chunk45-api 2>&1 | node -e 'let s="";process.stdin.on("data",x=>s+=x);process.stdin.on("end",()=>{const a=s.split("\n").flatMap(l=>{try{return [JSON.parse(l)]}catch{return []}});if(a.some(x=>x.msg==="SkillUp maintenance task failed"))process.exit(2);if(!a.some(x=>x.task==="campaign-daily-logs-email"&&x.msg==="SkillUp maintenance task completed"))process.exit(1)})'; then return 0; fi
+              fi
+              sleep 1
+            done
+            return 1
+          }
+          assert_route() {
+            local actual
+            actual="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/v1/assessments/expansion/reviews)"
+            printf 'Expansion route status: expected=%s actual=%s\n' "$1" "$actual"
+            test "$actual" = "$1"
+          }
+          smoke_pair() {
+            (
+              cd "$1"
+              export SKILLUP_WEB_URL=http://127.0.0.1:3000 SKILLUP_API_URL=http://127.0.0.1:3001 SKILLUP_EXPECTED_RELEASE_SHA="$2"
+              if [ "$1" = baseline ]; then
+                # The baseline's own smoke expects newer prose absent from its actual page.
+                # Change only the exact text assertion in a temporary script; preserve all other checks.
+                node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const original=readFileSync('tools/smoke-live.mjs','utf8');
+          const old='requireContains(pilotPathHtml, "Published levels by module", "Pilot course progression");';
+          const replacement='requireContains(pilotPathHtml, "The lessons below are published and have verified practice challenges.", "Pilot course progression");';
+          assert.equal(original.split(old).length,2);
+          assert.ok(readFileSync('apps/web/app/[locale]/paths/[slug]/page.tsx','utf8').includes('The lessons below are published and have verified practice challenges.'));
+          writeFileSync('tools/chunk45-baseline-smoke.tmp.mjs',original.replace(old,replacement),{flag:'wx'});
+          NODE
+                trap 'rm -f tools/chunk45-baseline-smoke.tmp.mjs' EXIT
+                node tools/chunk45-baseline-smoke.tmp.mjs
+              else
+                pnpm smoke:live
+              fi
+            )
+          }
+          # Compare all persisted public and migration-journal table contents after each switch.
+          umask 077
+          psql_restore() { docker compose -f candidate/infra/compose.yaml exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d skillup_chunk45_restore "$@"; }
+          psql_restore -c "select format('select %L || ''|'' || count(*) || ''|'' || md5(coalesce(string_agg(to_jsonb(t)::text, E''\\n'' order by to_jsonb(t)::text), '''')) from %I.%I t;', schemaname||'.'||tablename, schemaname, tablename) from pg_tables where schemaname in ('public','drizzle') order by schemaname,tablename" > "$RUNNER_TEMP/rollback-fingerprint.sql"
+          test -s "$RUNNER_TEMP/rollback-fingerprint.sql"
+          psql_restore < "$RUNNER_TEMP/rollback-fingerprint.sql" > "$RUNNER_TEMP/rollback-initial.txt"
+          # Establish a quiescent pre-rollback checkpoint after the restored app's
+          # ordinary startup maintenance. Keep the pre-maintenance comparison as evidence.
+          start_pair "$CANDIDATE_SHA" false
+          assert_route 404
+          smoke_pair candidate "$CANDIDATE_SHA"
+          stop_pair
+          psql_restore < "$RUNNER_TEMP/rollback-fingerprint.sql" > "$RUNNER_TEMP/rollback-before.txt"
+          node --input-type=module - "$RUNNER_TEMP/rollback-initial.txt" "$RUNNER_TEMP/rollback-before.txt" <<'NODE'
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const parse=p=>new Map(readFileSync(p,'utf8').trim().split('\n').map(l=>[l.split('|')[0],l.split('|').slice(1).join('|')]));
+          const before=parse(process.argv[2]), after=parse(process.argv[3]);
+          assert.deepEqual([...before.keys()],[...after.keys()]);
+          const changed=[...before].filter(([k,v])=>after.get(k)!==v).map(([k])=>k);
+          console.log(JSON.stringify({gate:'startup_maintenance_observation',tables:before.size,changedTables:changed,scope:'pre-rollback warmup only'}));
+          NODE
+          compare_restored_rows() {
+            psql_restore < "$RUNNER_TEMP/rollback-fingerprint.sql" > "$RUNNER_TEMP/rollback-after.txt"
+            if ! cmp -s "$RUNNER_TEMP/rollback-before.txt" "$RUNNER_TEMP/rollback-after.txt"; then
+              # Log only table names/counts, never row data or digest values.
+              node --input-type=module - "$RUNNER_TEMP/rollback-before.txt" "$RUNNER_TEMP/rollback-after.txt" "$1" <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const parse=p=>new Map(readFileSync(p,'utf8').trim().split('\n').map(l=>{const [k,count,digest]=l.split('|');return [k,{count:Number(count),digest}]}));
+          const before=parse(process.argv[2]),after=parse(process.argv[3]);
+          const changed=[...new Set([...before.keys(),...after.keys()])].filter(k=>JSON.stringify(before.get(k))!==JSON.stringify(after.get(k))).map(k=>({table:k,beforeCount:before.get(k)?.count??null,afterCount:after.get(k)?.count??null}));
+          console.error(JSON.stringify({gate:'post_rollback_database_integrity',status:'failed',phase:process.argv[4],changedTables:changed}));
+          NODE
+              return 1
+            fi
+            printf 'Persisted table content comparison passed: %s\n' "$1"
+          }
+          start_pair "$CANDIDATE_SHA" true
+          assert_route 401
+          stop_pair
+          compare_restored_rows flag_enabled
+          start_pair "$CANDIDATE_SHA" false
+          assert_route 404
+          smoke_pair candidate "$CANDIDATE_SHA"
+          stop_pair
+          compare_restored_rows flag_disabled
+          start_pair "$BASE_SHA" false
+          assert_route 404
+          smoke_pair baseline "$BASE_SHA"
+          stop_pair
+          compare_restored_rows previous_version
+          start_pair "$CANDIDATE_SHA" false
+          assert_route 404
+          smoke_pair candidate "$CANDIDATE_SHA"
+          stop_pair
+          compare_restored_rows recovered_candidate
+          export ROLLBACK_TABLES="$(wc -l < "$RUNNER_TEMP/rollback-before.txt")"
+          node -e 'console.log(JSON.stringify({gate:"post_rollback_database_integrity",status:"passed",tables:Number(process.env.ROLLBACK_TABLES),comparisonPhases:["flag_enabled","flag_disabled","previous_version","recovered_candidate"],scope:"all public and drizzle table row contents"}))' | tee "$RUNNER_TEMP/chunk45-evidence/post-rollback-integrity.json"
+          rm -f "$RUNNER_TEMP/rollback-fingerprint.sql" "$RUNNER_TEMP/rollback-before.txt" "$RUNNER_TEMP/rollback-after.txt" "$RUNNER_TEMP/rollback-initial.txt"
+          node -e 'console.log(JSON.stringify({gate:"application_and_flag_rollback",status:"passed",candidate:process.env.CANDIDATE_SHA,baseline:process.env.BASE_SHA,syntheticOnly:true,productionAuthorized:false}))' | tee "$RUNNER_TEMP/chunk45-evidence/rollback.json"
+      - name: Upload aggregate evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: chunk45-isolated-release-evidence
+          path: ${{ runner.temp }}/chunk45-evidence/*.json
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Destroy disposable infrastructure
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f chunk45-api chunk45-web >/dev/null 2>&1 || true
+          docker compose -f candidate/infra/compose.yaml down -v
+          rm -f "$RUNNER_TEMP/synthetic.backup" "$RUNNER_TEMP/"*-fingerprint.sql "$RUNNER_TEMP/legacy-before.txt" "$RUNNER_TEMP/legacy-after.txt" "$RUNNER_TEMP/restore-before.txt" "$RUNNER_TEMP/restore-after.txt" "$RUNNER_TEMP/rollback-before.txt" "$RUNNER_TEMP/rollback-after.txt" "$RUNNER_TEMP/rollback-initial.txt"
