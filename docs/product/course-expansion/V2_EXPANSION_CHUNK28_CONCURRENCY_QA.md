@@ -1,0 +1,9 @@
+# Chunk 28 — observed contention and bounded server retry
+
+Baseline: candidate e0a9f41f52f83dd2ca715962806ab61eabc7def1, run 49471024694, synthetic HTTP artifact 16847695947. 50 learners, 307 requests; status 200=201, 400=6, 401=5, 403=2, 404=9, 409=84. Of these 409s, 76 triggered independent-operation recovery; 8 were expected stale/competing rejection. Max recovery retries 3. P50 4 ms / P95 20 ms / maximum 72 ms (individual in-process requests, excludes recovery backoff). 50 durable attempts, 500 points, no duplicate credit. Seed passed. Quality stopped at formatting (two files) before workspace tests/build/browser.
+
+Decision: frequent serialization aborts justify bounded server-side retry of **only SQLSTATE 40001 with successful rollback**, maximum 3 retries, fresh serializable transactions, authorization and state checks repeated, bounded jitter after pool release. No retry of domain conflicts, unique/check constraints, permission errors or ambiguous connection/commit failures. No isolation downgrade. Client still handles residual conflict with same request key. Unit tests exercise retry exhaustion, non-retryable failures, rollback failure and domain denial. Actual DB smoke must revalidate eight-way competing submission and settlement, and compare new report with baseline. This is not proof of improved performance until new CI completes.
+
+Browser fixture now simulates a committed submission whose response is lost and a successful submission whose follow-up read fails. Confirm same request key/body for both retries, three unique committed requests, written pending state. Correct exact formatter diffs from previous run. No production capacity/SLA inference or screen-reader certification.
+
+Candidate is not certified until exact-head quality and seed both pass. No deployment or feature activation. All actual mapping, approvals and authorized staging QA remain mandatory.

@@ -1,0 +1,10 @@
+# Chunk 27 — synthetic stress and recovery QA
+
+Chunk 26 Quality CI run 49470219514 reached the new actual HTTP integration and failed because independent starts returned a 409 under serializable contention, rather than all succeeding immediately. Seed run 49470219578 passed. Keep the transaction isolation and intentional stale/conflicting mutation rejection unchanged. The new workload exercises bounded identical-operation recovery (up to 12 retries with a small increasing lane-specific delay, fail closed if exhausted); report every HTTP status, conflict retry count and latency. This tests recovery, not a claim that conflicts have been eliminated or that production supports 50 simultaneous users.
+
+- 50 synthetic learner identities, four-way batches through the actual Fastify route and disposable PostgreSQL pool; eight competing requests for one slot and eight competing grading attempts per written response (existing test). Verify exactly 50 durable first-slot attempts, 50 unique runs and 500 total points.
+- Invalidate a synthetic session, reject old cookie, reauthenticate and resume the same run, replay identical request without additional credit, reject changed payload on the same request key. Test expired and revoked bank grants against read, start and replay.
+- Test numeric tolerance at both boundaries, incorrect units, excess precision/malformed input; written length/blank response; 70% course/module boundaries and invalid awarded points.
+- Chromium desktop, mobile and tablet with labeled controls, keyboard focus, numeric rejection, written pending state, retry behavior and overflow check. Mocked browser network; not a full WCAG or screen-reader certification.
+- Aggregate JSON report records status distribution, number of requests, conflict recoveries, retry bound, durable attempts/points and p50/p95/max in-process latency. No SLA/production capacity claim. No actual learner data, staging/production access or deployment.
+- Latest exact-head CI must pass; private contract, live mappings, independent approvals and authorized UAT remain separate gates.

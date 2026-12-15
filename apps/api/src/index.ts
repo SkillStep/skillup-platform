@@ -9,6 +9,7 @@ import { createAiJobStatusService, registerAiJobStatusRoutes } from "./ai-job-st
 import { createAnalyticsService } from "./analytics-service.js";
 import { buildApi } from "./app.js";
 import { registerV2StagingPilot } from "./v2-staging-pilot.js";
+import { createExpansionService, registerExpansionRoutes } from "./v2-expansion-service.js";
 import { createAuthService } from "./auth.js";
 import { createCapabilityService } from "./capabilities.js";
 import { createCertificateService, registerCertificateRoutes } from "./certificates.js";
@@ -144,6 +145,14 @@ const app = buildApi({
 });
 
 registerV2StagingPilot(app, { config, authService, pool: database.pool });
+if (config.FEATURE_V2_EXPANSION === true) {
+  registerExpansionRoutes(app, {
+    enabled: true,
+    config,
+    authService,
+    service: createExpansionService(database.pool, true, config.RELEASE_SHA),
+  });
+}
 
 if (externalBilling) {
   registerExternalBillingRoutes(app, {

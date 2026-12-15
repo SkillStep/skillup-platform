@@ -92,6 +92,7 @@ const ApiConfigSchema = z
     FEATURE_PREMIUM_ENABLED: EnvironmentBooleanSchema,
     FEATURE_V2_ASSESSMENT_PILOT: EnvironmentBooleanSchema,
     FEATURE_V2_PILOT_ADMIN: EnvironmentBooleanSchema,
+    FEATURE_V2_EXPANSION: EnvironmentBooleanSchema,
 
     // Preferred launch integration: browser -> SkillUp BFF -> external payment service -> JazzCash.
     FEATURE_PAYMENT_SERVICE_ENABLED: EnvironmentBooleanSchema,
@@ -156,7 +157,9 @@ const ApiConfigSchema = z
   })
   .superRefine((config, context) => {
     if (
-      (config.FEATURE_V2_ASSESSMENT_PILOT || config.FEATURE_V2_PILOT_ADMIN) &&
+      (config.FEATURE_V2_ASSESSMENT_PILOT ||
+        config.FEATURE_V2_PILOT_ADMIN ||
+        config.FEATURE_V2_EXPANSION) &&
       config.APP_ENV !== "staging" &&
       config.APP_ENV !== "test"
     ) {
@@ -445,6 +448,7 @@ type ParsedApiConfig = z.infer<typeof ApiConfigSchema>;
 type OptionalInjectedConfig =
   | "FEATURE_V2_ASSESSMENT_PILOT"
   | "FEATURE_V2_PILOT_ADMIN"
+  | "FEATURE_V2_EXPANSION"
   | "MAINTENANCE_INTERVAL_SECONDS"
   | "SMS_PROVIDER"
   | "SMS_REQUEST_TIMEOUT_SECONDS"
@@ -486,6 +490,7 @@ export type ApiConfig = Omit<ParsedApiConfig, OptionalInjectedConfig> &
   Readonly<{
     FEATURE_V2_ASSESSMENT_PILOT?: boolean;
     FEATURE_V2_PILOT_ADMIN?: boolean;
+    FEATURE_V2_EXPANSION?: boolean;
     MAINTENANCE_INTERVAL_SECONDS?: number;
     SMS_PROVIDER?: "disabled" | "twilio";
     SMS_REQUEST_TIMEOUT_SECONDS?: number;

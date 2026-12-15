@@ -473,3 +473,12 @@ export {
   RUBRIC_CRITERIA_V2,
   rubricPoints,
 } from "./module-scoring-v2.js";
+export {
+  expansionCourseScore,
+  expansionModuleScore,
+  matchingScore,
+  mayRestartAt,
+  nextPktMidnight,
+  objectiveOutcome,
+  orderingScore,
+} from "./module-scoring-expansion.js";

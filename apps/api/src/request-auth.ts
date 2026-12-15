@@ -17,7 +17,14 @@ export function parseRequestCookie(header: string | undefined, name: string): st
   if (!header) return null;
   for (const part of header.split(";")) {
     const [candidateName, ...valueParts] = part.trim().split("=");
-    if (candidateName === name) return decodeURIComponent(valueParts.join("="));
+    if (candidateName === name) {
+      try {
+        return decodeURIComponent(valueParts.join("="));
+      } catch {
+        // Invalid encoding must fail closed, not return an internal error.
+        return null;
+      }
+    }
   }
   return null;
 }

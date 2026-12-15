@@ -10,8 +10,8 @@ overrides:
   sharp: 0.35.5
   postcss: 8.5.23
   source-map-js: 1.2.2
-  "fast-uri@3": 3.1.7
-  "fast-uri@4": 4.1.4
+  "fast-uri@3": 3.1.9
+  "fast-uri@4": 4.2.3
   "nanoid@3": 3.3.18
 
 allowBuilds:
@@ -19,4 +19,4 @@ allowBuilds:
   sharp: true
 
 catalog:
-  '@next/env': 16.4.2
+  '@next/env': 16.4.5
