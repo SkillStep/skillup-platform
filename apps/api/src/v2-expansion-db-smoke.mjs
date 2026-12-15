@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
 import { importExpansionDrafts } from "../../../tools/v2-expansion-draft-import.mjs";
+import { exerciseExpansionHttp } from "./v2-expansion-http-qa.mjs";
 import { createExpansionService } from "./v2-expansion-service.ts";
 
 const url = new URL(process.env.DATABASE_URL ?? "");
@@ -469,10 +470,11 @@ try {
     await assert.rejects(reviewService.settleWritten(subject, row.id, rubric, "stale-version"), {
       statusCode: 409,
     });
-    const settled = await Promise.allSettled([
-      reviewService.settleWritten(subject, row.id, rubric, detail.evaluatorVersion),
-      reviewService.settleWritten(subject, row.id, rubric, detail.evaluatorVersion),
-    ]);
+    const settled = await Promise.allSettled(
+      Array.from({ length: 8 }, () =>
+        reviewService.settleWritten(subject, row.id, rubric, detail.evaluatorVersion),
+      ),
+    );
     assert.equal(settled.filter((result) => result.status === "fulfilled").length, 1);
     await assert.rejects(reviewService.reviewDetail(subject, row.id), { statusCode: 404 });
     await assert.rejects(reviewService.settleWritten(subject, row.id, rubric), { statusCode: 404 });
@@ -481,6 +483,7 @@ try {
   const passed = await service.read(second, current.runId);
   assert.equal(passed.state, "passed");
   assert.equal(passed.score.scoreOutOf100, 100);
+  await exerciseExpansionHttp({ pool, service, target, bank, plan, subject });
   assert.deepEqual((await pool.query(legacy)).rows, before);
   console.log(
     "Expansion import, replay, concurrent retry, access, manual settlement and legacy checks passed.",

@@ -114,7 +114,9 @@ export function ExpansionCoursePanel({ slug, modules }: { slug: string; modules:
         ? item.type === "ordering" && answer.ordered.length === item.options.length
         : answer.type === "matching"
           ? item.type === "matching" && answer.matches.length === item.left.length
-          : answer.value.trim().length > 0);
+          : answer.type === "numeric"
+            ? /^-?\d{1,12}(?:\.\d{1,6})?$/.test(answer.value)
+            : answer.value.trim().length > 0);
   return (
     <section aria-label="Professional module assessments">
       <h2>Module assessments</h2>
