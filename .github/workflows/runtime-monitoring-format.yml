@@ -1,0 +1,30 @@
+name: Runtime monitoring formatter rehearsal
+on:
+  push:
+    branches: [qa/v2-runtime-monitoring-format-20261215]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Apply pinned formatter and inspect output
+        run: |
+          npx --yes @biomejs/biome@2.5.11 format --write tools/expansion-runtime-control.mjs tools/expansion-monitor-collect.mjs tools/expansion-monitor-heartbeat.mjs tools/expansion-collector-run.mjs tools/expansion-runtime-monitoring.test.mjs
+          node --input-type=module <<'NODE'
+          import {readFileSync} from "node:fs";
+          for(const name of ["expansion-runtime-control","expansion-monitor-collect","expansion-monitor-heartbeat","expansion-collector-run","expansion-runtime-monitoring.test"]){
+            const lines=readFileSync("tools/"+name+".mjs","utf8").split("\n");
+            for(let i=0;i<lines.length;i+=6)console.log("FORMAT_RECORD "+JSON.stringify({name,index:i,lines:lines.slice(i,i+6)}));
+            console.log("FORMAT_END "+JSON.stringify({name,count:lines.length}));
+          }
+          NODE
+      - name: Verify formatted source
+        run: node --test tools/expansion-runtime-monitoring.test.mjs tools/expansion-ops.test.mjs tools/expansion-monitor.test.mjs tools/staging-handover-check.test.mjs
