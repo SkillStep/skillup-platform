@@ -121,30 +121,6 @@ jobs:
                OR right(regexp_replace(coalesce(ph.phone_display,''), '[^0-9]', '', 'g'), 10) = '${last10}'
             ORDER BY u.created_at;"
 
-          echo "=== lookup prior tester uuid (may be orphaned) ==="
-          psql_exec -c "SELECT u.id::text, u.created_at,
-              (SELECT count(*) FROM user_phone_identities ph WHERE ph.user_id = u.id) AS phone_rows,
-              (SELECT count(*) FROM jazzcash_wallet_links w WHERE w.user_id = u.id) AS wallet_rows,
-              (SELECT count(*) FROM payment_orders o WHERE o.user_id = u.id) AS order_rows,
-              (SELECT count(*) FROM entitlements e WHERE e.user_id = u.id) AS entitlement_rows
-            FROM users u
-            WHERE u.id = '4d037f09-fd67-4a43-864b-90de6acf3a53';"
-
-          echo "=== msisdn orphan scan (wallet/challenges even without user phone) ==="
-          psql_exec -c "SELECT 'wallet_links' AS src, id::text, user_id::text, msisdn, status::text, created_at::text
-            FROM jazzcash_wallet_links
-            WHERE right(regexp_replace(msisdn, '[^0-9]', '', 'g'), 10) = '${last10}'
-            UNION ALL
-            SELECT 'wallet_intents', id::text, user_id::text, msisdn, status::text, created_at::text
-            FROM jazzcash_wallet_link_intents
-            WHERE right(regexp_replace(msisdn, '[^0-9]', '', 'g'), 10) = '${last10}'
-            UNION ALL
-            SELECT 'auth_challenges', id::text, coalesce(user_id::text,''), identity_normalized, status::text, created_at::text
-            FROM auth_challenges
-            WHERE identity_type = 'phone'
-              AND right(regexp_replace(identity_normalized, '[^0-9]', '', 'g'), 10) = '${last10}'
-            LIMIT 50;"
-
           sql_file="/tmp/skillup-reset-keep-user-${last10}.sql"
           cat > "$sql_file" <<SQL
           BEGIN;
