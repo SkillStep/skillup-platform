@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { readProtected } from "./expansion-ops-io.mjs";
 import { summarizeLogs, evaluate } from "./expansion-monitor.mjs";
 
@@ -51,22 +52,25 @@ export function collectMonitor(config, run=execute, now=Date.now()) {
   assert.ok(Array.isArray(config.instances)&&config.instances.length>0&&config.instances.length<=20);
   assert.equal(new Set(config.instances.map(x=>x.unit)).size,config.instances.length);
   assert.equal(new Set(config.instances.map(x=>x.invocationId)).size,config.instances.length);
-  const sql = new URL("./sql/v2-expansion-monitor.sql",import.meta.url).pathname;
+  const sql = fileURLToPath(new URL("./sql/v2-expansion-monitor.sql",import.meta.url));
   // Use an owner-only libpq service profile. No credentials in command arguments or outputs.
   readProtected(config.pgServiceFile,65536);
   const env={PATH:"/usr/bin:/bin",PGSERVICEFILE:config.pgServiceFile,PGSERVICE:config.pgService,PGCONNECT_TIMEOUT:"5",PGOPTIONS:"-c default_transaction_read_only=on -c statement_timeout=15000 -c lock_timeout=2000"};
-  const identity=JSON.parse(run("/usr/bin/psql",["-X","-qAt","-v","ON_ERROR_STOP=1","-c","select json_build_object('database',current_database(),'server',coalesce(inet_server_addr()::text,'local'),'readOnly',current_setting('transaction_read_only'))"],{env}));
+  const rawSnapshot=run("/usr/bin/psql",["-X","-w","-qAt","-v","ON_ERROR_STOP=1","-c","select json_build_object('database',current_database(),'server',coalesce(inet_server_addr()::text,'local'),'readOnly',current_setting('transaction_read_only'))","-f",sql],{env});
+  const records=rawSnapshot.trim().split("\n");
+  assert.equal(records.length,2,"Unexpected snapshot output");
+  const identity=JSON.parse(records[0]);
   assert.deepEqual(identity,{database:config.databaseName,server:config.databaseServerAddress,readOnly:"on"});
-  const snapshot=JSON.parse(run("/usr/bin/psql",["-X","-qAt","-v","ON_ERROR_STOP=1","-f",sql],{env}));
+  const snapshot=JSON.parse(records[1]);
   const asOf=Date.parse(snapshot.asOf);
   assert.ok(Number.isFinite(asOf)&&Math.abs(now-asOf)<=60_000);
   const entries=[];
   let complete=config.coverageVerified===true && Date.parse(config.coverageExpiresAt)>now;
   for(const instance of config.instances){
-    assert.match(instance.unit,/^[a-zA-Z0-9_.@-]{1,100}\.service$/);
+    assert.match(instance.unit,/^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,99}\.service$/);
     assert.match(instance.invocationId,invocation);
     assert.equal(instance.releaseSha,config.releaseSha);
-    const current=run("/usr/bin/systemctl",["show","--property=InvocationID","--value",instance.unit],{env:{PATH:"/usr/bin:/bin"}}).trim();
+    const current=run("/usr/bin/systemctl",["show","--property=InvocationID","--value","--",instance.unit],{env:{PATH:"/usr/bin:/bin"}}).trim();
     assert.equal(current,instance.invocationId);
     // A restarted unit or truncated journal cannot be called complete. The owner
     // must attest the inventory and retention; the collector cannot prove it.

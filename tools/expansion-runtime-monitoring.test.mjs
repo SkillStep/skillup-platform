@@ -36,7 +36,7 @@ test("read-only collector checks DB identity and invocation; incomplete coverage
  const pgServiceFile=join(dir,"pg_service.conf");writeFileSync(pgServiceFile,"[test]\n",{mode:0o600});
  const config={environment:"staging",releaseSha:sha,pgService:"test",pgServiceFile,databaseName:"skillup",databaseServerAddress:"127.0.0.1",instances:[instance],coverageVerified:true,coverageExpiresAt:new Date(now+60000).toISOString()};
  const db={schemaVersion:"skillup-expansion-db-monitor-v1",asOf:new Date(now).toISOString(),pendingTotal:0,pendingCurrent:0,pendingHistoricalOrUnavailable:0,pendingWithoutReviewer:0,pendingOver24h:0,oldestCurrentSeconds:0,submissions15m:0,reviews15m:0};
- const runner=(command,args,opts)=>{if(command.endsWith("psql")){assert.ok(opts.env.PGOPTIONS.includes("read_only=on"));return JSON.stringify(args.includes("-c")?{database:"skillup",server:"127.0.0.1",readOnly:"on"}:db);}if(command.endsWith("systemctl"))return instance.invocationId;return logs;};
+ const runner=(command,args,opts)=>{if(command.endsWith("psql")){assert.ok(opts.env.PGOPTIONS.includes("read_only=on"));assert.ok(args.includes("-c")&&args.includes("-f"));return JSON.stringify({database:"skillup",server:"127.0.0.1",readOnly:"on"})+"\n"+JSON.stringify(db);}if(command.endsWith("systemctl"))return instance.invocationId;return logs;};
  assert.equal(collectMonitor(config,runner,now).decision,"WARNING");
  assert.equal(collectMonitor({...config,coverageVerified:false},runner,now).decision,"BLOCKED");
  assert.throws(()=>collectMonitor({...config,databaseName:"wrong"},runner,now));
