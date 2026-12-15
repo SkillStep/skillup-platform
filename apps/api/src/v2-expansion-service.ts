@@ -577,7 +577,7 @@ export function createExpansionService(pool: Pool, enabled = false, releaseSha =
       publisherId: string,
       bankId: string,
       raw: unknown,
-      correlationId = randomUUID(),
+      correlationId: string = randomUUID(),
     ) {
       check();
       const publisher = uuid.parse(publisherId);
@@ -622,7 +622,7 @@ export function createExpansionService(pool: Pool, enabled = false, releaseSha =
       bankId: string,
       reviewerId: string,
       raw: unknown,
-      correlationId = randomUUID(),
+      correlationId: string = randomUUID(),
     ) {
       check();
       const publisher = uuid.parse(publisherId);
