@@ -15,20 +15,37 @@ const titles = [
   "Digital Marketing Foundations",
 ];
 const expectedChecks = [
-  "web_identity", "api_identity", "database_readiness", "catalogue",
-  "anonymous_session_boundary", "expansion_route_boundary",
+  "web_identity",
+  "api_identity",
+  "database_readiness",
+  "catalogue",
+  "anonymous_session_boundary",
+  "expansion_route_boundary",
 ];
 const manualAreas = [
-  "OTP/login/session", "Learner onboarding and legacy progress", "Premium and sandbox payment lifecycle",
-  "Assessment content and canonical curriculum mapping", "MCQ/matching/ordering/numeric scoring",
-  "Written review, grant and settlement", "Two attempts, cooldown, resume and concurrency",
-  "Module/course progress and certificates", "Cross-account isolation and accessibility",
-  "Admin, paid TikTok and all-source reporting", "Rollback rehearsal on staging",
+  "OTP/login/session",
+  "Learner onboarding and legacy progress",
+  "Premium and sandbox payment lifecycle",
+  "Assessment content and canonical curriculum mapping",
+  "MCQ/matching/ordering/numeric scoring",
+  "Written review, grant and settlement",
+  "Two attempts, cooldown, resume and concurrency",
+  "Module/course progress and certificates",
+  "Cross-account isolation and accessibility",
+  "Admin, paid TikTok and all-source reporting",
+  "Rollback rehearsal on staging",
   "Independent approvals and release decision",
 ];
 const certificationAreas = [
-  "deployment_identity", "api_runtime", "authentication", "learner_fixture",
-  "ai_provider", "payments", "visual_regression", "http_smoke", "playwright",
+  "deployment_identity",
+  "api_runtime",
+  "authentication",
+  "learner_fixture",
+  "ai_provider",
+  "payments",
+  "visual_regression",
+  "http_smoke",
+  "playwright",
 ];
 
 function validate(expectedSha, mode) {
@@ -53,7 +70,8 @@ async function boundedText(response, limit = 2_000_000) {
   assert.ok(response.body, "Missing body");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let size = 0, text = "";
+  let size = 0,
+    text = "";
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -91,23 +109,30 @@ export async function runSmoke(expectedSha, mode = "disabled", fetcher = fetch) 
   }
   await check("web_identity", async () => {
     const r = await fetchBounded("/api/health", fetcher);
-    assert.equal(r.status, 200); security(r); privateCache(r);
+    assert.equal(r.status, 200);
+    security(r);
+    privateCache(r);
     const x = await json(r);
-    assert.equal(x.service, "skillup-web"); assert.equal(x.status, "ok"); assert.equal(x.releaseSha, expectedSha);
+    assert.equal(x.service, "skillup-web");
+    assert.equal(x.status, "ok");
+    assert.equal(x.releaseSha, expectedSha);
   });
   await check("api_identity", async () => {
     const r = await fetchBounded("/api/v1/version", fetcher);
-    assert.equal(r.status, 200); security(r);
+    assert.equal(r.status, 200);
+    security(r);
     const x = await json(r);
-    assert.equal(x.service, "skillup-api"); assert.equal(x.releaseSha, expectedSha);
+    assert.equal(x.service, "skillup-api");
+    assert.equal(x.releaseSha, expectedSha);
   });
   // Do not probe a different release, even if it is reachable at the staging edge.
-  if (checks.some(x => x.status === "FAIL")) {
+  if (checks.some((x) => x.status === "FAIL")) {
     for (const name of expectedChecks.slice(2)) checks.push({ name, status: "BLOCKED" });
   } else {
     await check("database_readiness", async () => {
       const r = await fetchBounded("/api/v1/ready", fetcher);
-      assert.equal(r.status, 200); assert.equal((await json(r)).status, "ok");
+      assert.equal(r.status, 200);
+      assert.equal((await json(r)).status, "ok");
     });
     await check("catalogue", async () => {
       const r = await fetchBounded("/en/skills", fetcher);
@@ -117,32 +142,47 @@ export async function runSmoke(expectedSha, mode = "disabled", fetcher = fetch) 
     });
     await check("anonymous_session_boundary", async () => {
       const r = await fetchBounded("/api/v1/auth/session", fetcher);
-      assert.equal(r.status, 401); privateCache(r); await r.body?.cancel();
+      assert.equal(r.status, 401);
+      privateCache(r);
+      await r.body?.cancel();
     });
     await check("expansion_route_boundary", async () => {
       const r = await fetchBounded("/api/v1/assessments/expansion/reviews", fetcher);
-      assert.equal(r.status, mode === "disabled" ? 404 : 401); privateCache(r); await r.body?.cancel();
+      assert.equal(r.status, mode === "disabled" ? 404 : 401);
+      privateCache(r);
+      await r.body?.cancel();
     });
   }
   return {
     schemaVersion: "skillup-readonly-smoke-v1",
-    generatedAt: new Date().toISOString(), expectedSha, origin, mode,
-    decision: checks.every(x => x.status === "PASS") ? "PASS" : "FAIL",
-    checks, scope: "Unauthenticated GET requests only; not staging or production release certification.",
+    generatedAt: new Date().toISOString(),
+    expectedSha,
+    origin,
+    mode,
+    decision: checks.every((x) => x.status === "PASS") ? "PASS" : "FAIL",
+    checks,
+    scope: "Unauthenticated GET requests only; not staging or production release certification.",
   };
 }
 export function summarize(smoke, certification = null) {
   assert.equal(smoke.schemaVersion, "skillup-readonly-smoke-v1");
   validate(smoke.expectedSha, smoke.mode);
   assert.equal(smoke.origin, origin);
-  assert.deepEqual(smoke.checks.map(x => x.name), expectedChecks);
-  assert.ok(smoke.checks.every(x => ["PASS", "FAIL", "BLOCKED"].includes(x.status)));
-  const smokeStatus = smoke.checks.every(x => x.status === "PASS") ? "PASS" : "FAIL";
+  assert.deepEqual(
+    smoke.checks.map((x) => x.name),
+    expectedChecks,
+  );
+  assert.ok(smoke.checks.every((x) => ["PASS", "FAIL", "BLOCKED"].includes(x.status)));
+  const smokeStatus = smoke.checks.every((x) => x.status === "PASS") ? "PASS" : "FAIL";
   assert.equal(smoke.decision, smokeStatus);
-  const imported = certificationAreas.map(name => ({ name, status: "NOT_RUN" }));
+  const imported = certificationAreas.map((name) => ({ name, status: "NOT_RUN" }));
   if (certification !== null) {
     assert.equal(certification.schemaVersion, "skillup-staging-certification-v1");
-    assert.equal(certification.expected?.releaseSha, smoke.expectedSha, "Different certification SHA");
+    assert.equal(
+      certification.expected?.releaseSha,
+      smoke.expectedSha,
+      "Different certification SHA",
+    );
     for (const entry of imported) {
       const status = certification.areas?.[entry.name]?.status;
       if (status !== undefined) {
@@ -152,26 +192,40 @@ export function summarize(smoke, certification = null) {
     }
   }
   return {
-    schemaVersion: "skillup-staging-handover-v1", generatedAt: new Date().toISOString(),
-    releaseSha: smoke.expectedSha, flagMode: smoke.mode, smokeStatus,
+    schemaVersion: "skillup-staging-handover-v1",
+    generatedAt: new Date().toISOString(),
+    releaseSha: smoke.expectedSha,
+    flagMode: smoke.mode,
+    smokeStatus,
     smokeChecks: smoke.checks.map(({ name, status }) => ({ name, status })),
     importedCertification: imported,
-    manualQA: manualAreas.map(name => ({ name, status: "PENDING" })),
-    decision: smokeStatus === "FAIL" || imported.some(x => x.status === "FAIL" || x.status === "BLOCKED")
-      ? "BLOCKED" : "MANUAL_QA_AND_APPROVALS_PENDING",
+    manualQA: manualAreas.map((name) => ({ name, status: "PENDING" })),
+    decision:
+      smokeStatus === "FAIL" || imported.some((x) => x.status === "FAIL" || x.status === "BLOCKED")
+        ? "BLOCKED"
+        : "MANUAL_QA_AND_APPROVALS_PENDING",
     productionAuthorized: false,
-    limitations: "Imported statuses are report data, not authenticated approvals. No payment, OTP, learner, reviewer or publisher actions performed.",
+    limitations:
+      "Imported statuses are report data, not authenticated approvals. No payment, OTP, learner, reviewer or publisher actions performed.",
   };
 }
 export function markdown(report) {
   return [
-    "# SkillUp staging QA handover", "", "Release: " + report.releaseSha,
-    "Flag mode: " + report.flagMode, "Decision: " + report.decision,
-    "Production authorized: NO", "",
-    "| Check | Status |", "| --- | --- |",
-    ...[...report.smokeChecks, ...report.importedCertification, ...report.manualQA]
-      .map(x => "| " + x.name + " | " + x.status + " |"),
-    "", report.limitations, "",
+    "# SkillUp staging QA handover",
+    "",
+    "Release: " + report.releaseSha,
+    "Flag mode: " + report.flagMode,
+    "Decision: " + report.decision,
+    "Production authorized: NO",
+    "",
+    "| Check | Status |",
+    "| --- | --- |",
+    ...[...report.smokeChecks, ...report.importedCertification, ...report.manualQA].map(
+      (x) => "| " + x.name + " | " + x.status + " |",
+    ),
+    "",
+    report.limitations,
+    "",
   ].join("\n");
 }
 async function writeEvidence(dir, name, content) {
@@ -188,19 +242,31 @@ async function main() {
     const report = summarize(smoke);
     await writeEvidence(dir, "qa-report.json", JSON.stringify(report, null, 2) + "\n");
     await writeEvidence(dir, "qa-report.md", markdown(report));
-    await writeEvidence(dir, "smoke.sha256", createHash("sha256").update(raw).digest("hex") + "  smoke.json\n");
+    await writeEvidence(
+      dir,
+      "smoke.sha256",
+      createHash("sha256").update(raw).digest("hex") + "  smoke.json\n",
+    );
     console.log("Read-only smoke: " + smoke.decision);
     process.exitCode = smoke.decision === "PASS" ? 0 : 1;
   } else if (command === "report" && args.length === 3) {
     const [smokePath, certificationPath, dir] = args;
-    const report = summarize(JSON.parse(await readFile(smokePath, "utf8")), JSON.parse(await readFile(certificationPath, "utf8")));
+    const report = summarize(
+      JSON.parse(await readFile(smokePath, "utf8")),
+      JSON.parse(await readFile(certificationPath, "utf8")),
+    );
     await writeEvidence(dir, "qa-report.json", JSON.stringify(report, null, 2) + "\n");
     await writeEvidence(dir, "qa-report.md", markdown(report));
     process.exitCode = report.decision === "BLOCKED" ? 1 : 0;
   } else {
-    throw new Error("Usage: smoke <SHA> <disabled|enabled> <new-output-dir> OR report <smoke.json> <certification.json> <new-output-dir>");
+    throw new Error(
+      "Usage: smoke <SHA> <disabled|enabled> <new-output-dir> OR report <smoke.json> <certification.json> <new-output-dir>",
+    );
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main().catch(() => { console.error("Staging handover check failed closed."); process.exitCode = 1; });
+  main().catch(() => {
+    console.error("Staging handover check failed closed.");
+    process.exitCode = 1;
+  });
 }
