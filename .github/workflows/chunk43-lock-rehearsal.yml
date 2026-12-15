@@ -1,0 +1,38 @@
+name: Chunk 43 isolated dependency resolution
+on:
+  push:
+    branches:
+      - security/chunk43-lock-rehearsal-20261215
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Resolve patched lockfile without lifecycle scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@11.17.0 --activate
+          pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Emit reproducible lockfile for reviewed commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum pnpm-lock.yaml
+          node -e 'const b=require("fs").readFileSync("pnpm-lock.yaml").toString("base64"); for(let i=0;i<b.length;i+=3000)console.log("LOCK43 "+String(i/3000).padStart(4,"0")+" "+b.slice(i,i+3000)); console.log("LOCK43_END "+b.length)'
+      - name: Audit patched production dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm audit --prod --audit-level=high
+          pnpm audit --prod --audit-level=low
