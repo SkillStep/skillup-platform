@@ -66,6 +66,13 @@ describe("isolated expansion rules", () => {
     expect(result(5)).toMatchObject({ earned: 105, scoreOutOf100: 70, passed: true });
     expect(result(null)).toMatchObject({ complete: false, passed: null });
     expect(expansionCourseScore(Array(6).fill(result(5)))).toEqual({ score: 70, passed: true });
+    expect(expansionCourseScore([result(4), ...Array(5).fill(result(5))])).toMatchObject({
+      passed: false,
+    });
+    expect(() => expansionCourseScore(Array(5).fill(result(5)))).toThrow();
+    for (const points of [-1, 26, 2.5, Number.NaN]) {
+      expect(() => result(points)).toThrow();
+    }
     expect(expansionCourseScore(Array(6).fill(result(null)))).toEqual({
       score: null,
       passed: null,

@@ -189,12 +189,14 @@ async function expansionLearner(page) {
   const start = page.getByRole("button", { name: /Synthetic module/ });
   await expect(start).toBeVisible();
   await start.focus();
+  await expect(start).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("group", { name: "Choose one option" })).toBeVisible();
   const submit = page.getByRole("button", { name: "Submit response" });
   await expect(submit).toBeDisabled();
   const option = page.getByRole("radio", { name: "Option a" });
   await option.focus();
+  await expect(option).toBeFocused();
   await page.keyboard.press("Space");
   await expect(option).toBeChecked();
   await submit.click();
@@ -306,6 +308,7 @@ try {
   for (const viewport of [
     { width: 1280, height: 800 },
     { width: 390, height: 844 },
+    { width: 768, height: 1024 },
   ]) {
     const context = await browser.newContext({ viewport });
     try {
@@ -322,7 +325,7 @@ try {
       await context.close();
     }
   }
-  console.log("V2 synthetic Chromium learner and reviewer flows passed on desktop and mobile.");
+  console.log("V2 synthetic Chromium flows passed on desktop, mobile and tablet.");
   console.log("Expansion learner keyboard, labeled inputs, invalid numeric and replay smoke passed.");
 } finally {
   await browser?.close();

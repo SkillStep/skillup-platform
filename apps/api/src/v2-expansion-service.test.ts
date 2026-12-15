@@ -51,6 +51,44 @@ describe("isolated expansion API evaluator", () => {
       ),
     ).toBe(10);
   });
+  it("validates exact decimal boundaries, unit, precision and written length", () => {
+    const item = { ...common, type: "numeric", points: 25, unit: "PKR" };
+    const rule = {
+      evaluation: { type: "numeric", expected: "20.00", tolerance: "0.05", places: 2, unit: "PKR" },
+    };
+    for (const value of ["19.95", "20", "20.05"]) {
+      expect(evaluateExpansionItem(item, rule, { type: "numeric", value, unit: "PKR" })).toBe(25);
+    }
+    for (const value of ["19.94", "20.06"]) {
+      expect(evaluateExpansionItem(item, rule, { type: "numeric", value, unit: "PKR" })).toBe(0);
+    }
+    expect(
+      evaluateExpansionItem(item, rule, { type: "numeric", value: "20", unit: "USD" }),
+    ).toBe(0);
+    for (const value of ["20.001", "1e3", "invalid"]) {
+      expect(() =>
+        evaluateExpansionItem(item, rule, { type: "numeric", value, unit: "PKR" }),
+      ).toThrow();
+    }
+    const written = {
+      ...common,
+      type: "written",
+      points: 25,
+      rubricVersionId: "rubric",
+      maxLength: 100,
+    };
+    expect(
+      evaluateExpansionItem(written, { evaluation: {} }, {
+        type: "written",
+        value: "a".repeat(100),
+      }),
+    ).toBeNull();
+    for (const value of [" ", "a".repeat(101)]) {
+      expect(() =>
+        evaluateExpansionItem(written, { evaluation: {} }, { type: "written", value }),
+      ).toThrow();
+    }
+  });
   it("keeps written pending and denies default-off service before any database access", async () => {
     expect(
       evaluateExpansionItem(
