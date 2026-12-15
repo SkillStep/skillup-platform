@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildLandingAnalyticsContext,
+  ga4MediumFromTraffic,
+  ga4SourceFromTraffic,
   LP_CONTEXT_STORAGE_KEY,
   LP_SENT_TOKENS_STORAGE_KEY,
   packageCommerceMapping,
@@ -50,6 +52,14 @@ describe("landing analytics mapping", () => {
     expect(context.value).toBe(990);
     expect(context.item_name).toBe("SkillUp Premium Monthly");
     expect(context.banner_parameter).toBe("scotty");
+  });
+
+  it("maps traffic_source to classic GA4 acquisition names", () => {
+    expect(ga4SourceFromTraffic("tiktok")).toBe("tiktok");
+    expect(ga4SourceFromTraffic("meta")).toBe("meta");
+    expect(ga4SourceFromTraffic("direct")).toBe("direct");
+    expect(ga4MediumFromTraffic("tiktok")).toBe("paid_social");
+    expect(ga4MediumFromTraffic("direct")).toBe("none");
   });
 });
 
@@ -141,6 +151,30 @@ describe("landing analytics session + events", () => {
     expect(localStore.has(LP_CONTEXT_STORAGE_KEY)).toBe(true);
     expect(readLandingAnalyticsContext()?.package_id).toBe("default");
     expect(events.map((event) => event.name)).toEqual(["landing_view", "view_item"]);
+    expect(events[0]?.params).toMatchObject({
+      utm_source: "direct",
+      utm_medium: "none",
+      landing: "mainLanding",
+      campaign_landing: "mainLanding",
+    });
+  });
+
+  it("tags TikTok landings with utm_source=tiktok for Traffic Acquisition", () => {
+    stubBrowser();
+    const context = buildLandingAnalyticsContext(
+      { utm: "T", package: "2", parameter: "scotty", payment: "jazzcash" },
+      { landing: "landing2" },
+    );
+    trackLandingView(context);
+    expect(events[0]?.params).toMatchObject({
+      utm_source: "tiktok",
+      utm_medium: "paid_social",
+      utm_campaign: "scotty",
+      utm_content: "landing2",
+      campaign_source: "tiktok",
+      landing: "landing2",
+      package_id: "2",
+    });
   });
 
   it("recovers lp_context from localStorage when sessionStorage is empty (§3A)", () => {
@@ -173,6 +207,15 @@ describe("landing analytics session + events", () => {
     const rebuilt = rebuildLandingAnalyticsContext();
     expect(rebuilt.traffic_source).toBe("tiktok");
     expect(rebuilt.package_id).toBe("2");
+    expect(rebuilt.landing).toBe("landing2");
+  });
+
+  it("rebuild defaults to direct/mainLanding when attribution is missing (not TikTok landing2)", () => {
+    stubBrowser();
+    const rebuilt = rebuildLandingAnalyticsContext();
+    expect(rebuilt.traffic_source).toBe("direct");
+    expect(rebuilt.landing).toBe("mainLanding");
+    expect(rebuilt.package_id).toBe("default");
   });
 
   it("fires Subscribe even when session lp_context was cleared after JazzCash return", () => {

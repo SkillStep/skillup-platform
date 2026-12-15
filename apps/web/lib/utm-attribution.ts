@@ -65,7 +65,21 @@ export function buildPremiumAttribution(
     out[key] = clip(trimmed, key === "landingPath" ? 120 : key === "ttclid" ? 256 : 80);
   }
   if (out["utm"] && !out["utm_source"]) {
+    // Keep short codes (T/D/M) for billing/admin reports; GA4 maps these to tiktok/meta/direct.
     out["utm_source"] = out["utm"];
+  }
+  if (!out["utm_medium"] && out["utm"]) {
+    const code = out["utm"].trim().toUpperCase();
+    out["utm_medium"] =
+      code === "T" || code === "TIKTOK" || code === "M" || code === "META" || code === "FACEBOOK"
+        ? "paid_social"
+        : "none";
+  }
+  if (!out["utm_campaign"] && out["parameter"]) {
+    out["utm_campaign"] = out["parameter"];
+  }
+  if (!out["utm_content"] && out["landing"]) {
+    out["utm_content"] = out["landing"];
   }
   return out;
 }

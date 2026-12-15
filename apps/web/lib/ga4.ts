@@ -91,7 +91,13 @@ export function bootGa4(): boolean {
 
 /** Explicit page_view for Realtime / Tag Assistant. Never throws. */
 export function trackGa4PageView(
-  options: Readonly<{ pagePath?: string; pageTitle?: string; pageLocation?: string }> = {},
+  options: Readonly<{
+    pagePath?: string;
+    pageTitle?: string;
+    pageLocation?: string;
+    /** Campaign / acquisition params (landing, utm_source=tiktok, package, …). */
+    params?: Readonly<Record<string, string | number | boolean | undefined>>;
+  }> = {},
 ): void {
   try {
     const gtag = ensureGtag();
@@ -100,11 +106,16 @@ export function trackGa4PageView(
     const pagePath = options.pagePath ?? window.location.pathname;
     const pageLocation = options.pageLocation ?? window.location.href;
     const pageTitle = options.pageTitle ?? document.title;
-    gtag("event", "page_view", {
+    const cleaned: Record<string, string | number | boolean> = {
       page_path: pagePath,
       page_location: pageLocation,
       page_title: pageTitle,
-    });
+    };
+    for (const [key, value] of Object.entries(options.params ?? {})) {
+      if (value === undefined) continue;
+      cleaned[key] = value;
+    }
+    gtag("event", "page_view", cleaned);
   } catch {
     // Ignore analytics failures.
   }

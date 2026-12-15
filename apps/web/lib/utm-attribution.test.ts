@@ -24,6 +24,8 @@ describe("utm attribution", () => {
     ).toEqual({
       utm: "T",
       utm_source: "T",
+      utm_medium: "paid_social",
+      utm_campaign: "20percentoff",
       package: "2",
       parameter: "20percentoff",
       payment: "jazzcash",

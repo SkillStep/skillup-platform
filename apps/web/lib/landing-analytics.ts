@@ -25,6 +25,17 @@ export type LandingAnalyticsContext = Readonly<{
   conversion_event: "subscribe" | "purchase";
 }>;
 
+/** GA4 Traffic Acquisition source (classic names; internal utm_code stays T/D/M). */
+export function ga4SourceFromTraffic(traffic: TrafficSource): string {
+  if (traffic === "tiktok") return "tiktok";
+  if (traffic === "meta") return "meta";
+  return "direct";
+}
+
+export function ga4MediumFromTraffic(traffic: TrafficSource): string {
+  return traffic === "direct" ? "none" : "paid_social";
+}
+
 function trafficSourceFromUtm(utm: string): TrafficSource {
   const normalized = utm.trim().toUpperCase();
   if (normalized === "M" || normalized === "META" || normalized === "FACEBOOK") return "meta";
@@ -80,21 +91,85 @@ export function buildLandingAnalyticsContext(
   };
 }
 
+function landingSlugFromPath(pathname: string): string | undefined {
+  const path = pathname.split("?")[0] ?? "";
+  if (path === "/mainLanding" || path === "/mainLanding2") return path.slice(1);
+  const match = /^\/(landing\d+)$/.exec(path);
+  return match?.[1];
+}
+
 /**
  * Rebuild analytics context after JazzCash return when sessionStorage `lp_context` was
  * dropped (cross-origin host change, new tab, or private-mode quirks). Prefer durable
- * UTM attribution from localStorage; else fall back to TikTok landing2 defaults.
+ * UTM attribution from localStorage. Defaults are neutral (direct/mainLanding) — never
+ * invent TikTok landing2 when attribution is missing.
  */
 export function rebuildLandingAnalyticsContext(): LandingAnalyticsContext {
   const stored = readStoredAttribution();
+  const landing =
+    stored.landing?.trim() ||
+    landingSlugFromPath(stored.landingPath?.split("?")[0] ?? "") ||
+    "mainLanding";
   const campaign: LandingCampaign = {
-    utm: stored.utm?.trim() || "T",
-    package: stored.package?.trim() || "2",
-    parameter: stored.parameter?.trim() || "scotty",
+    utm: stored.utm?.trim() || "D",
+    package: stored.package?.trim() || "default",
+    parameter: stored.parameter?.trim() || "default",
     payment: stored.payment?.trim() || "jazzcash",
   };
-  const landing = stored.landing?.trim() || "landing2";
   return buildLandingAnalyticsContext(campaign, { landing });
+}
+
+/**
+ * Best-effort campaign context for page_view: URL query → lp_context → stored attribution.
+ */
+export function resolveGa4PageCampaignContext(
+  options: Readonly<{ pathname?: string; search?: string }> = {},
+): LandingAnalyticsContext | null {
+  if (typeof window === "undefined") return null;
+
+  const pathname = options.pathname ?? window.location.pathname;
+  const search = options.search ?? window.location.search;
+  const params = new URLSearchParams(search.startsWith("?") ? search : search ? `?${search}` : "");
+  const landingFromPath = landingSlugFromPath(pathname);
+
+  const utm = params.get("utm")?.trim() || params.get("utm_source")?.trim();
+  const packageId = params.get("package")?.trim();
+  const parameter = params.get("parameter")?.trim();
+  const payment = params.get("payment")?.trim();
+
+  if (landingFromPath && (utm || packageId || parameter)) {
+    return buildLandingAnalyticsContext(
+      {
+        utm: utm || "D",
+        package: packageId || "default",
+        parameter: parameter || "default",
+        payment: payment || "jazzcash",
+      },
+      { landing: landingFromPath },
+    );
+  }
+
+  const fromLp = readLandingAnalyticsContext();
+  if (fromLp) return fromLp;
+
+  const stored = readStoredAttribution();
+  if (!stored.utm && !stored.package && !stored.landing && !stored.landingPath) return null;
+
+  const landing =
+    stored.landing?.trim() ||
+    landingSlugFromPath(stored.landingPath?.split("?")[0] ?? "") ||
+    landingFromPath ||
+    "mainLanding";
+
+  return buildLandingAnalyticsContext(
+    {
+      utm: stored.utm?.trim() || "D",
+      package: stored.package?.trim() || "default",
+      parameter: stored.parameter?.trim() || "default",
+      payment: stored.payment?.trim() || "jazzcash",
+    },
+    { landing },
+  );
 }
 
 function readStorageJson<T>(storage: Storage | undefined, key: string): T | null {
@@ -170,18 +245,52 @@ function eventParams(
   context: LandingAnalyticsContext,
   extra: Readonly<Record<string, string | number | boolean | undefined>> = {},
 ): Record<string, string | number | boolean | undefined> {
+  const source = ga4SourceFromTraffic(context.traffic_source);
+  const medium = ga4MediumFromTraffic(context.traffic_source);
   return {
+    // SkillUp custom dimensions (register in GA4 Admin → Custom definitions)
     traffic_source: context.traffic_source,
     utm_code: context.utm_code,
     package_id: context.package_id,
     banner_parameter: context.banner_parameter,
     landing: context.landing,
+    campaign_landing: context.landing,
+    campaign_package: context.package_id,
+    campaign_parameter: context.banner_parameter,
+    plan_code: context.plan_code,
+    // Classic acquisition (Traffic Acquisition: TikTok vs direct/default)
+    utm_source: source,
+    utm_medium: medium,
+    utm_campaign: context.banner_parameter,
+    utm_content: context.landing,
+    campaign_source: source,
+    campaign_medium: medium,
+    campaign_name: context.banner_parameter,
+    campaign_content: context.landing,
     currency: context.currency,
     value: context.value,
     item_id: context.item_id,
     item_name: context.item_name,
     ...extra,
   };
+}
+
+function pushGtmDataLayer(
+  eventName: string,
+  params: Readonly<Record<string, string | number | boolean | undefined>>,
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dataLayer = window.dataLayer ?? [];
+    const row: Record<string, string | number | boolean> = { event: eventName };
+    for (const [key, value] of Object.entries(params)) {
+      if (value === undefined) continue;
+      row[key] = value;
+    }
+    window.dataLayer.push(row);
+  } catch {
+    // Ignore analytics failures.
+  }
 }
 
 function dualSendTikTok(
@@ -217,6 +326,7 @@ export function trackLandingView(context: LandingAnalyticsContext): void {
   const params = eventParams(context);
   logGa4Event("landing_view", params);
   logGa4Event("view_item", params);
+  pushGtmDataLayer("skillup_landing_view", params);
   // TikTok (client-approved): PageView + ViewContent on landing open (Pixel + Events API).
   dualSendTikTok("PageView", params);
   dualSendTikTok("ViewContent", params);
@@ -227,6 +337,7 @@ export function trackAddToCart(context: LandingAnalyticsContext): void {
   const params = eventParams(context, { user_state: "new" });
   logGa4Event("add_to_cart", params);
   logGa4Event("begin_checkout", eventParams(context));
+  pushGtmDataLayer("skillup_begin_checkout", params);
   // TikTok (client-approved): Subscribe button → InitiateCheckout; JazzCash MSISDN → AddPaymentInfo.
   // Do not fire AddToCart on TikTok. Dual-send Pixel + Events API with shared event_id.
   dualSendTikTok("InitiateCheckout", params);
@@ -290,6 +401,12 @@ export function trackPaymentConversion(
   ensureTikTokPixel();
   // Mark after attempting beacons so a no-op Pixel load can still retry on refresh.
   logGa4Event(context.conversion_event, conversionParams);
+  // Mirror as purchase when yearly; monthly stays subscribe. Always notify GTM once.
+  if (context.conversion_event === "purchase") {
+    pushGtmDataLayer("skillup_purchase", conversionParams);
+  } else {
+    pushGtmDataLayer("skillup_subscribe", conversionParams);
+  }
   // TikTok (client-approved): Subscribe only on successful subscription.
   // Shared event_id = order id for Pixel + Events API dedupe. No CompletePayment.
   dualSendTikTok("Subscribe", conversionParams, {
