@@ -1,0 +1,8 @@
+[Unit]
+Description=Run SkillUp staging assessment monitoring every five minutes
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+Unit=skillup-expansion-monitor.service
+[Install]
+WantedBy=timers.target
