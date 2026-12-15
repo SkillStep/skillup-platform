@@ -1,0 +1,9 @@
+# Deployment preflight and learning-quality analytics (draft)
+
+Preflight is an offline structural gate. Provide protected exact-SHA engineering report and separately owner-supplied current staging observation, immutable candidate/previous image digests, DB identity and migration journal digests, backup and restored archive SHA-256, table comparison result, forward-compatibility and unresolved P0/P1 list. Flags OFF. It rejects stale observations (>15 minutes), backup/restore older than 24 hours, mismatched pins, nonadditive changes and automatic DB restoration. It cannot authenticate the source of the evidence. No deployment, backup, restore or owner approval is performed.
+
+    node tools/v2-deployment-preflight.mjs /private/preflight.json /private/engineering.json /private/new-preflight-result.json
+
+The exact schema is illustrated by the synthetic test fixture. The owner must verify actual image digests and backup bytes, live deployment identity, restore and migration journal separately; the tool never returns deployment permission.
+
+Learning quality: use existing authorized read-only connection to run tools/sql/v2-learning-quality.sql. It reports 30-day started-run cohort, current state, first objective accuracy (firstCorrect/firstObjective), retry success (retryCorrect/retries), six-module completion and seven-day inactive incomplete learners (proxy for drop-off, not confirmed abandonment). Denominators included; zero denominator means unavailable. Groups with fewer than ten learners suppressed, no user IDs or answers returned. Counts are aggregate snapshots, not causal comparisons; mixed version histories and late settlements can change results. Do not join with personal or marketing data; no production scheduling or dashboard install. Threshold and retention subject to privacy approval. CI tests isolated PostgreSQL only.
