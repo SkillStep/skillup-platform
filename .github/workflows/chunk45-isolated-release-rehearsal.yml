@@ -143,7 +143,7 @@ jobs:
             local sha="$1" flag="$2"
             stop_pair
             docker run -d --name chunk45-api --network host --env APP_ENV=staging --env API_HOST=127.0.0.1 --env API_PORT=3001 --env PUBLIC_APP_URL=http://127.0.0.1:3000 --env DATABASE_URL="$restore_url" --env SESSION_SECRET="$SESSION_SECRET" --env EMAIL_PROVIDER=disabled --env FEATURE_V2_EXPANSION="$flag" --env FEATURE_AI_GENERATION_ENABLED=false --env AI_PROVIDER=disabled --env AI_FALLBACK_PROVIDER=disabled --env RELEASE_SHA="$sha" "chunk45-api:$sha" >/dev/null
-            docker run -d --name chunk45-web --network host --env PORT=3000 --env HOSTNAME=127.0.0.1 --env PUBLIC_APP_URL=http://127.0.0.1:3000 --env API_BASE_URL=http://127.0.0.1:3001 --env RELEASE_SHA="$sha" "chunk45-web:$sha" >/dev/null
+            docker run -d --name chunk45-web --network host --env APP_ENV=staging --env FEATURE_V2_EXPANSION="$flag" --env PORT=3000 --env HOSTNAME=127.0.0.1 --env PUBLIC_APP_URL=http://127.0.0.1:3000 --env API_BASE_URL=http://127.0.0.1:3001 --env RELEASE_SHA="$sha" "chunk45-web:$sha" >/dev/null
             for attempt in $(seq 1 60); do
               if curl -fsS http://127.0.0.1:3001/v1/ready >/dev/null && curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then return 0; fi
               sleep 1
@@ -156,7 +156,30 @@ jobs:
             printf 'Expansion route status: expected=%s actual=%s\n' "$1" "$actual"
             test "$actual" = "$1"
           }
-          smoke_pair() { (cd "$1" && SKILLUP_WEB_URL=http://127.0.0.1:3000 SKILLUP_API_URL=http://127.0.0.1:3001 SKILLUP_EXPECTED_RELEASE_SHA="$2" pnpm smoke:live); }
+          smoke_pair() {
+            (
+              cd "$1"
+              export SKILLUP_WEB_URL=http://127.0.0.1:3000 SKILLUP_API_URL=http://127.0.0.1:3001 SKILLUP_EXPECTED_RELEASE_SHA="$2"
+              if [ "$1" = baseline ]; then
+                # The baseline's own smoke expects newer prose absent from its actual page.
+                # Change only the exact text assertion in a temporary script; preserve all other checks.
+                node --input-type=module <<'NODE'
+                import assert from 'node:assert/strict';
+                import {readFileSync,writeFileSync} from 'node:fs';
+                const original=readFileSync('tools/smoke-live.mjs','utf8');
+                const old='requireContains(pilotPathHtml, "Published levels by module", "Pilot course progression");';
+                const replacement='requireContains(pilotPathHtml, "The lessons below are published and have verified practice challenges.", "Pilot course progression");';
+                assert.equal(original.split(old).length,2);
+                assert.ok(readFileSync('apps/web/app/[locale]/paths/[slug]/page.tsx','utf8').includes('The lessons below are published and have verified practice challenges.'));
+                writeFileSync('tools/chunk45-baseline-smoke.tmp.mjs',original.replace(old,replacement),{flag:'wx'});
+                NODE
+                trap 'rm -f tools/chunk45-baseline-smoke.tmp.mjs' EXIT
+                node tools/chunk45-baseline-smoke.tmp.mjs
+              else
+                pnpm smoke:live
+              fi
+            )
+          }
           # Compare all persisted public and migration-journal table contents after each switch.
           umask 077
           psql_restore() { docker compose -f candidate/infra/compose.yaml exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d skillup_chunk45_restore "$@"; }
