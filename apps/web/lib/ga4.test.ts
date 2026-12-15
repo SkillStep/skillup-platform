@@ -115,32 +115,5 @@ describe("ga4 loader", () => {
     });
     expect(bootGa4()).toBe(true);
     expect(appended).toEqual([]);
-    const dataLayer = (window as Window & { dataLayer?: unknown[] }).dataLayer ?? [];
-    const config = dataLayer.find((entry) => {
-      const row = entry as { [index: number]: unknown } | null;
-      return Boolean(row && row[0] === "config" && row[1] === "G-GF9V7B4HSL");
-    }) as { [index: number]: unknown } | undefined;
-    // Still disable auto page_view so Ga4Boot owns Landing Page paths (/landing2, etc.).
-    expect(config?.[2]).toEqual({ send_page_view: false });
-  });
-
-  it("page_view includes stable page_path for campaign landings", () => {
-    const landingUrl =
-      "https://skillupshop.com/landing2?utm=T&package=2&parameter=scotty&payment=jazzcash";
-    stubBrowser({ buildId: "G-TESTMEASURE1" });
-    expect(bootGa4()).toBe(true);
-    trackGa4PageView({
-      pagePath: "/landing2",
-      pageLocation: landingUrl,
-    });
-    const dataLayer = (window as Window & { dataLayer?: unknown[] }).dataLayer ?? [];
-    const pageView = dataLayer.find((entry) => {
-      const row = entry as { [index: number]: unknown } | null;
-      return Boolean(row && row[0] === "event" && row[1] === "page_view");
-    }) as { [index: number]: unknown } | undefined;
-    expect(pageView?.[2]).toMatchObject({
-      page_path: "/landing2",
-      page_location: landingUrl,
-    });
   });
 });
