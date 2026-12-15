@@ -1,0 +1,19 @@
+name: Guarded expansion operations tests
+on:
+  push:
+    branches: [qa/v2-guarded-operations-20261215]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Verify guarded operations using synthetic evidence and mocked delivery
+        run: node --test tools/expansion-ops.test.mjs tools/expansion-monitor.test.mjs tools/staging-handover-check.test.mjs
