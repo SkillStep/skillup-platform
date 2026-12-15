@@ -8,8 +8,19 @@ const sha = /^[a-f0-9]{40}$/;
 const digest = /^sha256:[a-f0-9]{64}$/;
 const hex = /^[a-f0-9]{64}$/;
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const fresh = (date, now, max) => Number.isFinite(Date.parse(date)) && Date.parse(date) <= now && now - Date.parse(date) <= max;
-const gates = ["latest_staging_and_pr", "merge_preview_tree_identity", "rehearsal_harness_parent", "private_exact_contract_pin", "quality", "seed", "private_integration", "content_mapping", "rollback"];
+const fresh = (date, now, max) =>
+  Number.isFinite(Date.parse(date)) && Date.parse(date) <= now && now - Date.parse(date) <= max;
+const gates = [
+  "latest_staging_and_pr",
+  "merge_preview_tree_identity",
+  "rehearsal_harness_parent",
+  "private_exact_contract_pin",
+  "quality",
+  "seed",
+  "private_integration",
+  "content_mapping",
+  "rollback",
+];
 
 export function preflight(plan, evidence, now = Date.now()) {
   assert.equal(plan.schemaVersion, "skillup-deployment-preflight-v1");
@@ -43,17 +54,35 @@ export function preflight(plan, evidence, now = Date.now()) {
   assert.match(plan.migrations.observedJournalSha256, hex);
   assert.equal(plan.migrations.baselineJournalSha256, plan.migrations.observedJournalSha256);
   assert.match(plan.migrations.candidateJournalSha256, hex);
-  for (const [pair, commit] of [[plan.candidateImages, plan.candidateSha], [plan.previousImages, plan.baselineSha]]) {
+  for (const [pair, commit] of [
+    [plan.candidateImages, plan.candidateSha],
+    [plan.previousImages, plan.baselineSha],
+  ]) {
     assert.equal(pair.releaseSha, commit);
     assert.match(pair.apiDigest, digest);
     assert.match(pair.webDigest, digest);
     assert.notEqual(pair.apiDigest, pair.webDigest);
   }
-  assert.ok(plan.rollback.forwardSchemaCompatible === true && plan.rollback.restoreAutomatically === false);
+  assert.ok(
+    plan.rollback.forwardSchemaCompatible === true && plan.rollback.restoreAutomatically === false,
+  );
   assert.equal(plan.rollback.candidateSha, plan.candidateSha);
   assert.equal(plan.rollback.previousSha, plan.baselineSha);
-  assert.ok(Array.isArray(plan.unresolvedCriticalOrHigh) && plan.unresolvedCriticalOrHigh.length === 0);
-  return { schemaVersion: "skillup-deployment-preflight-result-v1", generatedAt: new Date(now).toISOString(), candidateSha: plan.candidateSha, baselineSha: plan.baselineSha, evidenceSha256: hash(evidence), decision: "STRUCTURAL_PREFLIGHT_PASS_OWNER_VERIFICATION_REQUIRED", deploymentAuthorized: false, productionAuthorized: false, limitations: "Owner-supplied metadata is not independently authenticated. Verify live host, image digests, backup bytes, actual restored data and approvals before deployment." };
+  assert.ok(
+    Array.isArray(plan.unresolvedCriticalOrHigh) && plan.unresolvedCriticalOrHigh.length === 0,
+  );
+  return {
+    schemaVersion: "skillup-deployment-preflight-result-v1",
+    generatedAt: new Date(now).toISOString(),
+    candidateSha: plan.candidateSha,
+    baselineSha: plan.baselineSha,
+    evidenceSha256: hash(evidence),
+    decision: "STRUCTURAL_PREFLIGHT_PASS_OWNER_VERIFICATION_REQUIRED",
+    deploymentAuthorized: false,
+    productionAuthorized: false,
+    limitations:
+      "Owner-supplied metadata is not independently authenticated. Verify live host, image digests, backup bytes, actual restored data and approvals before deployment.",
+  };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
