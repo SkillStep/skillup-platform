@@ -164,15 +164,15 @@ jobs:
                 # The baseline's own smoke expects newer prose absent from its actual page.
                 # Change only the exact text assertion in a temporary script; preserve all other checks.
                 node --input-type=module <<'NODE'
-                import assert from 'node:assert/strict';
-                import {readFileSync,writeFileSync} from 'node:fs';
-                const original=readFileSync('tools/smoke-live.mjs','utf8');
-                const old='requireContains(pilotPathHtml, "Published levels by module", "Pilot course progression");';
-                const replacement='requireContains(pilotPathHtml, "The lessons below are published and have verified practice challenges.", "Pilot course progression");';
-                assert.equal(original.split(old).length,2);
-                assert.ok(readFileSync('apps/web/app/[locale]/paths/[slug]/page.tsx','utf8').includes('The lessons below are published and have verified practice challenges.'));
-                writeFileSync('tools/chunk45-baseline-smoke.tmp.mjs',original.replace(old,replacement),{flag:'wx'});
-                NODE
+          import assert from 'node:assert/strict';
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const original=readFileSync('tools/smoke-live.mjs','utf8');
+          const old='requireContains(pilotPathHtml, "Published levels by module", "Pilot course progression");';
+          const replacement='requireContains(pilotPathHtml, "The lessons below are published and have verified practice challenges.", "Pilot course progression");';
+          assert.equal(original.split(old).length,2);
+          assert.ok(readFileSync('apps/web/app/[locale]/paths/[slug]/page.tsx','utf8').includes('The lessons below are published and have verified practice challenges.'));
+          writeFileSync('tools/chunk45-baseline-smoke.tmp.mjs',original.replace(old,replacement),{flag:'wx'});
+          NODE
                 trap 'rm -f tools/chunk45-baseline-smoke.tmp.mjs' EXIT
                 node tools/chunk45-baseline-smoke.tmp.mjs
               else
