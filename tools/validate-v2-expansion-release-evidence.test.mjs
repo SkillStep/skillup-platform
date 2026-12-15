@@ -45,18 +45,42 @@ test("complete synthetic evidence still does not authorize release", () => {
   assert.equal(result.publicationAllowed, false);
 });
 const negatives = {
-  "wrong commit": (m) => { m.platformCommit = "f".repeat(40); },
-  "missing bank": (m) => { m.banks.pop(); },
-  "duplicate module": (m) => { m.banks[1].canonicalModuleId = m.banks[0].canonicalModuleId; },
-  "duplicate version": (m) => { m.banks[1].moduleVersionId = m.banks[0].moduleVersionId; },
-  "missing grading approval": (m) => { m.banks[0].approvals.pop(); },
-  "stale approval": (m) => { m.banks[0].approvals[0].contentDigest = digest; },
-  "publisher self-approval": (m) => { m.banks[0].approvals[0].reviewerId = m.banks[0].publisherId; },
-  "duplicate reviewer": (m) => { m.banks[0].approvals[1].reviewerId = m.banks[0].approvals[0].reviewerId; },
-  "pending approval": (m) => { m.banks[0].approvals[0].status = "pending"; },
-  "missing QA evidence": (m) => { delete m.stagingQaEvidenceDigest; },
-  "wrong inventory digest": (m) => { m.banks[0].inventoryDigest = "d".repeat(64); },
-  "unauthorized activation": (m) => { m.activationAllowed = true; },
+  "wrong commit": (m) => {
+    m.platformCommit = "f".repeat(40);
+  },
+  "missing bank": (m) => {
+    m.banks.pop();
+  },
+  "duplicate module": (m) => {
+    m.banks[1].canonicalModuleId = m.banks[0].canonicalModuleId;
+  },
+  "duplicate version": (m) => {
+    m.banks[1].moduleVersionId = m.banks[0].moduleVersionId;
+  },
+  "missing grading approval": (m) => {
+    m.banks[0].approvals.pop();
+  },
+  "stale approval": (m) => {
+    m.banks[0].approvals[0].contentDigest = digest;
+  },
+  "publisher self-approval": (m) => {
+    m.banks[0].approvals[0].reviewerId = m.banks[0].publisherId;
+  },
+  "duplicate reviewer": (m) => {
+    m.banks[0].approvals[1].reviewerId = m.banks[0].approvals[0].reviewerId;
+  },
+  "pending approval": (m) => {
+    m.banks[0].approvals[0].status = "pending";
+  },
+  "missing QA evidence": (m) => {
+    delete m.stagingQaEvidenceDigest;
+  },
+  "wrong inventory digest": (m) => {
+    m.banks[0].inventoryDigest = "d".repeat(64);
+  },
+  "unauthorized activation": (m) => {
+    m.activationAllowed = true;
+  },
 };
 for (const [name, mutate] of Object.entries(negatives)) {
   test("rejects " + name, () => {

@@ -41,7 +41,11 @@ const server = createServer((request, response) => {
   if (request.url === "/bundle.js") {
     response.setHeader("content-type", "application/javascript");
     response.end(bundle.outputFiles[0].contents);
-  } else if (request.url === "/" || request.url === "/review" || request.url === "/expansion/review") {
+  } else if (
+    request.url === "/" ||
+    request.url === "/review" ||
+    request.url === "/expansion/review"
+  ) {
     response.setHeader("content-type", "text/html; charset=utf-8");
     response.end(html);
   } else {
@@ -152,7 +156,8 @@ async function reviewer(page, expansion = false) {
     ),
   };
   let requests = 0;
-  await page.route(`**/api/v1/assessments/${expansion ? "expansion" : "v2"}/reviews**`, async (route) => {
+  const pattern = `**/api/v1/assessments/${expansion ? "expansion" : "v2"}/reviews**`;
+  await page.route(pattern, async (route) => {
     const request = route.request();
     if (request.url().endsWith(expansion ? "/settle" : "/settlement")) {
       requests++;

@@ -285,25 +285,34 @@ try {
   assert.deepEqual(await service.reviewQueue(second), []);
   await assert.rejects(service.reviewDetail(second, written[0].id), { statusCode: 404 });
   assert.deepEqual(await service.reviewQueue(accessibility), []);
-  await assert.rejects(service.assignReviewer(subject, bank, {
-    reviewerId: accessibility,
-    hours: 1,
-    confirmation: "ASSIGN_EXPANSION_REVIEWER",
-  }), { statusCode: 404 });
+  await assert.rejects(
+    service.assignReviewer(subject, bank, {
+      reviewerId: accessibility,
+      hours: 1,
+      confirmation: "ASSIGN_EXPANSION_REVIEWER",
+    }),
+    { statusCode: 404 },
+  );
   const grant = await service.assignReviewer(publisher, bank, {
     reviewerId: accessibility,
     hours: 1,
     confirmation: "ASSIGN_EXPANSION_REVIEWER",
   });
   assert.equal(grant.reviewerId, accessibility);
-  await assert.rejects(service.assignReviewer(publisher, bank, {
-    reviewerId: accessibility,
-    hours: 1,
-    confirmation: "ASSIGN_EXPANSION_REVIEWER",
-  }), { statusCode: 404 });
+  await assert.rejects(
+    service.assignReviewer(publisher, bank, {
+      reviewerId: accessibility,
+      hours: 1,
+      confirmation: "ASSIGN_EXPANSION_REVIEWER",
+    }),
+    { statusCode: 404 },
+  );
   const assigned = await service.reviewQueue(accessibility);
   assert.equal(assigned.length, 2);
-  await pool.query("update v2x_reviewer_grants set revoked_at=now() where bank_id=$1 and reviewer_id=$2", [bank, accessibility]);
+  await pool.query(
+    "update v2x_reviewer_grants set revoked_at=now() where bank_id=$1 and reviewer_id=$2",
+    [bank, accessibility],
+  );
   assert.deepEqual(await service.reviewQueue(accessibility), []);
   await assert.rejects(service.reviewDetail(accessibility, written[0].id), { statusCode: 404 });
   const queue = await service.reviewQueue(subject);
@@ -323,7 +332,13 @@ try {
     assert.equal(detail.anchors.accuracy.length, 6);
     assert.equal(detail.response, "Synthetic written response for manual assessment.");
     assert.deepEqual(Object.keys(detail).sort(), [
-      "anchors", "attemptId", "evaluatorVersion", "prompt", "reference", "response", "reviewMode",
+      "anchors",
+      "attemptId",
+      "evaluatorVersion",
+      "prompt",
+      "reference",
+      "response",
+      "reviewMode",
     ]);
     await assert.rejects(service.settleWritten(subject, row.id, rubric, "stale-version"), {
       statusCode: 409,

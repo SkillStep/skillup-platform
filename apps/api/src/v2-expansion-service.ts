@@ -57,20 +57,24 @@ const reviewEvaluation = z.object({
     type: z.literal("written"),
     rubricVersionId: revision,
     reference: z.string().min(1).max(10000),
-    criteria: z.array(
-      z.object({
-        key: reviewCriterion,
-        anchors: z.array(z.string().min(1).max(10000)).length(6),
-      }),
-    ).length(5),
+    criteria: z
+      .array(
+        z.object({
+          key: reviewCriterion,
+          anchors: z.array(z.string().min(1).max(10000)).length(6),
+        }),
+      )
+      .length(5),
   }),
 });
 const reviewSettlement = z.object({ evaluatorVersion: revision, criteria: rubric }).strict();
-const reviewerAssignment = z.object({
-  reviewerId: uuid,
-  hours: z.number().int().min(1).max(168),
-  confirmation: z.literal("ASSIGN_EXPANSION_REVIEWER"),
-}).strict();
+const reviewerAssignment = z
+  .object({
+    reviewerId: uuid,
+    hours: z.number().int().min(1).max(168),
+    confirmation: z.literal("ASSIGN_EXPANSION_REVIEWER"),
+  })
+  .strict();
 
 // Same scope for queue, detail and settlement; never return learner identity or raw evaluator.
 const reviewScope = `
@@ -547,7 +551,9 @@ export function createExpansionService(pool: Pool, enabled = false) {
           prompt: item.prompt,
           response: input.value,
           reference: evaluation.reference,
-          anchors: Object.fromEntries(evaluation.criteria.map(({ key, anchors }) => [key, anchors])),
+          anchors: Object.fromEntries(
+            evaluation.criteria.map(({ key, anchors }) => [key, anchors]),
+          ),
         };
       });
     },
@@ -673,12 +679,20 @@ export function registerExpansionRoutes(
   });
   app.get("/v1/assessments/expansion/reviews", async (request, reply) => {
     reply.header("cache-control", "private, no-store");
-    const reviewer = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const reviewer = await requireAuthenticatedLearner(
+      request,
+      options.config,
+      options.authService,
+    );
     return options.service.reviewQueue(reviewer.id);
   });
   app.get("/v1/assessments/expansion/reviews/:attemptId", async (request, reply) => {
     reply.header("cache-control", "private, no-store");
-    const reviewer = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const reviewer = await requireAuthenticatedLearner(
+      request,
+      options.config,
+      options.authService,
+    );
     const { attemptId } = z.object({ attemptId: uuid }).parse(request.params);
     return options.service.reviewDetail(reviewer.id, attemptId);
   });
@@ -686,7 +700,11 @@ export function registerExpansionRoutes(
     reply.header("cache-control", "private, no-store");
     requireTrustedRequestOrigin(request, options.config);
     if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
-    const publisher = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const publisher = await requireAuthenticatedLearner(
+      request,
+      options.config,
+      options.authService,
+    );
     const { bankId } = z.object({ bankId: uuid }).parse(request.params);
     return options.service.assignReviewer(publisher.id, bankId, request.body);
   });
@@ -708,6 +726,11 @@ export function registerExpansionRoutes(
       input.data.criteria,
       input.data.evaluatorVersion,
     );
-    return { attemptId: result.attemptId, awardedPoints: result.points, maxPoints: 25, status: "settled" };
+    return {
+      attemptId: result.attemptId,
+      awardedPoints: result.points,
+      maxPoints: 25,
+      status: "settled",
+    };
   });
 }
