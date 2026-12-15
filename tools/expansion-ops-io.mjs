@@ -44,7 +44,7 @@ export function writeNew(path, value) {
   writeFileSync(path, JSON.stringify(value, null, 2) + "\n", { mode: 0o600, flag: "wx" });
 }
 export function replaceState(dir, value, filename = "state.json") {
-  assert.ok(["state.json", "monitor.json"].includes(filename));
+  assert.ok(["state.json", "monitor.json", "heartbeat.json"].includes(filename));
   ownerDir(dir);
   const tmp = join(dir, "state-" + randomUUID() + ".tmp");
   writeNew(tmp, value);

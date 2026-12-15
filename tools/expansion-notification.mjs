@@ -10,6 +10,7 @@ const codes = new Set([
   "EXPANSION_5XX",
   "THROTTLE_SPIKE",
   "INPUT_UNAVAILABLE",
+  "MONITOR_HEARTBEAT_MISSED",
 ]);
 const severities = new Set(["BLOCKED", "CRITICAL", "WARNING"]);
 const sha = /^[a-f0-9]{40}$/;

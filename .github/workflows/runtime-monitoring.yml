@@ -1,0 +1,45 @@
+name: Runtime admission and monitoring collector tests
+on:
+  push:
+    branches: [qa/v2-runtime-monitoring-20261215]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U test" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Verify admission, collector, heartbeat and existing operations
+        run: node --test tools/expansion-runtime-monitoring.test.mjs tools/expansion-ops.test.mjs tools/expansion-monitor.test.mjs tools/staging-handover-check.test.mjs
+      - name: Validate authority history and revocation on disposable PostgreSQL
+        env:
+          PGPASSWORD: test-only
+        run: |
+          set -euo pipefail
+          pg() { psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U test -d test "$@"; }
+          pg -f tools/sql/v2-expansion-activation-authority.sql
+          pg -c "insert into v2x_activation_authority(generation,request_id,envelope_digest,platform_commit) values (1,'00000000-0000-4000-8000-000000000001',repeat('a',64),repeat('b',40))"
+          test "$(pg -c 'select enabled from v2x_activation_authority')" = f
+          pg -c "update v2x_activation_authority set generation=2,request_id='00000000-0000-4000-8000-000000000002',enabled=true"
+          pg -c "update v2x_activation_authority set generation=3,request_id='00000000-0000-4000-8000-000000000003',enabled=false,revoked_at=now()"
+          if pg -c "update v2x_activation_authority set generation=4,request_id='00000000-0000-4000-8000-000000000002',enabled=true,revoked_at=null"; then exit 1; fi
+          if pg -c "update v2x_activation_authority set generation=2,request_id='00000000-0000-4000-8000-000000000004'"; then exit 1; fi
+          if pg -c "delete from v2x_activation_authority"; then exit 1; fi
+          test "$(pg -c 'select count(*) from v2x_activation_history')" = 3
+          test "$(pg -c 'select enabled from v2x_activation_authority')" = f
+          echo "Authority SQL monotonic history, revocation and replay protection passed"
