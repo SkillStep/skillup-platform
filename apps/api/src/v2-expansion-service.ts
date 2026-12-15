@@ -813,26 +813,29 @@ export function registerExpansionRoutes(
     const { bankId } = z.object({ bankId: uuid }).parse(request.params);
     return options.service.assignReviewer(publisher.id, bankId, request.body, request.id);
   });
-  app.patch("/v1/assessments/expansion/banks/:bankId/reviewers/:reviewerId", async (request, reply) => {
-    reply.header("cache-control", "private, no-store");
-    requireTrustedRequestOrigin(request, options.config);
-    if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
-    const publisher = await requireAuthenticatedLearner(
-      request,
-      options.config,
-      options.authService,
-    );
-    const { bankId, reviewerId } = z
-      .object({ bankId: uuid, reviewerId: uuid })
-      .parse(request.params);
-    return options.service.changeReviewerGrant(
-      publisher.id,
-      bankId,
-      reviewerId,
-      request.body,
-      request.id,
-    );
-  });
+  app.patch(
+    "/v1/assessments/expansion/banks/:bankId/reviewers/:reviewerId",
+    async (request, reply) => {
+      reply.header("cache-control", "private, no-store");
+      requireTrustedRequestOrigin(request, options.config);
+      if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
+      const publisher = await requireAuthenticatedLearner(
+        request,
+        options.config,
+        options.authService,
+      );
+      const { bankId, reviewerId } = z
+        .object({ bankId: uuid, reviewerId: uuid })
+        .parse(request.params);
+      return options.service.changeReviewerGrant(
+        publisher.id,
+        bankId,
+        reviewerId,
+        request.body,
+        request.id,
+      );
+    },
+  );
   app.post("/v1/assessments/expansion/reviews/:attemptId/settle", async (request, reply) => {
     reply.header("cache-control", "private, no-store");
     requireTrustedRequestOrigin(request, options.config);

@@ -17,6 +17,10 @@ if (
   throw new Error("Isolated synthetic expansion database required.");
 }
 const pool = new Pool({ connectionString: url.toString(), max: 4 });
+let reviewPool;
+let untrustedPool;
+let reviewRoleCreated = false;
+let untrustedRoleCreated = false;
 const root = await mkdtemp(join(tmpdir(), "skillup-expansion-test-"));
 await chmod(root, 0o700);
 try {
@@ -190,6 +194,80 @@ try {
     ]);
   }
   const service = createExpansionService(pool, true);
+  // Only CI disposable database; no production or persistent roles.
+  await pool.query("create role v2x_ci_untrusted noinherit nologin");
+  untrustedRoleCreated = true;
+  untrustedPool = new Pool({
+    connectionString: url.toString(),
+    options: "-c role=v2x_ci_untrusted",
+    max: 1,
+  });
+  assert.equal(
+    (await untrustedPool.query("select current_user")).rows[0].current_user,
+    "v2x_ci_untrusted",
+  );
+  for (const relation of [
+    "v2x_banks",
+    "v2x_slots",
+    "v2x_variants",
+    "v2x_evaluators",
+    "v2x_approvals",
+    "v2x_releases",
+    "v2x_grants",
+    "v2x_runs",
+    "v2x_attempts",
+    "v2x_manual_reviews",
+    "v2x_reviewer_grants",
+  ]) {
+    await assert.rejects(untrustedPool.query(`select * from ${relation} limit 0`), {
+      code: "42501",
+    });
+  }
+  await assert.rejects(
+    untrustedPool.query("select v2_has_editorial_role($1,'publisher')", [publisher]),
+    { code: "42501" },
+  );
+  await pool.query("create role v2x_ci_review_api noinherit nologin");
+  reviewRoleCreated = true;
+  await pool.query(`
+    grant usage on schema public to v2x_ci_review_api;
+    grant select on v2x_banks,v2x_slots,v2x_variants,v2x_evaluators,
+      v2x_releases,v2x_runs,v2x_attempts,v2x_manual_reviews,v2x_reviewer_grants
+      to v2x_ci_review_api;
+    grant select(id,status) on users to v2x_ci_review_api;
+    grant select(user_id,status) on admin_principals to v2x_ci_review_api;
+    grant select(user_id,role,revoked_at,expires_at) on admin_role_assignments to v2x_ci_review_api;
+    grant execute on function v2_has_editorial_role(uuid,text) to v2x_ci_review_api;
+    grant insert on v2x_manual_reviews,v2x_reviewer_grants,privileged_audit_events
+      to v2x_ci_review_api;
+    grant update(state,unlock_at) on v2x_runs to v2x_ci_review_api;
+    grant update(expires_at,revoked_at) on v2x_reviewer_grants to v2x_ci_review_api;
+  `);
+  reviewPool = new Pool({
+    connectionString: url.toString(),
+    options: "-c role=v2x_ci_review_api",
+    max: 4,
+  });
+  assert.equal(
+    (await reviewPool.query("select current_user")).rows[0].current_user,
+    "v2x_ci_review_api",
+  );
+  const reviewService = createExpansionService(reviewPool, true);
+  for (const statement of [
+    "update v2x_evaluators set hint=null where false",
+    "update v2x_releases set withdrawn_at=now() where false",
+    "delete from v2x_reviewer_grants where false",
+    "update v2x_reviewer_grants set granted_by=null where false",
+    "update v2x_manual_reviews set points=0 where false",
+    "delete from v2x_attempts where false",
+    "update privileged_audit_events set reason='unauthorized' where false",
+    "delete from privileged_audit_events where false",
+    "select * from privileged_audit_events limit 0",
+    "update users set status='active' where false",
+  ]) {
+    await assert.rejects(reviewPool.query(statement), { code: "42501" });
+  }
+  console.log("Expansion isolated database role denial checks passed (22).");
   await assert.rejects(service.start(learner, target.module_id, target.locale), {
     statusCode: 404,
   });
@@ -282,48 +360,48 @@ try {
     ])
   ).rows;
   assert.equal(written.length, 2);
-  assert.deepEqual(await service.reviewQueue(second), []);
-  await assert.rejects(service.reviewDetail(second, written[0].id), { statusCode: 404 });
-  assert.deepEqual(await service.reviewQueue(accessibility), []);
+  assert.deepEqual(await reviewService.reviewQueue(second), []);
+  await assert.rejects(reviewService.reviewDetail(second, written[0].id), { statusCode: 404 });
+  assert.deepEqual(await reviewService.reviewQueue(accessibility), []);
   await assert.rejects(
-    service.assignReviewer(subject, bank, {
+    reviewService.assignReviewer(subject, bank, {
       reviewerId: accessibility,
       hours: 1,
       confirmation: "ASSIGN_EXPANSION_REVIEWER",
     }),
     { statusCode: 404 },
   );
-  const grant = await service.assignReviewer(publisher, bank, {
+  const grant = await reviewService.assignReviewer(publisher, bank, {
     reviewerId: accessibility,
     hours: 1,
     confirmation: "ASSIGN_EXPANSION_REVIEWER",
   });
   assert.equal(grant.reviewerId, accessibility);
   await assert.rejects(
-    service.assignReviewer(publisher, bank, {
+    reviewService.assignReviewer(publisher, bank, {
       reviewerId: accessibility,
       hours: 1,
       confirmation: "ASSIGN_EXPANSION_REVIEWER",
     }),
     { statusCode: 404 },
   );
-  const assigned = await service.reviewQueue(accessibility);
+  const assigned = await reviewService.reviewQueue(accessibility);
   assert.equal(assigned.length, 2);
   const renewal = { action: "renew", hours: 2, confirmation: "RENEW_EXPANSION_REVIEWER" };
   const revocation = { action: "revoke", confirmation: "REVOKE_EXPANSION_REVIEWER" };
-  await assert.rejects(service.changeReviewerGrant(subject, bank, accessibility, renewal), {
+  await assert.rejects(reviewService.changeReviewerGrant(subject, bank, accessibility, renewal), {
     statusCode: 404,
   });
-  const renewed = await service.changeReviewerGrant(publisher, bank, accessibility, renewal);
+  const renewed = await reviewService.changeReviewerGrant(publisher, bank, accessibility, renewal);
   assert.ok(Date.parse(renewed.expiresAt) > Date.parse(grant.expiresAt));
   assert.equal(renewed.revokedAt, null);
-  assert.equal((await service.reviewQueue(accessibility)).length, 2);
-  const revoked = await service.changeReviewerGrant(publisher, bank, accessibility, revocation);
+  assert.equal((await reviewService.reviewQueue(accessibility)).length, 2);
+  const revoked = await reviewService.changeReviewerGrant(publisher, bank, accessibility, revocation);
   assert.ok(revoked.revokedAt);
-  await assert.rejects(service.changeReviewerGrant(publisher, bank, accessibility, renewal), {
+  await assert.rejects(reviewService.changeReviewerGrant(publisher, bank, accessibility, renewal), {
     statusCode: 404,
   });
-  await assert.rejects(service.changeReviewerGrant(publisher, bank, accessibility, revocation), {
+  await assert.rejects(reviewService.changeReviewerGrant(publisher, bank, accessibility, revocation), {
     statusCode: 404,
   });
   const lifecycleAudit = (
@@ -338,9 +416,22 @@ try {
     ["expansion.reviewer.assign", "expansion.reviewer.renew", "expansion.reviewer.revoke"],
   );
   assert.ok(lifecycleAudit.every((row) => row.metadata.reviewerId === accessibility));
-  assert.deepEqual(await service.reviewQueue(accessibility), []);
-  await assert.rejects(service.reviewDetail(accessibility, written[0].id), { statusCode: 404 });
-  const queue = await service.reviewQueue(subject);
+  // The owner can see the audit records but even the owner cannot rewrite them.
+  await assert.rejects(
+    pool.query(
+      "update privileged_audit_events set reason='tampered' where target_id=$1 and action like 'expansion.reviewer.%'",
+      [bank],
+    ),
+  );
+  await assert.rejects(
+    pool.query(
+      "delete from privileged_audit_events where target_id=$1 and action like 'expansion.reviewer.%'",
+      [bank],
+    ),
+  );
+  assert.deepEqual(await reviewService.reviewQueue(accessibility), []);
+  await assert.rejects(reviewService.reviewDetail(accessibility, written[0].id), { statusCode: 404 });
+  const queue = await reviewService.reviewQueue(subject);
   assert.equal(queue.length, 2);
   for (const row of written) {
     const rubric = {
@@ -350,8 +441,8 @@ try {
       practical_relevance: 5,
       clarity: 5,
     };
-    await assert.rejects(service.settleWritten(second, row.id, rubric), { statusCode: 404 });
-    const detail = await service.reviewDetail(subject, row.id);
+    await assert.rejects(reviewService.settleWritten(second, row.id, rubric), { statusCode: 404 });
+    const detail = await reviewService.reviewDetail(subject, row.id);
     assert.equal(detail.attemptId, row.id);
     assert.equal(detail.evaluatorVersion, "synthetic-x");
     assert.equal(detail.anchors.accuracy.length, 6);
@@ -365,18 +456,18 @@ try {
       "response",
       "reviewMode",
     ]);
-    await assert.rejects(service.settleWritten(subject, row.id, rubric, "stale-version"), {
+    await assert.rejects(reviewService.settleWritten(subject, row.id, rubric, "stale-version"), {
       statusCode: 409,
     });
     const settled = await Promise.allSettled([
-      service.settleWritten(subject, row.id, rubric, detail.evaluatorVersion),
-      service.settleWritten(subject, row.id, rubric, detail.evaluatorVersion),
+      reviewService.settleWritten(subject, row.id, rubric, detail.evaluatorVersion),
+      reviewService.settleWritten(subject, row.id, rubric, detail.evaluatorVersion),
     ]);
     assert.equal(settled.filter((result) => result.status === "fulfilled").length, 1);
-    await assert.rejects(service.reviewDetail(subject, row.id), { statusCode: 404 });
-    await assert.rejects(service.settleWritten(subject, row.id, rubric), { statusCode: 404 });
+    await assert.rejects(reviewService.reviewDetail(subject, row.id), { statusCode: 404 });
+    await assert.rejects(reviewService.settleWritten(subject, row.id, rubric), { statusCode: 404 });
   }
-  assert.deepEqual(await service.reviewQueue(subject), []);
+  assert.deepEqual(await reviewService.reviewQueue(subject), []);
   const passed = await service.read(second, current.runId);
   assert.equal(passed.state, "passed");
   assert.equal(passed.score.scoreOutOf100, 100);
@@ -385,6 +476,19 @@ try {
     "Expansion import, replay, concurrent retry, access, manual settlement and legacy checks passed.",
   );
 } finally {
-  await pool.end();
-  await rm(root, { recursive: true, force: true });
+  await reviewPool?.end();
+  await untrustedPool?.end();
+  try {
+    if (reviewRoleCreated) {
+      await pool.query("drop owned by v2x_ci_review_api");
+      await pool.query("drop role v2x_ci_review_api");
+    }
+    if (untrustedRoleCreated) {
+      await pool.query("drop owned by v2x_ci_untrusted");
+      await pool.query("drop role v2x_ci_untrusted");
+    }
+  } finally {
+    await pool.end();
+    await rm(root, { recursive: true, force: true });
+  }
 }
