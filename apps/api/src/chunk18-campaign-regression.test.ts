@@ -52,7 +52,10 @@ describe("selected campaign reporting regression", () => {
     reports.attribution.mockReset().mockResolvedValue({ totals: { subscriptions: 2 } });
     const { service, pool, query } = serviceFixture();
 
-    await expect(service.dailyLogs(id, range)).resolves.toMatchObject({ campaign: { id }, rows: [] });
+    await expect(service.dailyLogs(id, range)).resolves.toMatchObject({
+      campaign: { id },
+      rows: [],
+    });
     await expect(service.attributionReport(id, range)).resolves.toMatchObject({
       campaign: { id },
       report: { totals: { subscriptions: 2 } },
