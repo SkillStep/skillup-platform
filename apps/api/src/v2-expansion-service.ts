@@ -229,7 +229,8 @@ async function withTransaction<T>(pool: Pool, task: (client: PoolClient) => Prom
         () => false,
       );
       if (error instanceof ExpansionError) throw error;
-      const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
+      const code =
+        typeof error === "object" && error !== null && "code" in error ? error.code : null;
       if (code !== "40001" || attempt >= 3 || !rolledBack) {
         if (["23505", "23514", "40001", "55000"].includes(String(code))) throw conflict();
         if (code === "42501") throw unavailable();
