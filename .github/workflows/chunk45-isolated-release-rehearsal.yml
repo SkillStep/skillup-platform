@@ -118,7 +118,7 @@ jobs:
           export RESTORED_TABLES="$(wc -l < "$RUNNER_TEMP/restore-before.txt")"
           export ARCHIVE_BYTES="$(wc -c < "$RUNNER_TEMP/synthetic.backup")"
           node -e 'console.log(JSON.stringify({gate:"synthetic_postgresql_backup_restore",status:"passed",tables:Number(process.env.RESTORED_TABLES),archiveBytes:Number(process.env.ARCHIVE_BYTES)}))' | tee "$RUNNER_TEMP/chunk45-evidence/restore.json"
-          rm -f "$RUNNER_TEMP/synthetic.backup" "$RUNNER_TEMP/"*-fingerprint.sql "$RUNNER_TEMP/legacy-before.txt" "$RUNNER_TEMP/legacy-after.txt" "$RUNNER_TEMP/restore-before.txt" "$RUNNER_TEMP/restore-after.txt"
+          rm -f "$RUNNER_TEMP/synthetic.backup" "$RUNNER_TEMP/"*-fingerprint.sql "$RUNNER_TEMP/legacy-before.txt" "$RUNNER_TEMP/legacy-after.txt" "$RUNNER_TEMP/restore-before.txt" "$RUNNER_TEMP/restore-after.txt" "$RUNNER_TEMP/rollback-before.txt" "$RUNNER_TEMP/rollback-after.txt"
           (cd candidate && DATABASE_URL=postgresql://skillup_local:skillup_local_only@127.0.0.1:5432/skillup_chunk45_restore pnpm db:migrate)
       - name: Build both exact API and web image pairs
         shell: bash
@@ -157,6 +157,17 @@ jobs:
             test "$actual" = "$1"
           }
           smoke_pair() { (cd "$1" && SKILLUP_WEB_URL=http://127.0.0.1:3000 SKILLUP_API_URL=http://127.0.0.1:3001 SKILLUP_EXPECTED_RELEASE_SHA="$2" pnpm smoke:live); }
+          # Compare all persisted public and migration-journal table contents after each switch.
+          umask 077
+          psql_restore() { docker compose -f candidate/infra/compose.yaml exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d skillup_chunk45_restore "$@"; }
+          psql_restore -c "select format('select %L || ''|'' || count(*) || ''|'' || md5(coalesce(string_agg(to_jsonb(t)::text, E''\\n'' order by to_jsonb(t)::text), '''')) from %I.%I t;', schemaname||'.'||tablename, schemaname, tablename) from pg_tables where schemaname in ('public','drizzle') order by schemaname,tablename" > "$RUNNER_TEMP/rollback-fingerprint.sql"
+          test -s "$RUNNER_TEMP/rollback-fingerprint.sql"
+          psql_restore < "$RUNNER_TEMP/rollback-fingerprint.sql" > "$RUNNER_TEMP/rollback-before.txt"
+          compare_restored_rows() {
+            psql_restore < "$RUNNER_TEMP/rollback-fingerprint.sql" > "$RUNNER_TEMP/rollback-after.txt"
+            cmp -s "$RUNNER_TEMP/rollback-before.txt" "$RUNNER_TEMP/rollback-after.txt"
+            printf 'Persisted table content comparison passed: %s\n' "$1"
+          }
           start_pair "$CANDIDATE_SHA" false
           assert_route 404
           smoke_pair candidate "$CANDIDATE_SHA"
@@ -168,9 +179,16 @@ jobs:
           start_pair "$BASE_SHA" false
           assert_route 404
           smoke_pair baseline "$BASE_SHA"
+          stop_pair
+          compare_restored_rows previous_version
           start_pair "$CANDIDATE_SHA" false
           assert_route 404
           smoke_pair candidate "$CANDIDATE_SHA"
+          stop_pair
+          compare_restored_rows recovered_candidate
+          export ROLLBACK_TABLES="$(wc -l < "$RUNNER_TEMP/rollback-before.txt")"
+          node -e 'console.log(JSON.stringify({gate:"post_rollback_database_integrity",status:"passed",tables:Number(process.env.ROLLBACK_TABLES),comparisonPhases:["previous_version","recovered_candidate"],scope:"all public and drizzle table row contents"}))' | tee "$RUNNER_TEMP/chunk45-evidence/post-rollback-integrity.json"
+          rm -f "$RUNNER_TEMP/rollback-fingerprint.sql" "$RUNNER_TEMP/rollback-before.txt" "$RUNNER_TEMP/rollback-after.txt"
           node -e 'console.log(JSON.stringify({gate:"application_and_flag_rollback",status:"passed",candidate:process.env.CANDIDATE_SHA,baseline:process.env.BASE_SHA,syntheticOnly:true,productionAuthorized:false}))' | tee "$RUNNER_TEMP/chunk45-evidence/rollback.json"
       - name: Upload aggregate evidence only
         if: always()
@@ -186,4 +204,4 @@ jobs:
         run: |
           docker rm -f chunk45-api chunk45-web >/dev/null 2>&1 || true
           docker compose -f candidate/infra/compose.yaml down -v
-          rm -f "$RUNNER_TEMP/synthetic.backup" "$RUNNER_TEMP/"*-fingerprint.sql "$RUNNER_TEMP/legacy-before.txt" "$RUNNER_TEMP/legacy-after.txt" "$RUNNER_TEMP/restore-before.txt" "$RUNNER_TEMP/restore-after.txt"
+          rm -f "$RUNNER_TEMP/synthetic.backup" "$RUNNER_TEMP/"*-fingerprint.sql "$RUNNER_TEMP/legacy-before.txt" "$RUNNER_TEMP/legacy-after.txt" "$RUNNER_TEMP/restore-before.txt" "$RUNNER_TEMP/restore-after.txt" "$RUNNER_TEMP/rollback-before.txt" "$RUNNER_TEMP/rollback-after.txt"
