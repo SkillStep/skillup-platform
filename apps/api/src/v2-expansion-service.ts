@@ -44,6 +44,53 @@ const rubric = z
   })
   .strict();
 
+const revision = z.string().min(1).max(128);
+const reviewCriterion = z.enum([
+  "accuracy",
+  "reasoning",
+  "completeness",
+  "practical_relevance",
+  "clarity",
+]);
+const reviewEvaluation = z.object({
+  evaluation: z.object({
+    type: z.literal("written"),
+    rubricVersionId: revision,
+    reference: z.string().min(1).max(10000),
+    criteria: z.array(
+      z.object({
+        key: reviewCriterion,
+        anchors: z.array(z.string().min(1).max(10000)).length(6),
+      }),
+    ).length(5),
+  }),
+});
+const reviewSettlement = z.object({ evaluatorVersion: revision, criteria: rubric }).strict();
+const reviewerAssignment = z.object({
+  reviewerId: uuid,
+  hours: z.number().int().min(1).max(168),
+  confirmation: z.literal("ASSIGN_EXPANSION_REVIEWER"),
+}).strict();
+
+// Same scope for queue, detail and settlement; never return learner identity or raw evaluator.
+const reviewScope = `
+  from v2x_attempts a join v2x_runs r on r.id=a.run_id
+  join v2x_slots s on s.bank_id=a.bank_id and s.slot_id=a.slot_id
+  join v2x_banks b on b.id=a.bank_id
+  join v2x_reviewer_grants g on g.bank_id=b.id and g.reviewer_id=$1
+  join v2x_releases rel on rel.bank_id=b.id and rel.publisher_id=g.granted_by
+  join v2x_variants v on v.bank_id=a.bank_id and v.slot_id=a.slot_id
+    and v.variant_id=a.variant_id
+  join v2x_evaluators e on e.bank_id=a.bank_id and e.slot_id=a.slot_id
+    and e.variant_id=a.variant_id
+  where s.response_type='written' and a.points is null and r.user_id<>$1
+    and b.state='frozen' and b.content_digest=rel.content_digest
+    and rel.withdrawn_at is null and g.revoked_at is null
+    and g.expires_at>clock_timestamp()
+    and v2_has_editorial_role($1,'content_reviewer')
+    and v2_has_editorial_role(rel.publisher_id,'publisher')
+    and not exists(select 1 from v2x_manual_reviews mr where mr.attempt_id=a.id)`;
+
 class ExpansionError extends Error {
   constructor(
     readonly statusCode: number,
@@ -454,7 +501,87 @@ export function createExpansionService(pool: Pool, enabled = false) {
         return receipt;
       });
     },
-    async settleWritten(reviewerId: string, attemptId: string, raw: unknown) {
+    async reviewQueue(reviewerId: string) {
+      check();
+      const reviewer = uuid.parse(reviewerId);
+      return withTransaction(pool, async (client) => {
+        const found = await client.query(
+          `select a.id as "attemptId",e.evaluator_version as "evaluatorVersion"
+             ${reviewScope} order by a.created_at,a.id limit 50`,
+          [reviewer],
+        );
+        return found.rows.map((row) => ({
+          attemptId: uuid.parse(row.attemptId),
+          evaluatorVersion: revision.parse(row.evaluatorVersion),
+          reviewMode: "manual_fallback" as const,
+        }));
+      });
+    },
+    async reviewDetail(reviewerId: string, attemptId: string) {
+      check();
+      const reviewer = uuid.parse(reviewerId);
+      const id = uuid.parse(attemptId);
+      return withTransaction(pool, async (client) => {
+        const found = await client.query(
+          `select a.id,e.evaluator_version,v.public_payload,e.private_payload,a.private_response
+             ${reviewScope} and a.id=$2`,
+          [reviewer, id],
+        );
+        const row = found.rows[0];
+        if (!row) throw unavailable();
+        const item = ExpansionPublicItemSchema.parse(row.public_payload);
+        const input = response.parse(row.private_response);
+        const { evaluation } = reviewEvaluation.parse(row.private_payload);
+        if (
+          item.type !== "written" ||
+          input.type !== "written" ||
+          item.rubricVersionId !== evaluation.rubricVersionId ||
+          new Set(evaluation.criteria.map((entry) => entry.key)).size !== 5
+        ) {
+          throw unavailable();
+        }
+        return {
+          attemptId: id,
+          evaluatorVersion: revision.parse(row.evaluator_version),
+          reviewMode: "manual_fallback" as const,
+          prompt: item.prompt,
+          response: input.value,
+          reference: evaluation.reference,
+          anchors: Object.fromEntries(evaluation.criteria.map(({ key, anchors }) => [key, anchors])),
+        };
+      });
+    },
+    async assignReviewer(publisherId: string, bankId: string, raw: unknown) {
+      check();
+      const publisher = uuid.parse(publisherId);
+      const bank = uuid.parse(bankId);
+      const input = reviewerAssignment.safeParse(raw);
+      if (!input.success) throw invalid();
+      const { reviewerId, hours } = input.data;
+      if (publisher === reviewerId) throw unavailable();
+      return withTransaction(pool, async (client) => {
+        const result = await client.query(
+          `insert into v2x_reviewer_grants(bank_id,reviewer_id,granted_by,expires_at)
+             select b.id,$2,$1,clock_timestamp()+make_interval(hours => $4::int)
+             from v2x_banks b join v2x_releases rel on rel.bank_id=b.id
+             where b.id=$3 and b.state='frozen' and b.content_digest=rel.content_digest
+               and rel.publisher_id=$1 and rel.withdrawn_at is null
+               and v2_has_editorial_role($1,'publisher')
+               and v2_has_editorial_role($2,'content_reviewer')
+             on conflict (bank_id,reviewer_id) do nothing returning expires_at`,
+          [publisher, reviewerId, bank, hours],
+        );
+        const grant = result.rows[0];
+        if (!grant) throw unavailable();
+        return { bankId: bank, reviewerId, expiresAt: grant.expires_at.toISOString() };
+      });
+    },
+    async settleWritten(
+      reviewerId: string,
+      attemptId: string,
+      raw: unknown,
+      expectedRevision?: string,
+    ) {
       check();
       const reviewer = uuid.parse(reviewerId);
       const id = uuid.parse(attemptId);
@@ -462,19 +589,15 @@ export function createExpansionService(pool: Pool, enabled = false) {
       if (!criteria.success) throw invalid();
       const points = rubricPoints(criteria.data);
       return withTransaction(pool, async (client) => {
-        const found = await client.query<Run>(
-          `select r.* from v2x_attempts a join v2x_runs r on r.id=a.run_id
-             join v2x_slots s on s.bank_id=a.bank_id and s.slot_id=a.slot_id
-             join v2x_reviewer_grants g on g.bank_id=r.bank_id and g.reviewer_id=$2
-             join v2x_releases rel on rel.bank_id=r.bank_id and rel.publisher_id=g.granted_by
-             where a.id=$1 and s.response_type='written' and a.points is null
-               and r.user_id<>$2 and rel.withdrawn_at is null and g.revoked_at is null
-               and g.expires_at>clock_timestamp()
-               and v2_has_editorial_role($2,'content_reviewer') for update of r`,
-          [id, reviewer],
+        const found = await client.query<Run & { evaluator_version: string }>(
+          `select r.*,e.evaluator_version ${reviewScope} and a.id=$2 for update of r`,
+          [reviewer, id],
         );
         const run = found.rows[0];
         if (!run) throw unavailable();
+        if (expectedRevision !== undefined && run.evaluator_version !== expectedRevision) {
+          throw conflict();
+        }
         await client.query(
           `insert into v2x_manual_reviews(attempt_id,reviewer_id,criteria,points)
              values($1,$2,$3::integer[],$4)`,
@@ -548,6 +671,25 @@ export function registerExpansionRoutes(
     const { runId } = z.object({ runId: uuid }).parse(request.params);
     return options.service.submit(learner.id, runId, request.body);
   });
+  app.get("/v1/assessments/expansion/reviews", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const reviewer = await requireAuthenticatedLearner(request, options.config, options.authService);
+    return options.service.reviewQueue(reviewer.id);
+  });
+  app.get("/v1/assessments/expansion/reviews/:attemptId", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const reviewer = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const { attemptId } = z.object({ attemptId: uuid }).parse(request.params);
+    return options.service.reviewDetail(reviewer.id, attemptId);
+  });
+  app.post("/v1/assessments/expansion/banks/:bankId/reviewers", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    requireTrustedRequestOrigin(request, options.config);
+    if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
+    const publisher = await requireAuthenticatedLearner(request, options.config, options.authService);
+    const { bankId } = z.object({ bankId: uuid }).parse(request.params);
+    return options.service.assignReviewer(publisher.id, bankId, request.body);
+  });
   app.post("/v1/assessments/expansion/reviews/:attemptId/settle", async (request, reply) => {
     reply.header("cache-control", "private, no-store");
     requireTrustedRequestOrigin(request, options.config);
@@ -558,6 +700,14 @@ export function registerExpansionRoutes(
       options.authService,
     );
     const { attemptId } = z.object({ attemptId: uuid }).parse(request.params);
-    return options.service.settleWritten(reviewer.id, attemptId, request.body);
+    const input = reviewSettlement.safeParse(request.body);
+    if (!input.success) throw invalid();
+    const result = await options.service.settleWritten(
+      reviewer.id,
+      attemptId,
+      input.data.criteria,
+      input.data.evaluatorVersion,
+    );
+    return { attemptId: result.attemptId, awardedPoints: result.points, maxPoints: 25, status: "settled" };
   });
 }

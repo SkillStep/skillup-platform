@@ -282,6 +282,32 @@ try {
     ])
   ).rows;
   assert.equal(written.length, 2);
+  assert.deepEqual(await service.reviewQueue(second), []);
+  await assert.rejects(service.reviewDetail(second, written[0].id), { statusCode: 404 });
+  assert.deepEqual(await service.reviewQueue(accessibility), []);
+  await assert.rejects(service.assignReviewer(subject, bank, {
+    reviewerId: accessibility,
+    hours: 1,
+    confirmation: "ASSIGN_EXPANSION_REVIEWER",
+  }), { statusCode: 404 });
+  const grant = await service.assignReviewer(publisher, bank, {
+    reviewerId: accessibility,
+    hours: 1,
+    confirmation: "ASSIGN_EXPANSION_REVIEWER",
+  });
+  assert.equal(grant.reviewerId, accessibility);
+  await assert.rejects(service.assignReviewer(publisher, bank, {
+    reviewerId: accessibility,
+    hours: 1,
+    confirmation: "ASSIGN_EXPANSION_REVIEWER",
+  }), { statusCode: 404 });
+  const assigned = await service.reviewQueue(accessibility);
+  assert.equal(assigned.length, 2);
+  await pool.query("update v2x_reviewer_grants set revoked_at=now() where bank_id=$1 and reviewer_id=$2", [bank, accessibility]);
+  assert.deepEqual(await service.reviewQueue(accessibility), []);
+  await assert.rejects(service.reviewDetail(accessibility, written[0].id), { statusCode: 404 });
+  const queue = await service.reviewQueue(subject);
+  assert.equal(queue.length, 2);
   for (const row of written) {
     const rubric = {
       accuracy: 5,
@@ -291,8 +317,26 @@ try {
       clarity: 5,
     };
     await assert.rejects(service.settleWritten(second, row.id, rubric), { statusCode: 404 });
-    await service.settleWritten(subject, row.id, rubric);
+    const detail = await service.reviewDetail(subject, row.id);
+    assert.equal(detail.attemptId, row.id);
+    assert.equal(detail.evaluatorVersion, "synthetic-x");
+    assert.equal(detail.anchors.accuracy.length, 6);
+    assert.equal(detail.response, "Synthetic written response for manual assessment.");
+    assert.deepEqual(Object.keys(detail).sort(), [
+      "anchors", "attemptId", "evaluatorVersion", "prompt", "reference", "response", "reviewMode",
+    ]);
+    await assert.rejects(service.settleWritten(subject, row.id, rubric, "stale-version"), {
+      statusCode: 409,
+    });
+    const settled = await Promise.allSettled([
+      service.settleWritten(subject, row.id, rubric, detail.evaluatorVersion),
+      service.settleWritten(subject, row.id, rubric, detail.evaluatorVersion),
+    ]);
+    assert.equal(settled.filter((result) => result.status === "fulfilled").length, 1);
+    await assert.rejects(service.reviewDetail(subject, row.id), { statusCode: 404 });
+    await assert.rejects(service.settleWritten(subject, row.id, rubric), { statusCode: 404 });
   }
+  assert.deepEqual(await service.reviewQueue(subject), []);
   const passed = await service.read(second, current.runId);
   assert.equal(passed.state, "passed");
   assert.equal(passed.score.scoreOutOf100, 100);
