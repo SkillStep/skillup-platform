@@ -304,3 +304,17 @@ describe("V2 expansion activation", () => {
     ).toThrow("V2 assessment activation is restricted to staging and test.");
   });
 });
+
+describe("expansion flag fail-closed inputs", () => {
+  it.each(["local", "production"])("denies activation in %s", (APP_ENV) => {
+    expect(() =>
+      readApiConfig({ ...requiredEnvironment, APP_ENV, FEATURE_V2_EXPANSION: "true" }),
+    ).toThrow("V2 assessment activation is restricted to staging and test.");
+  });
+
+  it.each(["1", "TRUE", "yes", " true "])("rejects noncanonical flag %s", (value) => {
+    expect(() =>
+      readApiConfig({ ...requiredEnvironment, APP_ENV: "test", FEATURE_V2_EXPANSION: value }),
+    ).toThrow();
+  });
+});

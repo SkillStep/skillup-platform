@@ -124,6 +124,12 @@ const unavailable = () => new ExpansionError(404, "Assessment unavailable.");
 const invalid = () => new ExpansionError(400, "Invalid assessment response.");
 const conflict = () => new ExpansionError(409, "Assessment state changed. Reload and retry.");
 
+function parseRouteInput<T>(schema: z.ZodType<T>, raw: unknown): T {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) throw invalid();
+  return parsed.data;
+}
+
 export function evaluateExpansionItem(
   definition: unknown,
   evaluator: unknown,
@@ -763,10 +769,11 @@ export function registerExpansionRoutes(
   app.get("/v1/assessments/expansion/courses/:slug", async (request, reply) => {
     reply.header("cache-control", "private, no-store");
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
-    const { slug } = z
-      .object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) })
-      .parse(request.params);
-    const { locale } = z.object({ locale: z.enum(["en", "ur"]) }).parse(request.query);
+    const { slug } = parseRouteInput(
+      z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) }),
+      request.params,
+    );
+    const { locale } = parseRouteInput(z.object({ locale: z.enum(["en", "ur"]) }), request.query);
     return options.service.course(learner.id, slug, locale);
   });
   app.post("/v1/assessments/expansion/modules/:moduleId/runs", async (request, reply) => {
@@ -774,17 +781,17 @@ export function registerExpansionRoutes(
     requireTrustedRequestOrigin(request, options.config);
     if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
-    const { moduleId } = z.object({ moduleId: uuid }).parse(request.params);
-    const { locale } = z
-      .object({ locale: z.enum(["en", "ur"]) })
-      .strict()
-      .parse(request.body);
+    const { moduleId } = parseRouteInput(z.object({ moduleId: uuid }), request.params);
+    const { locale } = parseRouteInput(
+      z.object({ locale: z.enum(["en", "ur"]) }).strict(),
+      request.body,
+    );
     return options.service.start(learner.id, moduleId, locale);
   });
   app.get("/v1/assessments/expansion/runs/:runId", async (request, reply) => {
     reply.header("cache-control", "private, no-store");
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
-    const { runId } = z.object({ runId: uuid }).parse(request.params);
+    const { runId } = parseRouteInput(z.object({ runId: uuid }), request.params);
     return options.service.read(learner.id, runId);
   });
   app.post("/v1/assessments/expansion/runs/:runId/submissions", async (request, reply) => {
@@ -792,7 +799,7 @@ export function registerExpansionRoutes(
     requireTrustedRequestOrigin(request, options.config);
     if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
     const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
-    const { runId } = z.object({ runId: uuid }).parse(request.params);
+    const { runId } = parseRouteInput(z.object({ runId: uuid }), request.params);
     return options.service.submit(learner.id, runId, request.body);
   });
   app.get("/v1/assessments/expansion/reviews", async (request, reply) => {
@@ -811,7 +818,7 @@ export function registerExpansionRoutes(
       options.config,
       options.authService,
     );
-    const { attemptId } = z.object({ attemptId: uuid }).parse(request.params);
+    const { attemptId } = parseRouteInput(z.object({ attemptId: uuid }), request.params);
     return options.service.reviewDetail(reviewer.id, attemptId);
   });
   app.post("/v1/assessments/expansion/banks/:bankId/reviewers", async (request, reply) => {
@@ -823,7 +830,7 @@ export function registerExpansionRoutes(
       options.config,
       options.authService,
     );
-    const { bankId } = z.object({ bankId: uuid }).parse(request.params);
+    const { bankId } = parseRouteInput(z.object({ bankId: uuid }), request.params);
     return options.service.assignReviewer(publisher.id, bankId, request.body, request.id);
   });
   app.patch(
@@ -837,9 +844,10 @@ export function registerExpansionRoutes(
         options.config,
         options.authService,
       );
-      const { bankId, reviewerId } = z
-        .object({ bankId: uuid, reviewerId: uuid })
-        .parse(request.params);
+      const { bankId, reviewerId } = parseRouteInput(
+        z.object({ bankId: uuid, reviewerId: uuid }),
+        request.params,
+      );
       return options.service.changeReviewerGrant(
         publisher.id,
         bankId,
@@ -858,7 +866,7 @@ export function registerExpansionRoutes(
       options.config,
       options.authService,
     );
-    const { attemptId } = z.object({ attemptId: uuid }).parse(request.params);
+    const { attemptId } = parseRouteInput(z.object({ attemptId: uuid }), request.params);
     const input = reviewSettlement.safeParse(request.body);
     if (!input.success) throw invalid();
     const result = await options.service.settleWritten(
