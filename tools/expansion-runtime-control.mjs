@@ -26,10 +26,20 @@ export async function withRuntimeAdmission(pool, context, operation, now = Date.
     const manifest = context.envelope.manifest;
     assert.equal(verified.platformCommit, context.releaseSha);
     assert.equal(row.request_id, manifest.requestId);
-    assert.equal(row.envelope_digest, createHash("sha256").update(activationBytes(manifest)).digest("hex"));
+    assert.equal(
+      row.envelope_digest,
+      createHash("sha256").update(activationBytes(manifest)).digest("hex"),
+    );
     assert.ok(manifest.cohort.includes(context.actorId));
     const bank = context.bank;
-    assert.ok(manifest.banks.some(b => b.bankId === bank.bankId && b.moduleVersionId === bank.moduleVersionId && b.contentDigest === bank.contentDigest));
+    assert.ok(
+      manifest.banks.some(
+        (b) =>
+          b.bankId === bank.bankId &&
+          b.moduleVersionId === bank.moduleVersionId &&
+          b.contentDigest === bank.contentDigest,
+      ),
+    );
     // Check actual frozen release pins and existing learner eligibility in the same transaction.
     const access = await client.query(
       "select 1 from v2x_banks b join v2x_releases r on r.bank_id=b.id where b.id=$1 and b.module_version_id=$2 and b.content_digest=$3 and b.state='frozen' and r.content_digest=b.content_digest and r.withdrawn_at is null and v2x_has_access($4,b.id) for share of b,r",

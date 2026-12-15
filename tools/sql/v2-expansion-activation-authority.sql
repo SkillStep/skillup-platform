@@ -32,10 +32,10 @@ begin
 end $$;
 create trigger v2x_activation_authority_transition before insert or update or delete on v2x_activation_authority
 for each row execute function v2x_record_activation_transition();
-create function v2x_reject_activation_history_mutation() returns trigger language plpgsql as $
+create function v2x_reject_activation_history_mutation() returns trigger language plpgsql as $history_guard$
 begin
   raise exception 'activation history is append-only';
-end $;
+end $history_guard$;
 create trigger v2x_activation_history_immutable before update or delete or truncate on v2x_activation_history
 for each statement execute function v2x_reject_activation_history_mutation();
 revoke all on v2x_activation_authority,v2x_activation_history from public;
