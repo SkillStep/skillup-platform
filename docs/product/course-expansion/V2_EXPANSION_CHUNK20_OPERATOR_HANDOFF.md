@@ -19,3 +19,12 @@ No merge, deployment, live grant or activation is authorized. Production expansi
 
 ## Evidence
 Chunk 19 full Quality CI 49463408256 and repeatable seed 49463408144 passed; synthetic Chromium reviewer desktop/mobile passed. Private run 49462411894 remains content baseline. New exact-head CI must pass before certification. No actual mapping or independent approval claimed.
+
+### Evidence byte verification
+After all external gates have genuinely been satisfied, put the exact 60 final bank files, 180 distinct JSON approval records and five inventory/CI/clone/QA/rollback evidence files in an owner-only directory outside Git. Name each file by its exact SHA-256 digest (no extension). Each approval JSON must identify kind, approved status, reviewerId, contentDigest, canonicalModuleId, moduleVersionId, inventoryDigest, platformCommit and contentCommit. Use an independently authenticated approval record; the verifier does not authenticate identity, signatures or claims. Run:
+
+```sh
+node tools/verify-v2-expansion-evidence-bytes.mjs /absolute/private/manifest.json PLATFORM_SHA CONTENT_SHA /absolute/private/evidence
+```
+
+The checker validates all 245 expected exact files, rejects mismatched bytes, stale approval metadata, cross-bank approval reuse, unsafe permissions, missing or symlinked files. It never creates grants, publication or activation authority. Keep all real evidence and responses out of public repositories. No real evidence package has been created.
