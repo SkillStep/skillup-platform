@@ -150,7 +150,7 @@ if (config.FEATURE_V2_EXPANSION === true) {
     enabled: true,
     config,
     authService,
-    service: createExpansionService(database.pool, true),
+    service: createExpansionService(database.pool, true, config.RELEASE_SHA),
   });
 }
 

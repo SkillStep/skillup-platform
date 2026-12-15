@@ -309,10 +309,35 @@ try {
   );
   const assigned = await service.reviewQueue(accessibility);
   assert.equal(assigned.length, 2);
-  await pool.query(
-    "update v2x_reviewer_grants set revoked_at=now() where bank_id=$1 and reviewer_id=$2",
-    [bank, accessibility],
+  const renewal = { action: "renew", hours: 2, confirmation: "RENEW_EXPANSION_REVIEWER" };
+  const revocation = { action: "revoke", confirmation: "REVOKE_EXPANSION_REVIEWER" };
+  await assert.rejects(service.changeReviewerGrant(subject, bank, accessibility, renewal), {
+    statusCode: 404,
+  });
+  const renewed = await service.changeReviewerGrant(publisher, bank, accessibility, renewal);
+  assert.ok(Date.parse(renewed.expiresAt) > Date.parse(grant.expiresAt));
+  assert.equal(renewed.revokedAt, null);
+  assert.equal((await service.reviewQueue(accessibility)).length, 2);
+  const revoked = await service.changeReviewerGrant(publisher, bank, accessibility, revocation);
+  assert.ok(revoked.revokedAt);
+  await assert.rejects(service.changeReviewerGrant(publisher, bank, accessibility, renewal), {
+    statusCode: 404,
+  });
+  await assert.rejects(service.changeReviewerGrant(publisher, bank, accessibility, revocation), {
+    statusCode: 404,
+  });
+  const lifecycleAudit = (
+    await pool.query(
+      `select action,metadata from privileged_audit_events where target_id=$1
+         and action like 'expansion.reviewer.%' order by action`,
+      [bank],
+    )
+  ).rows;
+  assert.deepEqual(
+    lifecycleAudit.map((row) => row.action),
+    ["expansion.reviewer.assign", "expansion.reviewer.renew", "expansion.reviewer.revoke"],
   );
+  assert.ok(lifecycleAudit.every((row) => row.metadata.reviewerId === accessibility));
   assert.deepEqual(await service.reviewQueue(accessibility), []);
   await assert.rejects(service.reviewDetail(accessibility, written[0].id), { statusCode: 404 });
   const queue = await service.reviewQueue(subject);

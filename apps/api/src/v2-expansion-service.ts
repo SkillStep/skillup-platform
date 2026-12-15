@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { ExpansionPublicItemSchema } from "@skillup/content-schema";
 import {
   exactChoiceScore,
@@ -75,6 +75,22 @@ const reviewerAssignment = z
     confirmation: z.literal("ASSIGN_EXPANSION_REVIEWER"),
   })
   .strict();
+
+const reviewerLifecycle = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.literal("renew"),
+      hours: z.number().int().min(1).max(168),
+      confirmation: z.literal("RENEW_EXPANSION_REVIEWER"),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("revoke"),
+      confirmation: z.literal("REVOKE_EXPANSION_REVIEWER"),
+    })
+    .strict(),
+]);
 
 // Same scope for queue, detail and settlement; never return learner identity or raw evaluator.
 const reviewScope = `
@@ -327,7 +343,7 @@ async function finalize(client: PoolClient, run: Run) {
 
 /** Isolated expansion service: no runtime registration or production enablement.
  * All callers must derive actor IDs from authenticated server context. */
-export function createExpansionService(pool: Pool, enabled = false) {
+export function createExpansionService(pool: Pool, enabled = false, releaseSha = "unbound") {
   const check = () => {
     if (!enabled) throw unavailable();
   };
@@ -557,7 +573,12 @@ export function createExpansionService(pool: Pool, enabled = false) {
         };
       });
     },
-    async assignReviewer(publisherId: string, bankId: string, raw: unknown) {
+    async assignReviewer(
+      publisherId: string,
+      bankId: string,
+      raw: unknown,
+      correlationId = randomUUID(),
+    ) {
       check();
       const publisher = uuid.parse(publisherId);
       const bank = uuid.parse(bankId);
@@ -579,7 +600,91 @@ export function createExpansionService(pool: Pool, enabled = false) {
         );
         const grant = result.rows[0];
         if (!grant) throw unavailable();
+        await client.query(
+          `insert into privileged_audit_events
+             (actor_user_id,actor_role,action,target_type,target_id,result,reason,
+              correlation_id,release_sha,metadata)
+             values($1,'publisher','expansion.reviewer.assign','expansion_bank',$2,
+               'succeeded','Explicit reviewer assignment',$3,$4,$5::jsonb)`,
+          [
+            publisher,
+            bank,
+            correlationId,
+            releaseSha,
+            JSON.stringify({ reviewerId, expiresAt: grant.expires_at.toISOString() }),
+          ],
+        );
         return { bankId: bank, reviewerId, expiresAt: grant.expires_at.toISOString() };
+      });
+    },
+    async changeReviewerGrant(
+      publisherId: string,
+      bankId: string,
+      reviewerId: string,
+      raw: unknown,
+      correlationId = randomUUID(),
+    ) {
+      check();
+      const publisher = uuid.parse(publisherId);
+      const bank = uuid.parse(bankId);
+      const reviewer = uuid.parse(reviewerId);
+      const input = reviewerLifecycle.safeParse(raw);
+      if (!input.success) throw invalid();
+      if (publisher === reviewer) throw unavailable();
+      return withTransaction(pool, async (client) => {
+        const existing = await client.query<{ expires_at: Date; revoked_at: Date | null }>(
+          `select g.expires_at,g.revoked_at from v2x_reviewer_grants g
+             join v2x_releases rel on rel.bank_id=g.bank_id and rel.publisher_id=g.granted_by
+             join v2x_banks b on b.id=g.bank_id
+             where g.bank_id=$1 and g.reviewer_id=$2 and g.granted_by=$3
+               and b.state='frozen' and b.content_digest=rel.content_digest
+               and v2_has_editorial_role($3,'publisher')
+               and ($4='revoke' or (rel.withdrawn_at is null
+                 and v2_has_editorial_role($2,'content_reviewer')))
+             for update of g`,
+          [bank, reviewer, publisher, input.data.action],
+        );
+        const previous = existing.rows[0];
+        if (!previous || previous.revoked_at) throw unavailable();
+        const updated =
+          input.data.action === "renew"
+            ? await client.query(
+                `update v2x_reviewer_grants set expires_at=clock_timestamp()+make_interval(hours=>$3::int)
+                   where bank_id=$1 and reviewer_id=$2 and revoked_at is null
+                     and expires_at<clock_timestamp()+make_interval(hours=>$3::int)
+                   returning expires_at,revoked_at`,
+                [bank, reviewer, input.data.hours],
+              )
+            : await client.query(
+                `update v2x_reviewer_grants set revoked_at=clock_timestamp()
+                   where bank_id=$1 and reviewer_id=$2 and revoked_at is null
+                   returning expires_at,revoked_at`,
+                [bank, reviewer],
+              );
+        const grant = updated.rows[0];
+        if (!grant) throw conflict();
+        const receipt = {
+          bankId: bank,
+          reviewerId: reviewer,
+          expiresAt: grant.expires_at.toISOString(),
+          revokedAt: grant.revoked_at?.toISOString() ?? null,
+        };
+        await client.query(
+          `insert into privileged_audit_events
+             (actor_user_id,actor_role,action,target_type,target_id,result,reason,
+              correlation_id,release_sha,metadata)
+             values($1,'publisher',$2,'expansion_bank',$3,'succeeded',
+               'Explicit reviewer grant lifecycle action',$4,$5,$6::jsonb)`,
+          [
+            publisher,
+            "expansion.reviewer." + input.data.action,
+            bank,
+            correlationId,
+            releaseSha,
+            JSON.stringify({ ...receipt, previousExpiresAt: previous.expires_at.toISOString() }),
+          ],
+        );
+        return receipt;
       });
     },
     async settleWritten(
@@ -596,7 +701,7 @@ export function createExpansionService(pool: Pool, enabled = false) {
       const points = rubricPoints(criteria.data);
       return withTransaction(pool, async (client) => {
         const found = await client.query<Run & { evaluator_version: string }>(
-          `select r.*,e.evaluator_version ${reviewScope} and a.id=$2 for update of r`,
+          `select r.*,e.evaluator_version ${reviewScope} and a.id=$2 for update of r,g`,
           [reviewer, id],
         );
         const run = found.rows[0];
@@ -706,7 +811,27 @@ export function registerExpansionRoutes(
       options.authService,
     );
     const { bankId } = z.object({ bankId: uuid }).parse(request.params);
-    return options.service.assignReviewer(publisher.id, bankId, request.body);
+    return options.service.assignReviewer(publisher.id, bankId, request.body, request.id);
+  });
+  app.patch("/v1/assessments/expansion/banks/:bankId/reviewers/:reviewerId", async (request, reply) => {
+    reply.header("cache-control", "private, no-store");
+    requireTrustedRequestOrigin(request, options.config);
+    if (!request.headers.origin) throw new ExpansionError(403, "Trusted origin required.");
+    const publisher = await requireAuthenticatedLearner(
+      request,
+      options.config,
+      options.authService,
+    );
+    const { bankId, reviewerId } = z
+      .object({ bankId: uuid, reviewerId: uuid })
+      .parse(request.params);
+    return options.service.changeReviewerGrant(
+      publisher.id,
+      bankId,
+      reviewerId,
+      request.body,
+      request.id,
+    );
   });
   app.post("/v1/assessments/expansion/reviews/:attemptId/settle", async (request, reply) => {
     reply.header("cache-control", "private, no-store");

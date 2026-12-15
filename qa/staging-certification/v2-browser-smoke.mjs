@@ -173,7 +173,14 @@ async function reviewer(page, expansion = false) {
     }
   });
   await page.goto(`${origin}${expansion ? "/expansion" : ""}/review`);
-  await page.getByRole("button", { name: "Reload review queue" }).click();
+  const reload = page.getByRole("button", { name: "Reload review queue" });
+  if (expansion) {
+    await reload.focus();
+    await expect(reload).toBeFocused();
+    await page.keyboard.press("Enter");
+  } else {
+    await reload.click();
+  }
   await page.getByRole("button", { name: expansion ? /Manual review/ : /Advisory review/ }).click();
   await expect(page.getByText(detail.response)).toBeVisible();
   if (expansion) {
@@ -188,7 +195,15 @@ async function reviewer(page, expansion = false) {
     await field.selectOption("4");
   }
   await expect(submit).toBeDisabled();
-  await page.getByRole("checkbox", { name: /independently reviewed/ }).check();
+  const confirmation = page.getByRole("checkbox", { name: /independently reviewed/ });
+  if (expansion) {
+    await confirmation.focus();
+    await expect(confirmation).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(confirmation).toBeChecked();
+  } else {
+    await confirmation.check();
+  }
   await submit.click();
   await expect(page.getByRole("status")).toHaveText("Review recorded: 20/25 points.");
   await expect(page.getByText(detail.response)).toHaveCount(0);
