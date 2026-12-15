@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { ExpansionPublicItemSchema } from "@skillup/content-schema";
 import {
   exactChoiceScore,
@@ -211,22 +212,33 @@ type VariantRow = {
   hint: string | null;
 };
 
+// Retry only a PostgreSQL-confirmed serialization abort. Every attempt opens
+// a fresh serializable transaction and repeats authorization and state checks.
+// Do not retry domain conflicts, constraints or ambiguous connection/commit errors.
 async function withTransaction<T>(pool: Pool, task: (client: PoolClient) => Promise<T>) {
-  const client = await pool.connect();
-  try {
-    await client.query("begin isolation level serializable");
-    const result = await task(client);
-    await client.query("commit");
-    return result;
-  } catch (error) {
-    await client.query("rollback").catch(() => undefined);
-    if (error instanceof ExpansionError) throw error;
-    const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
-    if (["23505", "23514", "40001", "55000"].includes(String(code))) throw conflict();
-    if (code === "42501") throw unavailable();
-    throw new ExpansionError(503, "Assessment temporarily unavailable.");
-  } finally {
-    client.release();
+  for (let attempt = 0; ; attempt++) {
+    const client = await pool.connect();
+    try {
+      await client.query("begin isolation level serializable");
+      const result = await task(client);
+      await client.query("commit");
+      return result;
+    } catch (error) {
+      const rolledBack = await client.query("rollback").then(
+        () => true,
+        () => false,
+      );
+      if (error instanceof ExpansionError) throw error;
+      const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
+      if (code !== "40001" || attempt >= 3 || !rolledBack) {
+        if (["23505", "23514", "40001", "55000"].includes(String(code))) throw conflict();
+        if (code === "42501") throw unavailable();
+        throw new ExpansionError(503, "Assessment temporarily unavailable.");
+      }
+    } finally {
+      client.release();
+    }
+    await delay(5 * (attempt + 1) + randomInt(0, 10));
   }
 }
 

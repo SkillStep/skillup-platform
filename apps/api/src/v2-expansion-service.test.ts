@@ -62,9 +62,9 @@ describe("isolated expansion API evaluator", () => {
     for (const value of ["19.94", "20.06"]) {
       expect(evaluateExpansionItem(item, rule, { type: "numeric", value, unit: "PKR" })).toBe(0);
     }
-    expect(
-      evaluateExpansionItem(item, rule, { type: "numeric", value: "20", unit: "USD" }),
-    ).toBe(0);
+    expect(evaluateExpansionItem(item, rule, { type: "numeric", value: "20", unit: "USD" })).toBe(
+      0,
+    );
     for (const value of ["20.001", "1e3", "invalid"]) {
       expect(() =>
         evaluateExpansionItem(item, rule, { type: "numeric", value, unit: "PKR" }),
@@ -78,10 +78,14 @@ describe("isolated expansion API evaluator", () => {
       maxLength: 100,
     };
     expect(
-      evaluateExpansionItem(written, { evaluation: {} }, {
-        type: "written",
-        value: "a".repeat(100),
-      }),
+      evaluateExpansionItem(
+        written,
+        { evaluation: {} },
+        {
+          type: "written",
+          value: "a".repeat(100),
+        },
+      ),
     ).toBeNull();
     for (const value of [" ", "a".repeat(101)]) {
       expect(() =>
@@ -126,6 +130,67 @@ describe("expansion activation boundary", () => {
       });
     } finally {
       await app.close();
+    }
+  });
+});
+
+describe("expansion transaction recovery", () => {
+  const actor = "e8007c13-8e30-432e-91b4-bb82ab3ae993";
+  it.each(["40001", "23505", "08006"])("bounds retries for database code %s", async (code) => {
+    let connections = 0;
+    let releases = 0;
+    let rollbacks = 0;
+    const pool = {
+      async connect() {
+        connections++;
+        return {
+          async query(sql: string) {
+            if (sql === "rollback") {
+              rollbacks++;
+              return {};
+            }
+            if (sql.startsWith("begin")) return {};
+            throw Object.assign(new Error("Synthetic database failure"), { code });
+          },
+          release() {
+            releases++;
+          },
+        };
+      },
+    } as unknown as Pool;
+    const service = createExpansionService(pool, true);
+    await expect(service.start(actor, actor, "en")).rejects.toMatchObject({
+      statusCode: code === "08006" ? 503 : 409,
+    });
+    expect(connections).toBe(code === "40001" ? 4 : 1);
+    expect(releases).toBe(connections);
+    expect(rollbacks).toBe(connections);
+  });
+
+  it("does not retry a rejected rollback or a domain authorization denial", async () => {
+    for (const rollbackFails of [true, false]) {
+      let connections = 0;
+      const pool = {
+        async connect() {
+          connections++;
+          return {
+            async query(sql: string) {
+              if (sql.startsWith("begin")) return {};
+              if (sql === "rollback") {
+                if (rollbackFails) throw new Error("Synthetic rollback failed");
+                return {};
+              }
+              if (rollbackFails) throw Object.assign(new Error("Aborted"), { code: "40001" });
+              return { rowCount: 0 };
+            },
+            release() {},
+          };
+        },
+      } as unknown as Pool;
+      await expect(
+        createExpansionService(pool, true).start(actor, actor, "en"),
+      ).rejects.toMatchObject({ statusCode: rollbackFails ? 409 : 404 });
+      expect(connections).toBe(1);
     }
   });
 });

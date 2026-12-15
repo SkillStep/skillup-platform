@@ -147,6 +147,8 @@ async function expansionLearner(page) {
   ];
   let index = 0;
   const submissions = [];
+  const committed = new Set();
+  let interruptRead = false;
   function snapshot() {
     return {
       runId: id,
@@ -174,14 +176,25 @@ async function expansionLearner(page) {
         },
       });
     } else if (request.url().endsWith("/submissions")) {
-      submissions.push(request.postDataJSON());
-      if (submissions.length === 1) {
+      const body = request.postDataJSON();
+      submissions.push(body);
+      if (!committed.has(body.requestKey)) {
+        committed.add(body.requestKey);
+        index++;
+        if (index === 1) {
+          // Simulate loss of the response after the server committed the request.
+          await route.abort("failed");
+          return;
+        }
+        if (index === 2) interruptRead = true;
+      }
+      await route.fulfill({ json: { state: "recorded" } });
+    } else {
+      if (interruptRead) {
+        interruptRead = false;
         await route.fulfill({ status: 503 });
         return;
       }
-      index++;
-      await route.fulfill({ json: { state: "recorded" } });
-    } else {
       await route.fulfill({ json: snapshot() });
     }
   });
@@ -216,6 +229,8 @@ async function expansionLearner(page) {
   await amount.fill("20.05");
   await expect(submit).toBeEnabled();
   await submit.click();
+  await expect(retry).toBeEnabled();
+  await retry.click();
   const written = page.getByRole("textbox", { name: "Written response" });
   await expect(written).toBeVisible();
   await written.fill("   ");
@@ -223,7 +238,9 @@ async function expansionLearner(page) {
   await written.fill("Synthetic written response");
   await submit.click();
   await expect(page.getByText(/Written submissions await review/)).toBeVisible();
-  assert.equal(submissions.length, 4);
+  assert.deepEqual(submissions[2], submissions[3]);
+  assert.equal(submissions.length, 5);
+  assert.equal(committed.size, 3);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 }
 
@@ -326,7 +343,9 @@ try {
     }
   }
   console.log("V2 synthetic Chromium flows passed on desktop, mobile and tablet.");
-  console.log("Expansion learner keyboard, labeled inputs, invalid numeric and replay smoke passed.");
+  console.log(
+    "Expansion learner keyboard, labeled inputs, invalid numeric and replay smoke passed.",
+  );
 } finally {
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));
