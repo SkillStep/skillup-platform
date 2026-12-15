@@ -1,7 +1,12 @@
+import Fastify from "fastify";
 import type { Pool } from "pg";
 import { describe, expect, it } from "vitest";
 
-import { createExpansionService, evaluateExpansionItem } from "./v2-expansion-service.js";
+import {
+  createExpansionService,
+  evaluateExpansionItem,
+  registerExpansionRoutes,
+} from "./v2-expansion-service.js";
 
 const common = {
   id: "synthetic",
@@ -58,5 +63,31 @@ describe("isolated expansion API evaluator", () => {
     await expect(service.start("not-used", "not-used", "en")).rejects.toMatchObject({
       statusCode: 404,
     });
+  });
+});
+
+describe("expansion activation boundary", () => {
+  it("does not register expansion in default-off mode or permit production activation", async () => {
+    const app = Fastify();
+    const service = createExpansionService({} as Pool);
+    const options = {
+      config: { APP_ENV: "production" },
+      authService: {},
+      service,
+    } as unknown as Parameters<typeof registerExpansionRoutes>[1];
+    try {
+      registerExpansionRoutes(app, options);
+      expect(() => registerExpansionRoutes(app, { ...options, enabled: true })).toThrow(
+        "Expansion routes unavailable outside staging/test.",
+      );
+      const result = await app.inject({ url: "/v1/assessments/expansion/reviews" });
+      expect(result.statusCode).toBe(404);
+      await expect(service.reviewQueue("not-used")).rejects.toMatchObject({ statusCode: 404 });
+      await expect(service.assignReviewer("not-used", "not-used", {})).rejects.toMatchObject({
+        statusCode: 404,
+      });
+    } finally {
+      await app.close();
+    }
   });
 });

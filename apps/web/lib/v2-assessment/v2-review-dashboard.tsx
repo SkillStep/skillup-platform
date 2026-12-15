@@ -138,7 +138,7 @@ export function V2ReviewerDashboard({ expansion = false }: { expansion?: boolean
                 </select>
                 <ul>
                   {detail.anchors[key].map((anchor, index) => (
-                    <li key={`${key}-${index}`}>{expansion ? `${index}: ${anchor}` : anchor}</li>
+                    <li key={anchor}>{expansion ? `${index}: ${anchor}` : anchor}</li>
                   ))}
                 </ul>
               </div>

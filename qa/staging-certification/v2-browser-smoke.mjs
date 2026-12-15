@@ -20,7 +20,7 @@ const bundle = await build({
       import { V2AssessmentEntry } from "./lib/v2-assessment/v2-assessment-entry";
       import { V2ReviewerDashboard } from "./lib/v2-assessment/v2-review-dashboard";
       createRoot(document.getElementById("root")).render(
-        location.pathname === "/review" ? <V2ReviewerDashboard /> :
+        location.pathname.endsWith("/review") ? <V2ReviewerDashboard expansion={location.pathname === "/expansion/review"} /> :
           <V2AssessmentEntry moduleId="${id}" locale="en" />
       );`,
     resolveDir: web,
@@ -41,7 +41,7 @@ const server = createServer((request, response) => {
   if (request.url === "/bundle.js") {
     response.setHeader("content-type", "application/javascript");
     response.end(bundle.outputFiles[0].contents);
-  } else if (request.url === "/" || request.url === "/review") {
+  } else if (request.url === "/" || request.url === "/review" || request.url === "/expansion/review") {
     response.setHeader("content-type", "text/html; charset=utf-8");
     response.end(html);
   } else {
@@ -130,20 +130,31 @@ async function learner(page) {
   await expect(page.getByRole("button", { name: "Submit response" })).toBeEnabled();
 }
 
-async function reviewer(page) {
-  const job = { attemptId: id, evaluatorVersion: "synthetic-only", reviewMode: "advisory_review" };
+async function reviewer(page, expansion = false) {
+  const job = {
+    attemptId: id,
+    evaluatorVersion: "synthetic-only",
+    reviewMode: expansion ? "manual_fallback" : "advisory_review",
+  };
   const criteria = ["accuracy", "reasoning", "completeness", "practical_relevance", "clarity"];
   const detail = {
     ...job,
     prompt: "Synthetic workplace review scenario.",
     response: "Synthetic learner response.",
     reference: "Synthetic reference.",
-    anchors: Object.fromEntries(criteria.map((key) => [key, ["0: none", "3: partial", "5: full"]])),
+    anchors: Object.fromEntries(
+      criteria.map((key) => [
+        key,
+        expansion
+          ? Array.from({ length: 6 }, (_, n) => `Synthetic ${key} anchor ${n}`)
+          : ["0: none", "3: partial", "5: full"],
+      ]),
+    ),
   };
   let requests = 0;
-  await page.route("**/api/v1/assessments/v2/reviews**", async (route) => {
+  await page.route(`**/api/v1/assessments/${expansion ? "expansion" : "v2"}/reviews**`, async (route) => {
     const request = route.request();
-    if (request.url().endsWith("/settlement")) {
+    if (request.url().endsWith(expansion ? "/settle" : "/settlement")) {
       requests++;
       assert.deepEqual(request.postDataJSON(), {
         evaluatorVersion: "synthetic-only",
@@ -156,10 +167,14 @@ async function reviewer(page) {
       await route.fulfill({ json: request.url().endsWith(id) ? detail : [job] });
     }
   });
-  await page.goto(`${origin}/review`);
+  await page.goto(`${origin}${expansion ? "/expansion" : ""}/review`);
   await page.getByRole("button", { name: "Reload review queue" }).click();
-  await page.getByRole("button", { name: /Advisory review/ }).click();
+  await page.getByRole("button", { name: expansion ? /Manual review/ : /Advisory review/ }).click();
   await expect(page.getByText(detail.response)).toBeVisible();
+  if (expansion) {
+    await expect(page.getByText("0: Synthetic accuracy anchor 0")).toBeVisible();
+    await expect(page.getByText("5: Synthetic accuracy anchor 5")).toBeVisible();
+  }
   const submit = page.getByRole("button", { name: "Confirm final settlement" });
   await expect(submit).toBeDisabled();
   for (const key of criteria) {
@@ -187,6 +202,8 @@ try {
       await learner(page);
       await page.unrouteAll({ behavior: "wait" });
       await reviewer(page);
+      await page.unrouteAll({ behavior: "wait" });
+      await reviewer(page, true);
       assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
     } finally {
       await context.close();

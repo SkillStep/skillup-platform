@@ -139,6 +139,9 @@ jobs:
           DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
             pnpm --filter @skillup/api exec node --import tsx src/v2-expansion-curriculum-smoke.mjs
 
+      - name: Validate expansion release evidence fail-closed (synthetic only)
+        run: node --test tools/validate-v2-expansion-release-evidence.test.mjs
+
       - name: Validate repository foundation
         run: pnpm foundation:check
 
