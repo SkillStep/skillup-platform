@@ -61,7 +61,15 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Reject high-severity production dependency findings
-        run: pnpm audit --prod --audit-level=high
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm audit --prod --audit-level=high
+          status=0
+          pnpm audit --prod --audit-level=low --json > "$RUNNER_TEMP/skillup-production-audit.json" || status=$?
+          test "$status" -le 1
+          node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!a.metadata?.vulnerabilities)process.exit(1)' "$RUNNER_TEMP/skillup-production-audit.json"
+          node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); console.log(JSON.stringify({metadata:a.metadata??null,advisories:Object.values(a.advisories??{}).map(x=>({module_name:x.module_name,severity:x.severity,title:x.title,url:x.url,patched_versions:x.patched_versions})),vulnerabilities:a.vulnerabilities??null}))' "$RUNNER_TEMP/skillup-production-audit.json"
 
       - name: Validate local infrastructure configuration
         shell: bash
@@ -104,6 +112,21 @@ jobs:
           } | docker compose -f infra/compose.yaml exec -T postgres \
             psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
 
+      - name: Rehearse expansion schema and read-only curriculum map
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$APP_ENV" = test
+          {
+            printf 'BEGIN;\n'
+            cat tools/sql/v2-expansion-persistence-smoke.sql
+            printf 'ROLLBACK;\n'
+          } | docker compose -f infra/compose.yaml exec -T postgres \
+            psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+          docker compose -f infra/compose.yaml exec -T postgres \
+            psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            < tools/sql/v2-expansion-curriculum-map.sql > /dev/null
+
       - name: Verify registered V2 Drizzle migration in isolated synthetic database
         shell: bash
         run: |
@@ -119,6 +142,13 @@ jobs:
           pnpm shared:build
           DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
             pnpm --filter @skillup/api exec node --import tsx src/v2-written-http-smoke.ts
+          DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
+            pnpm --filter @skillup/api exec node --import tsx src/v2-expansion-db-smoke.mjs
+          DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
+            pnpm --filter @skillup/api exec node --import tsx src/v2-expansion-curriculum-smoke.mjs
+
+      - name: Validate expansion release evidence fail-closed (synthetic only)
+        run: node --test tools/validate-v2-expansion-release-evidence.test.mjs tools/verify-v2-expansion-evidence-bytes.test.mjs
 
       - name: Validate repository foundation
         run: pnpm foundation:check
@@ -268,6 +298,15 @@ jobs:
             --project=certificates-qa-tablet
 
           trap - EXIT
+
+      - name: Upload synthetic expansion HTTP QA evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: expansion-http-qa-${{ github.sha }}
+          path: artifacts/expansion-api-qa.json
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload certificate viewport QA evidence
         if: always()

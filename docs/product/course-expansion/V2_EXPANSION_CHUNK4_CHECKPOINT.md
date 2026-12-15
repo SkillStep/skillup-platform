@@ -1,0 +1,13 @@
+# Expansion chunk 4 checkpoint (14 Dec 2026)
+
+## Verified engineering evidence
+Previous Quality CI 49242317794: repeatable migration, synthetic pilot import, expansion import/replay/concurrent retry/access/manual settlement and legacy row-count checks passed. Pipeline failed only at repository formatting; exact diagnostic applied. Repeatable Seed 49242317798 passed. New exact candidate still requires full CI.
+
+## This batch
+- Version-checked draft curriculum manifest, 10 courses, 37 existing module IDs, 23 additions / 69 lesson outlines and objectives. Transactional draft creator verifies exact published path/version and existing module set, refuses duplicate inserts, creates draft/noindex records only, dry-run returns no rollback IDs. Requires verified database connection and path-version pins. Not executed against staging; no DB IDs fabricated.
+- Existing normal course path now offers a staging-only cohort-authorized assessment panel: authenticated course projection, server score and next slot, choice/matching/ordering/numeric/written answers, request replay, hints, lock countdown, manual review status, six-module course score. No change to legacy lessons, rewards, subscriptions or certificates. Full sequential module unlock/legacy progress integration, UI styling/accessibility and real browser acceptance still required. Client countdown is display only; server enforces cooldown.
+- Verified private repository contains 10 primary-only draft banks (100 primary MCQs, 20 practicals), one per course; first five option-order/key membership structural pass. One Marketing Creative Experimentation provisional full-variant bank contains 20 additional equivalent objective drafts and two full five-criterion anchored practical rubrics. Private branch draft/v2-expansion-content-20261214 at 8b3ea6e70dd2f881f0fedbbef95e7e3ab4b6818f. These drafts are unbound; no production/editorial approval. 48 more primary banks remain; 2 existing pilots need expansion revalidation. All banks require substantive critique, independent subject/accessibility review and canonical mapping. Proposed alternatives for remaining objective slots are not generated.
+- No staging or production deployment or database mutation. Prior synthetic import rehearsal is not a full-content import rehearsal.
+
+## Remaining gates
+Run new exact CI and resolve diagnostics; secure read-only staging inventory and approve curriculum mapping, rehearse then create actual unpublished modules, bind and validate private banks, complete all remaining primary/variant content, sequence and reward/progress integration, authenticated browser and reviewer flow, full import dry-run with actual reviewed banks. Separate staging approval and no production release without written GO.

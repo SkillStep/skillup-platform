@@ -13,7 +13,7 @@ import {
 } from "./v2-review-transport";
 
 /** Candidate dashboard only. No live page, navigation, role grants or storage. */
-export function V2ReviewerDashboard() {
+export function V2ReviewerDashboard({ expansion = false }: { expansion?: boolean }) {
   const [jobs, setJobs] = useState<ReviewJob[]>([]);
   const [detail, setDetail] = useState<ReviewDetail | null>(null);
   const [scores, setScores] = useState<Partial<ReviewScores>>({});
@@ -22,7 +22,7 @@ export function V2ReviewerDashboard() {
   const [message, setMessage] = useState("");
   const locked = useRef(false);
   const retry = useRef(false);
-  const service = createReviewTransport();
+  const service = createReviewTransport(fetch, expansion);
   const total = reviewTotal(scores);
   const fieldPrefix = useId();
 
@@ -137,8 +137,8 @@ export function V2ReviewerDashboard() {
                   ))}
                 </select>
                 <ul>
-                  {detail.anchors[key].map((anchor) => (
-                    <li key={anchor}>{anchor}</li>
+                  {detail.anchors[key].map((anchor, index) => (
+                    <li key={anchor}>{expansion ? `${index}: ${anchor}` : anchor}</li>
                   ))}
                 </ul>
               </div>
