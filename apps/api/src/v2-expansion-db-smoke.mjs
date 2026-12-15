@@ -396,14 +396,22 @@ try {
   assert.ok(Date.parse(renewed.expiresAt) > Date.parse(grant.expiresAt));
   assert.equal(renewed.revokedAt, null);
   assert.equal((await reviewService.reviewQueue(accessibility)).length, 2);
-  const revoked = await reviewService.changeReviewerGrant(publisher, bank, accessibility, revocation);
+  const revoked = await reviewService.changeReviewerGrant(
+    publisher,
+    bank,
+    accessibility,
+    revocation,
+  );
   assert.ok(revoked.revokedAt);
   await assert.rejects(reviewService.changeReviewerGrant(publisher, bank, accessibility, renewal), {
     statusCode: 404,
   });
-  await assert.rejects(reviewService.changeReviewerGrant(publisher, bank, accessibility, revocation), {
-    statusCode: 404,
-  });
+  await assert.rejects(
+    reviewService.changeReviewerGrant(publisher, bank, accessibility, revocation),
+    {
+      statusCode: 404,
+    },
+  );
   const lifecycleAudit = (
     await pool.query(
       `select action,metadata from privileged_audit_events where target_id=$1
@@ -430,7 +438,9 @@ try {
     ),
   );
   assert.deepEqual(await reviewService.reviewQueue(accessibility), []);
-  await assert.rejects(reviewService.reviewDetail(accessibility, written[0].id), { statusCode: 404 });
+  await assert.rejects(reviewService.reviewDetail(accessibility, written[0].id), {
+    statusCode: 404,
+  });
   const queue = await reviewService.reviewQueue(subject);
   assert.equal(queue.length, 2);
   for (const row of written) {
