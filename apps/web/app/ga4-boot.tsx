@@ -1,30 +1,34 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
-import { type ReactElement, Suspense, useEffect, useRef } from "react";
+import { type ReactElement, Suspense, useEffect } from "react";
 
 import { bootGa4, trackGa4PageView } from "../lib/ga4";
 
 /**
- * GTM Google tag (GTM-KX542Z7G → G-GF9V7B4HSL) owns the initial page_view.
- * This component only:
- * 1) Ensures gtag is available for custom funnel events (reuses GTM's gtag/js).
- * 2) Sends page_view on App Router client navigations (GTM has no History Change trigger).
+ * Owns GA4 page_view for every route (first load + App Router navigations).
+ * GTM (GTM-KX542Z7G → G-GF9V7B4HSL) still loads tags; we set send_page_view: false
+ * in bootGa4 so campaign landings (/landing2–/landing7) appear in the Landing Page
+ * report with a stable page_path (pathname only; full URL stays in page_location).
  */
 function Ga4BootInner(): null {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const isFirstLoad = useRef(true);
 
   useEffect(() => {
     bootGa4();
-    if (isFirstLoad.current) {
-      isFirstLoad.current = false;
-      return;
-    }
-    const query = searchParams?.toString();
-    const pagePath = query ? `${pathname}?${query}` : pathname;
-    trackGa4PageView({ pagePath });
+    // Pathname only → one Landing Page row per route (/landing2, not every UTM variant).
+    // page_location keeps the full URL (query/UTMs) for acquisition debugging.
+    const pageLocation =
+      typeof window !== "undefined"
+        ? window.location.href
+        : searchParams?.toString()
+          ? `${pathname}?${searchParams.toString()}`
+          : pathname;
+    trackGa4PageView({
+      pagePath: pathname || "/",
+      pageLocation,
+    });
   }, [pathname, searchParams]);
 
   return null;
