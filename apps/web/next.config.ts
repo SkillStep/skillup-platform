@@ -152,27 +152,8 @@ const nextConfig: NextConfig = {
         headers: publicRouteHeaders,
       },
       {
-        source: "/landing2",
-        headers: publicRouteHeaders,
-      },
-      {
-        source: "/landing3",
-        headers: publicRouteHeaders,
-      },
-      {
-        source: "/landing4",
-        headers: publicRouteHeaders,
-      },
-      {
-        source: "/landing5",
-        headers: publicRouteHeaders,
-      },
-      {
-        source: "/landing6",
-        headers: publicRouteHeaders,
-      },
-      {
-        source: "/landing7",
+        // Matches /landing2, /landing3, … /landing99 (future TikTok pages).
+        source: "/landing:num(\\d+)",
         headers: publicRouteHeaders,
       },
       {

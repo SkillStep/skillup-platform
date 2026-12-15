@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect } from "react";
-
-import type { LandingCampaign } from "../../lib/landing-campaign";
 import { buildLandingAnalyticsContext, trackLandingView } from "../../lib/landing-analytics";
+import type { LandingCampaign } from "../../lib/landing-campaign";
 import { postPremiumFunnelEvent } from "../../lib/premium-funnel";
 import { activateTikTokSubscribeForEventsManager } from "../../lib/tiktok-pixel";
 
+/**
+ * Page-level boot (optional when root `CampaignLandingsAnalytics` is mounted).
+ * Deduped with the global boot so TikTok PageView / ViewContent fire once.
+ */
 export function LandingAnalyticsBoot({
   campaign,
   landing,
@@ -16,7 +19,9 @@ export function LandingAnalyticsBoot({
 }>): null {
   useEffect(() => {
     const context = buildLandingAnalyticsContext(campaign, { landing });
-    trackLandingView(context);
+    const first = trackLandingView(context);
+    if (!first) return;
+
     // Opt-in: `tt_debug=1` + `tt_activate_subscribe=1` (+ optional TEST code) primes
     // Events Manager so Subscribe becomes Active before a JazzCash journey.
     activateTikTokSubscribeForEventsManager({
@@ -26,11 +31,6 @@ export function LandingAnalyticsBoot({
       currency: context.currency,
       traffic_source: context.traffic_source,
       landing: context.landing,
-    });
-    void postPremiumFunnelEvent({
-      event: "landing_view",
-      campaign,
-      landing,
     });
     void postPremiumFunnelEvent({
       event: "landing_view",

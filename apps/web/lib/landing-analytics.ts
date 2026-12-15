@@ -7,6 +7,8 @@ import { readStoredAttribution } from "./utm-attribution";
 
 export const LP_CONTEXT_STORAGE_KEY = "lp_context";
 export const LP_SENT_TOKENS_STORAGE_KEY = "lp_sent_tokens";
+/** Once-per-tab guard so global + page LandingAnalyticsBoot do not double-fire TikTok/GA4. */
+export const LP_VIEW_SENT_STORAGE_KEY = "lp_view_sent";
 
 export type TrafficSource = "meta" | "tiktok" | "direct";
 
@@ -321,8 +323,37 @@ function dualSendTikTok(
   logTikTokEvent(eventName, params, { eventId });
 }
 
-export function trackLandingView(context: LandingAnalyticsContext): void {
+function landingViewSentKey(context: LandingAnalyticsContext): string {
+  const path =
+    typeof window !== "undefined"
+      ? `${window.location.pathname}${window.location.search}`
+      : `/${context.landing}`;
+  return `${context.landing}|${path}`;
+}
+
+function hasSentLandingView(key: string): boolean {
+  const session = browserSessionStorage();
+  const sent = readStorageJson<string[]>(session, LP_VIEW_SENT_STORAGE_KEY) ?? [];
+  return sent.includes(key);
+}
+
+function markSentLandingView(key: string): void {
+  const session = browserSessionStorage();
+  const sent = readStorageJson<string[]>(session, LP_VIEW_SENT_STORAGE_KEY) ?? [];
+  if (sent.includes(key)) return;
+  writeStorageJson(session, LP_VIEW_SENT_STORAGE_KEY, [...sent, key].slice(-40));
+}
+
+/**
+ * Landing open beacons (GA4 + GTM + TikTok). Idempotent per landing+URL in this tab
+ * so root layout auto-boot and page-level LandingAnalyticsBoot cannot duplicate Pixel.
+ * @returns false when skipped as a duplicate
+ */
+export function trackLandingView(context: LandingAnalyticsContext): boolean {
   persistLandingAnalyticsContext(context);
+  const dedupeKey = landingViewSentKey(context);
+  if (hasSentLandingView(dedupeKey)) return false;
+
   const params = eventParams(context);
   logGa4Event("landing_view", params);
   logGa4Event("view_item", params);
@@ -330,6 +361,8 @@ export function trackLandingView(context: LandingAnalyticsContext): void {
   // TikTok (client-approved): PageView + ViewContent on landing open (Pixel + Events API).
   dualSendTikTok("PageView", params);
   dualSendTikTok("ViewContent", params);
+  markSentLandingView(dedupeKey);
+  return true;
 }
 
 export function trackAddToCart(context: LandingAnalyticsContext): void {

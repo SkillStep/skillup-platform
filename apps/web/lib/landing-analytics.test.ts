@@ -146,7 +146,7 @@ describe("landing analytics session + events", () => {
       { utm: "D", package: "default", parameter: "default", payment: "jazzcash" },
       { landing: "mainLanding" },
     );
-    trackLandingView(context);
+    expect(trackLandingView(context)).toBe(true);
     expect(sessionStore.has(LP_CONTEXT_STORAGE_KEY)).toBe(true);
     expect(localStore.has(LP_CONTEXT_STORAGE_KEY)).toBe(true);
     expect(readLandingAnalyticsContext()?.package_id).toBe("default");
@@ -157,6 +157,19 @@ describe("landing analytics session + events", () => {
       landing: "mainLanding",
       campaign_landing: "mainLanding",
     });
+  });
+
+  it("does not double-fire TikTok/GA4 landing_view on a second boot (global + page)", () => {
+    stubBrowser();
+    const context = buildLandingAnalyticsContext(
+      { utm: "T", package: "2", parameter: "scotty", payment: "jazzcash" },
+      { landing: "landing2" },
+    );
+    expect(trackLandingView(context)).toBe(true);
+    expect(trackLandingView(context)).toBe(false);
+    expect(events.filter((event) => event.name === "landing_view")).toHaveLength(1);
+    expect(tiktokEvents.filter((name) => name === "PageView")).toEqual(["PageView"]);
+    expect(tiktokEvents.filter((name) => name === "ViewContent")).toEqual(["ViewContent"]);
   });
 
   it("tags TikTok landings with utm_source=tiktok for Traffic Acquisition", () => {

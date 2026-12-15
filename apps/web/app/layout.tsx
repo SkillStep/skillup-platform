@@ -4,8 +4,9 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import "./components.css";
 import "./accessibility.css";
-import { Ga4Boot } from "./ga4-boot";
+import { CampaignLandingsAnalytics } from "./campaign-landings-analytics";
 import { GaRuntimeConfig } from "./ga-runtime-config";
+import { Ga4Boot } from "./ga4-boot";
 import { GtmBoot } from "./gtm-boot";
 import { GtmRuntimeConfig } from "./gtm-runtime-config";
 import { PwaStatus } from "./pwa-status";
@@ -70,6 +71,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
           {children}
         </div>
         <Ga4Boot />
+        <CampaignLandingsAnalytics />
         <PwaStatus />
       </body>
     </html>

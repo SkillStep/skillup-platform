@@ -83,5 +83,8 @@ describe("landing-campaign", () => {
     expect(planCodeForLanding("2", "landing6")).toBe("premium-monthly");
     expect(planCodeForLanding("7", "landing7")).toBe("premium-monthly");
     expect(planCodeForLanding("2", "landing7")).toBe("premium-monthly");
+    // Future /landingN routes stay monthly without editing MONTHLY sets.
+    expect(planCodeForLanding("8", "landing8")).toBe("premium-monthly");
+    expect(planCodeForLanding("2", "landing99")).toBe("premium-monthly");
   });
 });
