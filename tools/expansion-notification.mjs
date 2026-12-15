@@ -2,20 +2,39 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { evaluate, summarizeLogs } from "./expansion-monitor.mjs";
 
-const codes = new Set(["TELEMETRY_INCOMPLETE", "REVIEWER_UNAVAILABLE", "GRADING_BACKLOG", "HISTORICAL_PENDING", "EXPANSION_5XX", "THROTTLE_SPIKE", "INPUT_UNAVAILABLE"]);
+const codes = new Set([
+  "TELEMETRY_INCOMPLETE",
+  "REVIEWER_UNAVAILABLE",
+  "GRADING_BACKLOG",
+  "HISTORICAL_PENDING",
+  "EXPANSION_5XX",
+  "THROTTLE_SPIKE",
+  "INPUT_UNAVAILABLE",
+]);
 const severities = new Set(["BLOCKED", "CRITICAL", "WARNING"]);
 const sha = /^[a-f0-9]{40}$/;
 const reminderMs = 60 * 60_000;
-const hash = s => createHash("sha256").update(s).digest("hex");
+const hash = (s) => createHash("sha256").update(s).digest("hex");
 export function snapshotReport(input, logs, environment, releaseSha, now = Date.now()) {
   assert.equal(input.environment, environment);
   assert.equal(input.releaseSha, releaseSha);
   assert.equal(typeof input.logsComplete, "boolean");
   const snapshot = input.snapshot;
-  return evaluate(snapshot, summarizeLogs(logs, Date.parse(snapshot.asOf)), { environment, releaseSha, logsComplete: input.logsComplete }, now);
+  return evaluate(
+    snapshot,
+    summarizeLogs(logs, Date.parse(snapshot.asOf)),
+    { environment, releaseSha, logsComplete: input.logsComplete },
+    now,
+  );
 }
 export function unavailableReport(environment, releaseSha, now = Date.now()) {
-  return { environment, releaseSha, asOf: new Date(now).toISOString(), decision: "BLOCKED", alerts: [{ code: "INPUT_UNAVAILABLE", severity: "BLOCKED" }] };
+  return {
+    environment,
+    releaseSha,
+    asOf: new Date(now).toISOString(),
+    decision: "BLOCKED",
+    alerts: [{ code: "INPUT_UNAVAILABLE", severity: "BLOCKED" }],
+  };
 }
 export function notificationPlan(report, old, now = Date.now()) {
   assert.ok(["staging", "production"].includes(report.environment));
@@ -42,18 +61,43 @@ export function notificationPlan(report, old, now = Date.now()) {
   const emit = (code, severity, kind, previous) => {
     sequence++;
     assert.ok(Number.isSafeInteger(sequence));
-    const id = hash([report.environment, report.releaseSha, code, severity, kind, previous ?? "initial", sequence].join("|"));
-    events.push({ id, environment: report.environment, releaseSha: report.releaseSha, code, severity, kind });
+    const id = hash(
+      [
+        report.environment,
+        report.releaseSha,
+        code,
+        severity,
+        kind,
+        previous ?? "initial",
+        sequence,
+      ].join("|"),
+    );
+    events.push({
+      id,
+      environment: report.environment,
+      releaseSha: report.releaseSha,
+      code,
+      severity,
+      kind,
+    });
   };
   for (const [code, severity] of current) {
     const prior = active[code];
     if (!prior || prior.severity !== severity || now - prior.lastSent >= reminderMs) {
-      emit(code, severity, prior ? prior.severity === severity ? "REMINDER" : "CHANGED" : "OPEN", prior?.lastSent);
+      emit(
+        code,
+        severity,
+        prior ? (prior.severity === severity ? "REMINDER" : "CHANGED") : "OPEN",
+        prior?.lastSent,
+      );
       active[code] = { severity, lastSent: now };
     }
   }
   // An incomplete or no-traffic observation never clears earlier incidents.
-  const reliable = !["BLOCKED", "NO_TRAFFIC"].includes(report.decision) && !current.has("TELEMETRY_INCOMPLETE") && !current.has("INPUT_UNAVAILABLE");
+  const reliable =
+    !["BLOCKED", "NO_TRAFFIC"].includes(report.decision) &&
+    !current.has("TELEMETRY_INCOMPLETE") &&
+    !current.has("INPUT_UNAVAILABLE");
   if (reliable) {
     for (const [code, entry] of Object.entries(active)) {
       if (!current.has(code)) {
@@ -62,14 +106,30 @@ export function notificationPlan(report, old, now = Date.now()) {
       }
     }
   }
-  return { events, next: { schemaVersion: 1, environment: report.environment, releaseSha: report.releaseSha, sequence, active } };
+  return {
+    events,
+    next: {
+      schemaVersion: 1,
+      environment: report.environment,
+      releaseSha: report.releaseSha,
+      sequence,
+      active,
+    },
+  };
 }
 export async function deliver(event, options, fetcher = fetch, logger = console.log) {
   assert.ok(codes.has(event.code) && severities.has(event.severity) && sha.test(event.releaseSha));
   assert.ok(["staging", "production"].includes(event.environment));
   assert.ok(["OPEN", "CHANGED", "REMINDER", "RESOLVED"].includes(event.kind));
   assert.match(event.id, /^[a-f0-9]{64}$/);
-  const body = JSON.stringify({ id: event.id, environment: event.environment, releaseSha: event.releaseSha, code: event.code, severity: event.severity, kind: event.kind });
+  const body = JSON.stringify({
+    id: event.id,
+    environment: event.environment,
+    releaseSha: event.releaseSha,
+    code: event.code,
+    severity: event.severity,
+    kind: event.kind,
+  });
   if (options.adapter === "journal") {
     logger(body);
     return;
@@ -80,7 +140,17 @@ export async function deliver(event, options, fetcher = fetch, logger = console.
   assert.ok(!url.username && !url.password && !url.search && !url.hash);
   assert.equal(url.origin, options.approvedOrigin);
   assert.ok(typeof options.token === "string" && options.token.length >= 16);
-  const r = await fetcher(url.href, { method: "POST", redirect: "error", signal: AbortSignal.timeout(8000), headers: { "content-type": "application/json", authorization: "Bearer " + options.token, "idempotency-key": event.id }, body });
+  const r = await fetcher(url.href, {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(8000),
+    headers: {
+      "content-type": "application/json",
+      authorization: "Bearer " + options.token,
+      "idempotency-key": event.id,
+    },
+    body,
+  });
   await r.body?.cancel();
   assert.ok(r.status >= 200 && r.status < 300, "Notification rejected");
 }
