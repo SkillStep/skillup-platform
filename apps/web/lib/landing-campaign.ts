@@ -69,14 +69,81 @@ const PACKAGE_TO_PLAN: Readonly<Record<string, "premium-monthly" | "premium-year
   yearly: "premium-yearly",
 };
 
-const MONTHLY_CHECKOUT_LANDINGS = new Set([
+/** Known TikTok / campaign route slugs (sitemap + docs). New `/landingN` still works via regex. */
+export const CAMPAIGN_LANDING_SLUGS = [
+  "mainLanding",
   "landing2",
   "landing3",
   "landing4",
   "landing5",
   "landing6",
   "landing7",
-]);
+] as const;
+
+export type CampaignLandingSlug = (typeof CAMPAIGN_LANDING_SLUGS)[number] | `landing${number}`;
+
+/** True for mainLanding / landing / landing2 / landing99 — future landings need no code change. */
+export function isCampaignLandingSlug(slug: string): boolean {
+  return (
+    slug === "mainLanding" ||
+    slug === "mainLanding2" ||
+    slug === "landing" ||
+    /^landing\d+$/.test(slug)
+  );
+}
+
+export function isCampaignLandingPath(pathname: string): boolean {
+  const path = pathname.split("?")[0] ?? "";
+  if (path === "/landing") return true;
+  const slug = path.startsWith("/") ? path.slice(1) : path;
+  return isCampaignLandingSlug(slug);
+}
+
+export function campaignLandingSlugFromPath(pathname: string): string | null {
+  const path = pathname.split("?")[0] ?? "";
+  if (path === "/landing") return "mainLanding";
+  const slug = path.startsWith("/") ? path.slice(1) : path;
+  return isCampaignLandingSlug(slug) ? slug : null;
+}
+
+export function campaignDefaultsForLandingSlug(slug: string): LandingCampaign {
+  switch (slug) {
+    case "mainLanding":
+    case "mainLanding2":
+    case "landing":
+      return DEFAULT_LANDING_CAMPAIGN;
+    case "landing2":
+      return LANDING2_CAMPAIGN;
+    case "landing3":
+      return LANDING3_CAMPAIGN;
+    case "landing4":
+      return LANDING4_CAMPAIGN;
+    case "landing5":
+      return LANDING5_CAMPAIGN;
+    case "landing6":
+      return LANDING6_CAMPAIGN;
+    case "landing7":
+      return LANDING7_CAMPAIGN;
+    default: {
+      const num = /^landing(\d+)$/.exec(slug)?.[1];
+      return {
+        utm: "T",
+        package: num ?? "default",
+        parameter: slug,
+        payment: "jazzcash",
+      };
+    }
+  }
+}
+
+export function normalizeCampaignForLandingSlug(
+  slug: string,
+  input: Readonly<
+    Partial<Record<"utm" | "package" | "parameter" | "payment", string | string[] | undefined>>
+  >,
+): LandingCampaign {
+  return normalizeWithDefaults(input, campaignDefaultsForLandingSlug(slug));
+}
 
 function readCampaignParam(
   input: Readonly<
@@ -119,14 +186,14 @@ export function planCodeForPackage(packageId: string): "premium-monthly" | "prem
 
 /**
  * Plan actually sent to JazzCash.
- * Campaign landings (`/landing2`–`/landing7`) always check out as monthly (PKR 990).
+ * Campaign landings (`/landing2`, `/landing3`, … any `/landingN`) check out as monthly (PKR 990).
  * `package` in the URL remains for attribution only on those routes.
  */
 export function planCodeForLanding(
   packageId: string,
   landing?: string,
 ): "premium-monthly" | "premium-yearly" {
-  if (landing && MONTHLY_CHECKOUT_LANDINGS.has(landing)) return "premium-monthly";
+  if (landing && /^landing\d+$/.test(landing)) return "premium-monthly";
   return planCodeForPackage(packageId);
 }
 

@@ -5,8 +5,8 @@ import { type ReactElement, useEffect } from "react";
 import { bootGtm, gtmNoscriptSrc } from "../lib/gtm";
 
 /**
- * Loads GTM on every page. Keep Ga4Boot active until GA4 is configured and
- * published inside this GTM container (avoids duplicate Measurement ID hits).
+ * Loads GTM on every page. Ga4Boot owns explicit page_view (send_page_view: false
+ * on the shared Measurement ID) so /landing2–/landing7 show in GA4 Landing Page.
  */
 export function GtmBoot(): ReactElement {
   useEffect(() => {

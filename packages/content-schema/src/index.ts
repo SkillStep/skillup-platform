@@ -214,3 +214,5 @@ export function assertAcyclicPrerequisites(
 
   for (const levelId of graph.keys()) visit(levelId);
 }
+
+export { ModuleAssessmentItemV2Schema } from "./module-assessment-v2.js";

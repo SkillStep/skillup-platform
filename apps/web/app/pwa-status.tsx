@@ -21,16 +21,13 @@ export function PwaStatus() {
     window.addEventListener("beforeinstallprompt", handleInstallPrompt);
 
     // Do not register a worker from campaign landings — keep those URLs browser-only.
+    // Any /landingN is covered (future TikTok pages need no pwa-status edit).
+    const path = window.location.pathname;
     const onCampaignLanding =
-      window.location.pathname === "/mainLanding" ||
-      window.location.pathname === "/mainLanding2" ||
-      window.location.pathname === "/landing" ||
-      window.location.pathname === "/landing2" ||
-      window.location.pathname === "/landing3" ||
-      window.location.pathname === "/landing4" ||
-      window.location.pathname === "/landing5" ||
-      window.location.pathname === "/landing6" ||
-      window.location.pathname === "/landing7";
+      path === "/mainLanding" ||
+      path === "/mainLanding2" ||
+      path === "/landing" ||
+      /^\/landing\d+$/.test(path);
 
     if ("serviceWorker" in navigator && !onCampaignLanding) {
       // Scope matches the web app manifest (/en) so campaign landings stay browser-only.

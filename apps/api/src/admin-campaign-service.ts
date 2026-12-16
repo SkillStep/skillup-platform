@@ -6,6 +6,11 @@ import {
   type CampaignOpsDailyMetrics,
   loadCampaignOpsDailyMetricsByDateRange,
 } from "./campaign-ops-daily-metrics.js";
+import {
+  type CampaignAttributionReport,
+  loadCampaignAttributionReport,
+} from "./premium-campaign-attribution-report.js";
+import { PremiumReportQuerySchema } from "./premium-reporting-contract.js";
 
 export const CAMPAIGN_ATTRIBUTE_SLOT_COUNT = 8;
 
@@ -188,6 +193,16 @@ export type AdminCampaignService = Readonly<{
       rows: readonly CampaignOpsDailyMetrics[];
     }>
   >;
+  /** Basic / Detailed attribution for one saved campaign (wallet-link Success @ Rs. 0). */
+  attributionReport: (
+    id: string,
+    range: Readonly<{ from: Date; to: Date }>,
+  ) => Promise<
+    Readonly<{
+      campaign: AdminCampaignDefinition;
+      report: CampaignAttributionReport;
+    }>
+  >;
 }>;
 
 export function createAdminCampaignService(
@@ -325,9 +340,29 @@ export function createAdminCampaignService(
       const rows = await loadCampaignOpsDailyMetricsByDateRange(pool, {
         from: range.from,
         to: range.to,
+        // Daily Conversion Log: paid TikTok clicks only (existing trafficFilter).
+        trafficFilter: "tiktok_paid",
         attributeMatch: attributesToMatchMap(campaign.attributes),
       });
       return { campaign, rows };
+    },
+
+    attributionReport: async (id, range) => {
+      const campaign = await get(id);
+      if (!campaign) {
+        throw Object.assign(new Error("Campaign was not found."), { statusCode: 404 });
+      }
+      const query = PremiumReportQuerySchema.parse({
+        preset: "custom",
+        aggregation: "daily",
+        from: range.from.toISOString(),
+        to: range.to.toISOString(),
+      });
+      const report = await loadCampaignAttributionReport(pool, query, new Date(), {
+        // Overall selected campaign URL (all traffic), same wallet-link Success logic.
+        attributeMatch: attributesToMatchMap(campaign.attributes),
+      });
+      return { campaign, report };
     },
   };
 }

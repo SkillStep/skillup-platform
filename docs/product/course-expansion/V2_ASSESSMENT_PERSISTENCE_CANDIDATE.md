@@ -1,0 +1,9 @@
+# V2 assessment persistence candidate (#310 / #311)
+
+This is a real PostgreSQL DDL candidate, deliberately **not registered** in Drizzle's migration journal. The only execution in this PR is a rollback-only transaction against synthetic CI PostgreSQL after existing migrations/seeds. No live or staging deployment, no new routes, feature flags, real content, certificate issuance or reward change.
+
+New module-level assessment definitions reference the existing immutable module version; separate public items and private evaluators, frozen definitions, pinned sessions, append-only submission and bounded single settlement, best-credit score view. Freeze is structural only; it does not grant access, publish, or establish independent approval. Existing V1 schema, records and behavior are not changed.
+
+The DB smoke exercises incomplete freeze, frozen mutations, draft session refusal, cross-version item rejection, pending and retry aggregation, over-credit and duplicate settlement refusal, and unchanged legacy evidence counts. It does not certify all concurrency, authorization or privacy cases. The existing V2 TypeScript contract PR #324 is independent.
+
+Before registering a real migration: #309 authorized live inventory and owner decisions; review canonical mapping, schema design/Drizzle declarations, frozen content digest verification and type mix at application level, least-privilege SQL roles and API authorization, privacy deletion/retention, idempotency hash comparison and attempt sequencing under locks, durable queue and manual adjudication, full mixed-version snapshot/digest migration and rollback rehearsal. Frozen is not a release flag. No direct DB use in production. No automatic learner progress, XP, streaks or certificates based on the view. Pending evaluation remains unscored. Human/owner approval must precede any activation.

@@ -78,11 +78,9 @@ describe("installable PWA privacy boundary", () => {
     expect(association).toContain('"/mainLanding"');
     expect(association).toContain('"/en/*"');
     const pwaStatusPaths = readFileSync(new URL("./pwa-status.tsx", import.meta.url), "utf8");
-    expect(pwaStatusPaths).toContain('"/landing3"');
-    expect(pwaStatusPaths).toContain('"/landing4"');
-    expect(pwaStatusPaths).toContain('"/landing5"');
-    expect(pwaStatusPaths).toContain('"/landing6"');
-    expect(pwaStatusPaths).toContain('"/landing7"');
+    expect(pwaStatusPaths).toContain("/^\\/landing\\d+$/");
+    const layout = readFileSync(new URL("./layout.tsx", import.meta.url), "utf8");
+    expect(layout).toContain("CampaignLandingsAnalytics");
   });
 
   it("does not surface an in-app install SkillUp prompt", () => {
