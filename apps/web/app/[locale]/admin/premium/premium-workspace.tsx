@@ -7,11 +7,8 @@ import {
   downloadTikTokClientDailySpreadsheet,
   tiktokCampaignHistoryQueryParams,
 } from "./campaign-attribution-xlsx";
-import {
-  buildCampaignDetailedPivotTables,
-  dailyReportPlatformLabel,
-} from "./campaign-detailed-view";
-import { CampaignManager } from "./campaign-manager";
+import { buildCampaignDetailedPivotTables } from "./campaign-detailed-view";
+import { type CampaignLogsViewPayload, CampaignManager } from "./campaign-manager";
 import styles from "./premium.module.css";
 
 type Tab =
@@ -303,42 +300,6 @@ function attributionLabel(value: unknown): string {
   return label;
 }
 
-function meaningfulDim(value: string): boolean {
-  const trimmed = value.trim();
-  return Boolean(trimmed) && trimmed !== "none" && trimmed !== "unknown";
-}
-
-function collectCampaignDims(campaign: CampaignAttributionReport): Readonly<{
-  platforms: readonly string[];
-  packages: readonly string[];
-  parameters: readonly string[];
-}> {
-  const platforms = new Set<string>();
-  const packages = new Set<string>();
-  const parameters = new Set<string>();
-  for (const row of campaign.basic) {
-    if (meaningfulDim(row.platform)) platforms.add(row.platform);
-    if (meaningfulDim(row.package)) packages.add(row.package);
-    if (meaningfulDim(row.parameter)) parameters.add(row.parameter);
-  }
-  for (const day of campaign.daily) {
-    for (const key of Object.keys(day.byPlatform)) {
-      if (meaningfulDim(key)) platforms.add(key);
-    }
-    for (const key of Object.keys(day.byPackage)) {
-      if (meaningfulDim(key)) packages.add(key);
-    }
-    for (const key of Object.keys(day.byParameter)) {
-      if (meaningfulDim(key)) parameters.add(key);
-    }
-  }
-  return {
-    platforms: [...platforms].sort((left, right) => left.localeCompare(right)),
-    packages: [...packages].sort((left, right) => left.localeCompare(right)),
-    parameters: [...parameters].sort((left, right) => left.localeCompare(right)),
-  };
-}
-
 function statusClass(value: unknown): string {
   const normalized = String(value ?? "").toLowerCase();
   if (["active", "succeeded", "completed", "resolved", "published"].includes(normalized)) {
@@ -456,82 +417,49 @@ function CampaignDetailedViewSection({
 function CampaignDailyAndDetailedReports({
   campaign,
 }: Readonly<{ campaign: CampaignAttributionReport }>) {
-  const dims = collectCampaignDims(campaign);
-  const platformKeys = dims.platforms.length > 0 ? dims.platforms : (["—"] as const);
-  const packageKeys = dims.packages.length > 0 ? dims.packages : (["—"] as const);
-  const parameterKeys = dims.parameters.length > 0 ? dims.parameters : (["—"] as const);
-  const hasPlatforms = dims.platforms.length > 0;
-  const hasPackages = dims.packages.length > 0;
-  const hasParameters = dims.parameters.length > 0;
-  const platformHeaderCols = platformKeys.length + 1;
-  const packageHeaderCols = packageKeys.length;
-  const parameterHeaderCols = parameterKeys.length;
-  const attributionColSpan = platformHeaderCols + packageHeaderCols + parameterHeaderCols;
-  const totalColSpan = 1 + attributionColSpan;
   const rangeLabel = `${campaign.effectiveRange.from.slice(0, 10)} to ${campaign.effectiveRange.to.slice(0, 10)}`;
 
   return (
     <>
-      <section aria-labelledby="campaign-daily-report">
+      <section aria-labelledby="campaign-basic-view">
         <p className={styles["campaignStructureHint"]}>
-          Admin Daily / Basic attribution: Date → Platform / Plan IDs / Parameter → Total Sub
-          (wallet-link Success at Rs. 0). Ops funnel logs (landing, HE, JazzCash, MPIN, Success,
-          Failure, IB) are email-only. Total Sub in range: {campaign.totals.subscriptions} —{" "}
-          {rangeLabel} — {campaign.timezone}
+          Basic View: Date | Platform | Plan ID | Parameter | Total Sub (wallet-link Success at Rs.
+          0), overall selected campaign URL including direct / internal. Total Sub in range:{" "}
+          {campaign.totals.subscriptions} — {rangeLabel} — {campaign.timezone}
         </p>
         <div className={styles["campaignReport"]}>
-          <h2 className={styles["campaignBanner"]} id="campaign-daily-report">
-            Daily report
+          <h2 className={styles["campaignBanner"]} id="campaign-basic-view">
+            Basic View
           </h2>
           <div className={styles["campaignTableWrap"]}>
             <table className={styles["campaignTable"]}>
               <thead>
                 <tr>
-                  <th rowSpan={2}>Date</th>
-                  <th colSpan={platformHeaderCols}>Platform</th>
-                  <th colSpan={packageHeaderCols}>Plan IDs</th>
-                  <th colSpan={parameterHeaderCols}>Parameter/UTM</th>
-                </tr>
-                <tr>
-                  {platformKeys.map((platform) => (
-                    <th key={`p-${platform}`}>{dailyReportPlatformLabel(platform)}</th>
-                  ))}
+                  <th>Date</th>
+                  <th>Platform</th>
+                  <th>Plan ID</th>
+                  <th>Parameter</th>
                   <th>Total Sub</th>
-                  {packageKeys.map((pkg) => (
-                    <th key={`pkg-${pkg}`}>{pkg}</th>
-                  ))}
-                  {parameterKeys.map((parameter) => (
-                    <th key={`param-${parameter}`}>{parameter}</th>
-                  ))}
                 </tr>
               </thead>
               <tbody>
-                {campaign.daily.length === 0 ? (
+                {campaign.basic.length === 0 ? (
                   <tr>
-                    <td colSpan={totalColSpan}>No rows for this range.</td>
+                    <td colSpan={5} className={styles["dateCell"]}>
+                      No rows for this range.
+                    </td>
                   </tr>
-                ) : null}
-                {campaign.daily.map((row) => (
-                  <tr key={`daily-report:${row.date}`}>
-                    <td className={styles["dateCell"]}>{row.date}</td>
-                    {platformKeys.map((platform) => (
-                      <td key={`${row.date}:plat:${platform}`}>
-                        {hasPlatforms ? (row.byPlatform[platform] ?? 0) : 0}
-                      </td>
-                    ))}
-                    <td>{row.subscriptions}</td>
-                    {packageKeys.map((pkg) => (
-                      <td key={`${row.date}:pkg:${pkg}`}>
-                        {hasPackages ? (row.byPackage[pkg] ?? 0) : 0}
-                      </td>
-                    ))}
-                    {parameterKeys.map((parameter) => (
-                      <td key={`${row.date}:param:${parameter}`}>
-                        {hasParameters ? (row.byParameter[parameter] ?? 0) : 0}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                ) : (
+                  campaign.basic.map((row) => (
+                    <tr key={`basic:${row.date}:${row.platform}:${row.package}:${row.parameter}`}>
+                      <td className={styles["dateCell"]}>{row.date}</td>
+                      <td>{attributionLabel(row.platform)}</td>
+                      <td>{attributionLabel(row.package)}</td>
+                      <td>{attributionLabel(row.parameter)}</td>
+                      <td>{row.subscriptions}</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -565,6 +493,9 @@ export function PremiumWorkspace() {
   const [access, setAccess] = useState<PremiumAccess | null>(null);
   const [summary, setSummary] = useState<SummaryReport | null>(null);
   const [campaign, setCampaign] = useState<CampaignAttributionReport | null>(null);
+  const [scopedCampaignLogs, setScopedCampaignLogs] = useState<CampaignLogsViewPayload | null>(
+    null,
+  );
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [plans, setPlans] = useState<PlanResponse | null>(null);
   const [exports, setExports] = useState<ExportHistory | null>(null);
@@ -1307,24 +1238,31 @@ export function PremiumWorkspace() {
           <CampaignManager
             canManage={Boolean(access?.canReadReports)}
             onCampaignFilterChange={() => {
-              // Selection drives campaign-manager logs; attribution report stays date-range based.
+              // Dropdown / edit selection; Basic/Detailed refresh only after View Logs.
             }}
+            onCampaignLogsViewed={setScopedCampaignLogs}
           />
         </div>
       ) : null}
 
-      {!loading && tab === "campaign" && campaign ? (
+      {!loading && tab === "campaign" && !scopedCampaignLogs ? (
+        <p className={styles["hint"]}>
+          Basic View and Detailed View load after you select a campaign and click View Logs.
+        </p>
+      ) : null}
+
+      {!loading && tab === "campaign" && scopedCampaignLogs ? (
         <div className={styles["sectionStack"]}>
           <section aria-labelledby="campaign-totals">
             <div className={styles["campaignToolbar"]}>
-              <h2 id="campaign-totals">Campaign attribution (completed payments)</h2>
+              <h2 id="campaign-totals">Basic / Detailed — {scopedCampaignLogs.campaign.name}</h2>
               <button
                 type="button"
                 className={styles["campaignCsvButton"]}
                 onClick={() =>
                   downloadCampaignAttributionSpreadsheet(
-                    campaign,
-                    `premium-campaign-attribution-${campaign.effectiveRange.preset}.xls`,
+                    scopedCampaignLogs.report as CampaignAttributionReport,
+                    `premium-campaign-attribution-${scopedCampaignLogs.campaign.name.replaceAll(/\s+/g, "-").toLowerCase()}.xls`,
                   )
                 }
               >
@@ -1358,24 +1296,26 @@ export function PremiumWorkspace() {
               </button>
             </div>
             <p className={styles["hint"]}>
-              Admin shows Basic / Daily / Detailed attribution only (Total Sub = wallet-link Success
-              at Rs. 0). Ops funnel logs are delivered in daily emails, not this panel. TikTok
-              campaign Excel includes <code>ttclid</code> daily ops (recovered from{" "}
-              <code>landingPath</code> when the dedicated field was missing) plus campaign-wise
-              Basic/Detailed history from <strong>2026-12-04</strong> through today (auto-extends).
-              Unrecoverable gap metrics show “Tracking Data Unavailable”. Success = wallet link at
-              Rs. 0. GA4 and ad pixels are not used here. Platform / package / parameter come from
-              checkout UTM (empty → “— (no UTM)”). Rows flagged <code>omitFromCampaignReport</code>{" "}
-              are excluded. Prefer omit over deleting rows. Landing URL examples:{" "}
-              <code>docs/product/PREMIUM_CAMPAIGN_LANDING_URLS.md</code>.
+              Showing overall data for the selected campaign URL (includes direct / internal tests).
+              Total Sub = wallet-link Success at Rs. 0. Daily Conversion Log above is TikTok paid (
+              <code>ttclid</code>) only. Rows flagged <code>omitFromCampaignReport</code> are
+              excluded.
             </p>
             <div className={styles["kpiGrid"]}>
-              <KpiCard label="Subscriptions" value={text(campaign.totals.subscriptions)} />
-              <KpiCard label="Gross amount" value={money(campaign.totals.amountMinor)} />
+              <KpiCard
+                label="Subscriptions"
+                value={text(scopedCampaignLogs.report.totals.subscriptions)}
+              />
+              <KpiCard
+                label="Gross amount"
+                value={money(scopedCampaignLogs.report.totals.amountMinor)}
+              />
             </div>
           </section>
 
-          <CampaignDailyAndDetailedReports campaign={campaign} />
+          <CampaignDailyAndDetailedReports
+            campaign={scopedCampaignLogs.report as CampaignAttributionReport}
+          />
 
           {access?.canExportReports ? (
             <section aria-labelledby="campaign-hygiene">

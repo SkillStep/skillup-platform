@@ -250,3 +250,38 @@ describe("API runtime configuration", () => {
     ).toThrow("PREMIUM_CHECKOUT_BYPASS is only allowed for staging");
   });
 });
+
+describe("V2 staging pilot flags", () => {
+  it("defaults both flags off", () => {
+    const config = readApiConfig(requiredEnvironment);
+    expect(config.FEATURE_V2_ASSESSMENT_PILOT).toBe(false);
+    expect(config.FEATURE_V2_PILOT_ADMIN).toBe(false);
+  });
+
+  it("rejects production activation and administration without learner pilot", () => {
+    expect(() =>
+      readApiConfig({
+        ...requiredEnvironment,
+        APP_ENV: "production",
+        FEATURE_V2_ASSESSMENT_PILOT: "true",
+      }),
+    ).toThrow("V2 assessment activation is restricted to staging and test.");
+    expect(() =>
+      readApiConfig({
+        ...requiredEnvironment,
+        FEATURE_V2_PILOT_ADMIN: "true",
+      }),
+    ).toThrow("V2 pilot administration requires the V2 assessment pilot flag.");
+  });
+
+  it("allows explicit staging pilot and admin flags", () => {
+    const config = readApiConfig({
+      ...requiredEnvironment,
+      APP_ENV: "staging",
+      FEATURE_V2_ASSESSMENT_PILOT: "true",
+      FEATURE_V2_PILOT_ADMIN: "true",
+    });
+    expect(config.FEATURE_V2_ASSESSMENT_PILOT).toBe(true);
+    expect(config.FEATURE_V2_PILOT_ADMIN).toBe(true);
+  });
+});

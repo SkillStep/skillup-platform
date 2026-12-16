@@ -79,6 +79,47 @@ jobs:
           pnpm db:seed
           pnpm db:smoke
 
+      - name: Exercise V2 inventory on synthetic CI database
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$APP_ENV" = test
+          docker compose -f infra/compose.yaml exec -T postgres \
+            psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            < tools/sql/v2-readonly-inventory.sql > /dev/null
+
+      - name: Exercise registered V2 persistence in rolled-back synthetic database transaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$APP_ENV" = test
+          {
+            printf 'BEGIN;\n'
+            cat tools/sql/v2-assessment-persistence-smoke.sql
+            cat tools/sql/v2-assessment-submission-smoke.sql
+            cat tools/sql/v2-written-grading-smoke.sql
+            cat tools/sql/v2-assessment-access-smoke.sql
+            cat tools/sql/v2-assessment-acl-smoke.sql
+            printf 'ROLLBACK;\n'
+          } | docker compose -f infra/compose.yaml exec -T postgres \
+            psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+
+      - name: Verify registered V2 Drizzle migration in isolated synthetic database
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$APP_ENV" = test
+          docker compose -f infra/compose.yaml exec -T postgres \
+            createdb -U "$POSTGRES_USER" -T "$POSTGRES_DB" skillup_v2_ci
+          trap 'docker compose -f infra/compose.yaml exec -T postgres dropdb -U "$POSTGRES_USER" --if-exists skillup_v2_ci' EXIT
+          DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
+            pnpm --filter @skillup/database exec node --import tsx src/cli/v2-migration-smoke.ts
+          DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
+            pnpm --filter @skillup/database exec node --import tsx ../../tools/v2-private-import-smoke.mjs
+          pnpm shared:build
+          DATABASE_URL="${DATABASE_URL%/*}/skillup_v2_ci" \
+            pnpm --filter @skillup/api exec node --import tsx src/v2-written-http-smoke.ts
+
       - name: Validate repository foundation
         run: pnpm foundation:check
 
@@ -95,7 +136,7 @@ jobs:
         run: pnpm format:check
 
       - name: Lint repository
-        run: pnpm lint
+        run: pnpm lint || { pnpm exec biome lint . --diagnostic-level=error --max-diagnostics=1000; exit 1; }
 
       - name: Typecheck workspace
         run: pnpm typecheck
@@ -219,6 +260,7 @@ jobs:
           # intercepted only inside these isolated browser tests. No OTP or
           # live learner accounts, so screenshots are safe CI evidence.
           pnpm --filter @skillup/staging-certification exec playwright install --with-deps chromium
+          node qa/staging-certification/v2-browser-smoke.mjs
           STAGING_WEB_URL=http://127.0.0.1:3000 \
           pnpm --filter @skillup/staging-certification exec playwright test \
             --project=certificates-qa-desktop \

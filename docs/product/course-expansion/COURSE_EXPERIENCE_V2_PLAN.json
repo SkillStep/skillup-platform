@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 1,
+  "status": "proposed",
+  "sourceDate": "2026-12-02",
+  "auditedMainSha": "69f0301505be83bff5ee5fc0ba36cc3c1b571201",
+  "epic": 308,
+  "relatedIssues": [226, 228, 229, 230, 231, 233, 265, 271, 281],
+  "minimums": {
+    "targetCourses": 10,
+    "modulesPerCourse": 6,
+    "modules": 60,
+    "scenarioMcqsPerModule": 10,
+    "constructedResponsesPerModule": 2,
+    "scenarioMcqs": 600,
+    "constructedResponses": 120,
+    "totalItems": 720,
+    "extraStandaloneAssessmentsMustMeetSameMinimum": true,
+    "questionMix": {
+      "bestDecision": 4,
+      "evidenceInterpretation": 2,
+      "multiSelect": 2,
+      "errorDiagnosis": 2
+    },
+    "difficultyPercent": {
+      "beginner": 20,
+      "intermediate": 50,
+      "advanced": 30
+    },
+    "singleChoiceOptions": 4
+  },
+  "scoring": {
+    "status": "proposed_subject_to_owner_confirmation",
+    "mcqPoints": 10,
+    "multiSelectPolicy": "exact_match",
+    "practicalPoints": 25,
+    "criteria": ["accuracy", "reasoning", "completeness", "practical_relevance", "clarity"],
+    "criterionMax": 5,
+    "standardModuleMax": 150,
+    "modulePassPercent": 70,
+    "legacyCertificatePolicyUnchanged": true,
+    "legacyCertificateThresholdPercent": 80,
+    "partialRetries": "best_valid_settled_item_credit_proposed",
+    "pendingNotIncorrect": true
+  },
+  "pilot": {
+    "status": "not_started",
+    "items": 24,
+    "modules": [
+      {
+        "course": "digital-marketing-foundations",
+        "module": "Campaign metrics and budget decisions",
+        "mcqs": 10,
+        "practicals": ["numerical", "written"]
+      },
+      {
+        "course": "interview-workplace-communication",
+        "module": "Evidence-based STAR answers",
+        "mcqs": 10,
+        "practicals": ["written", "written"]
+      }
+    ],
+    "approvalRequiredBeforeExpansion": true
+  },
+  "execution": [
+    {
+      "id": "V2-01",
+      "issue": 309,
+      "priority": "P0",
+      "key": "inventory",
+      "dependsOn": [],
+      "deliverables": ["read-only baseline", "owner decisions"],
+      "humanGates": ["actual production read-only access"],
+      "status": "planned"
+    },
+    {
+      "id": "V2-02",
+      "issue": 310,
+      "priority": "P0",
+      "key": "contracts",
+      "dependsOn": [309],
+      "deliverables": ["versioned assessment schema", "additive migration"],
+      "humanGates": [],
+      "status": "planned"
+    },
+    {
+      "id": "V2-03",
+      "issue": 311,
+      "priority": "P0",
+      "key": "scoring",
+      "dependsOn": [310],
+      "deliverables": ["objective and numeric scoring", "idempotent partial-credit aggregation"],
+      "humanGates": [],
+      "status": "planned"
+    },
+    {
+      "id": "V2-04",
+      "issue": 312,
+      "priority": "P0",
+      "key": "ai-grading",
+      "dependsOn": [310, 311],
+      "deliverables": ["asynchronous rubric evaluator", "calibrated grading and review"],
+      "humanGates": ["provider and privacy approval", "human gold-set calibration"],
+      "status": "planned"
+    },
+    {
+      "id": "V2-05",
+      "issue": 313,
+      "priority": "P0",
+      "key": "private-editorial",
+      "dependsOn": [309, 310],
+      "deliverables": [
+        "versioned editorial validation",
+        "secure import",
+        "authoring quality gates"
+      ],
+      "humanGates": ["verified private source", "real independent reviewers"],
+      "status": "planned"
+    },
+    {
+      "id": "V2-06",
+      "issue": 314,
+      "priority": "P0",
+      "key": "learner-ux",
+      "dependsOn": [310, 311, 312, 315],
+      "deliverables": ["module player", "resume", "pending and feedback UI"],
+      "humanGates": [],
+      "status": "planned"
+    },
+    {
+      "id": "V2-07",
+      "issue": 315,
+      "priority": "P0",
+      "key": "legacy-compatibility",
+      "dependsOn": [309, 310],
+      "deliverables": ["pinned sessions", "version mapping", "progress and entitlement regression"],
+      "humanGates": ["owner-approved mappings and reward policy"],
+      "status": "planned"
+    },
+    {
+      "id": "V2-08",
+      "issue": 316,
+      "priority": "P0",
+      "key": "pilot",
+      "dependsOn": [309, 310, 311, 312, 313, 314, 315],
+      "deliverables": ["24 real reviewed private pilot items", "actual learner UAT", "calibration"],
+      "humanGates": ["independent reviews", "pilot gate approval"],
+      "status": "planned"
+    },
+    {
+      "id": "V2-09",
+      "issue": 317,
+      "priority": "P1",
+      "key": "curriculum-expansion",
+      "dependsOn": [313, 316],
+      "deliverables": ["60 reviewed modules", "600+ MCQs", "120+ practical tasks"],
+      "humanGates": ["pilot acceptance", "actual human subject and accessibility review"],
+      "status": "planned"
+    },
+    {
+      "id": "V2-10",
+      "issue": 318,
+      "priority": "P0",
+      "key": "certificate-compatibility",
+      "dependsOn": [309, 310, 311, 315],
+      "deliverables": ["V1 award preservation", "versioned V2 policy and evidence"],
+      "humanGates": ["product/legal policy approval"],
+      "status": "planned"
+    },
+    {
+      "id": "V2-11",
+      "issue": 319,
+      "priority": "P1",
+      "key": "catalogue-analytics",
+      "dependsOn": [309, 310, 314],
+      "deliverables": ["accurate published metadata", "privacy-safe KPI baseline"],
+      "humanGates": [],
+      "status": "planned"
+    },
+    {
+      "id": "V2-12",
+      "issue": 320,
+      "priority": "P0",
+      "key": "staging-certification",
+      "dependsOn": [310, 311, 312, 313, 314, 315, 316, 317, 318, 319],
+      "deliverables": ["exact-SHA and artifact QA", "zero critical skips", "rollback rehearsal"],
+      "humanGates": ["approved real staging access", "independent editorial/security/QA evidence"],
+      "status": "planned"
+    },
+    {
+      "id": "V2-13",
+      "issue": 321,
+      "priority": "P0",
+      "key": "controlled-rollout",
+      "dependsOn": [320],
+      "deliverables": ["default-off flags", "protected release and rollback"],
+      "humanGates": ["separate written production GO", "authorized protected environment reviewer"],
+      "status": "planned"
+    }
+  ],
+  "constraints": {
+    "publicRepoRealAnswerKeys": false,
+    "syntheticFixturesOnlyInPublicRepo": true,
+    "independentEditorialRoles": 4,
+    "aiApprovalForbidden": true,
+    "productionMutationAuthorized": false,
+    "paymentsAndSubscriptionChangesAuthorized": false,
+    "defaultNewFeaturesEnabled": false,
+    "destructiveMigrationAuthorized": false,
+    "criticalQaSkipsAllowed": 0,
+    "actualProductionInventoryVerified": false,
+    "privateBankAccessVerified": false
+  },
+  "decisionGates": [
+    "owner approval of standalone assessment interpretation",
+    "module scoring versus existing certificate policy",
+    "cohort, retry and reward compatibility",
+    "private authoring ACL and reviewer independence",
+    "provider privacy, cost and calibration",
+    "pilot acceptance",
+    "V2 certificate policy if applicable",
+    "exact deployed SHA and explicit written production GO"
+  ]
+}
