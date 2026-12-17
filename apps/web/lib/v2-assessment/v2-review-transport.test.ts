@@ -62,3 +62,40 @@ describe("V2 reviewer transport", () => {
     await expect(createReviewTransport(fetcher).settle(job, scores)).rejects.toThrow();
   });
 });
+
+describe("Expansion reviewer transport", () => {
+  it("requires all six anchors and rejects a learner identifier", async () => {
+    const detail = {
+      ...job,
+      reviewMode: "manual_fallback",
+      prompt: "Synthetic prompt",
+      response: "Synthetic response",
+      reference: "Synthetic reference",
+      anchors: Object.fromEntries(
+        Object.keys(scores).map((key) => [key, Array.from({ length: 6 }, (_, n) => String(n))]),
+      ),
+    };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(detail))
+      .mockResolvedValueOnce(Response.json({ ...detail, learnerId: id }));
+    const service = createReviewTransport(fetcher, true);
+    await expect(service.read(id)).resolves.toMatchObject({ attemptId: id });
+    await expect(service.read(id)).rejects.toThrow();
+    expect(() => parseReviewDetail(detail)).toThrow();
+  });
+
+  it("settles via the expansion route with the pinned evaluator", async () => {
+    const receipt = { attemptId: id, awardedPoints: 15, maxPoints: 25, status: "settled" };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(receipt));
+    await expect(createReviewTransport(fetcher, true).settle(job, scores)).resolves.toBe(15);
+    expect(fetcher).toHaveBeenCalledWith(`/api/v1/assessments/expansion/reviews/${id}/settle`, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ evaluatorVersion: job.evaluatorVersion, criteria: scores }),
+    });
+  });
+});

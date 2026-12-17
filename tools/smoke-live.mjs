@@ -180,7 +180,14 @@ if (!pilotPathHtml.includes("Use Evidence in Interview Answers")) {
   const excerpt = pilotPathHtml.slice(0, 3_000);
   throw new Error(`Pilot path lacks the expected module. Diagnostic HTML excerpt: ${excerpt}`);
 }
-requireContains(pilotPathHtml, "Published levels by module", "Pilot course progression");
+// Both reviewed staging and V2 candidates describe the same published practice boundary.
+const progressionCopy = [
+  "The lessons below are published and have verified practice challenges.",
+  "Published levels by module are listed below with verified practice challenges.",
+];
+if (!progressionCopy.some((copy) => pilotPathHtml.includes(copy))) {
+  throw new Error("Pilot course progression must describe verified published practice challenges.");
+}
 requireContains(pilotPathHtml, "/en/learn/", "Pilot published level links");
 requireContains(pilotPathHtml, '"@type":"Course"', "Pilot path course data");
 requirePublicCacheBoundary(pilotPath, "Pilot path");

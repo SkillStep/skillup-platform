@@ -281,6 +281,13 @@
       "when": 1799000000000,
       "tag": "0039_v2_assessment_pilot",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1800000000000,
+      "tag": "0040_v2_expansion",
+      "breakpoints": true
     }
   ]
 }

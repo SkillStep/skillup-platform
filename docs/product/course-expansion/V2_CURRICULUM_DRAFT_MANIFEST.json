@@ -1,0 +1,539 @@
+{
+  "schemaVersion": 1,
+  "status": "unapproved_unpublished_outline",
+  "sourceRelease": "6ce0bba2df42f2c89a771270a774c7a5f0c70640",
+  "sourcePrivateCommit": "9f5f8c9dac3507f1063e3fb565669a851ed6f15b",
+  "courses": [
+    {
+      "courseSlug": "interview-workplace-communication",
+      "pathSlug": "interview-workplace-communication-foundations",
+      "expectedExistingModuleIds": [
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+        "4fdf2ad4-4683-4ab8-8f48-fc6be0ad8ac2",
+        "54944cce-ab98-4168-830c-8dd54b74660d",
+        "047f501e-4564-4947-8950-fa843ff18ab9",
+        "e16259d4-b8ca-4b2c-87b5-8f518fdbc1e2"
+      ],
+      "additions": [
+        {
+          "key": "expansion-module-01",
+          "title": "Role Fit and Evidence Selection",
+          "lessons": [
+            {
+              "title": "Read a role brief",
+              "objective": "Translate a role's stated needs into evidence requirements"
+            },
+            {
+              "title": "Compare evidence",
+              "objective": "Select relevant examples without inventing experience"
+            },
+            {
+              "title": "Build a tailored evidence map",
+              "objective": "Explain transferable evidence and its limitations"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "courseSlug": "practical-english-study-work",
+      "pathSlug": "practical-english-study-work-foundations",
+      "expectedExistingModuleIds": [
+        "0753fd05-115f-4208-8ae9-a7ab06625e49",
+        "33aa3e5d-0335-4832-8cb8-8665bf359b99",
+        "20b5f359-b7f2-4491-86b0-4919fa4ea7ea"
+      ],
+      "additions": [
+        {
+          "key": "expansion-module-02",
+          "title": "Contextual Vocabulary",
+          "lessons": [
+            {
+              "title": "Context clues",
+              "objective": "Infer meaning from workplace context"
+            },
+            {
+              "title": "Word choice and collocations",
+              "objective": "Distinguish register and collocation"
+            },
+            {
+              "title": "Applied workplace vocabulary",
+              "objective": "Select precise vocabulary for a task"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-03",
+          "title": "Contextual Grammar",
+          "lessons": [
+            {
+              "title": "Time and aspect",
+              "objective": "Choose tense to convey event timing"
+            },
+            {
+              "title": "Clear sentence structure",
+              "objective": "Correct ambiguity in instructions"
+            },
+            {
+              "title": "Editing professional messages",
+              "objective": "Use grammatical structures appropriate to professional tone"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-04",
+          "title": "Reading Comprehension and Inference",
+          "lessons": [
+            {
+              "title": "Read for requirements",
+              "objective": "Extract stated requirements from a passage"
+            },
+            {
+              "title": "Evaluate implied meaning",
+              "objective": "Distinguish inference from unsupported assumptions"
+            },
+            {
+              "title": "Summarize and verify",
+              "objective": "Summarize information with accurate qualification"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "courseSlug": "ai-tools-study-work",
+      "pathSlug": "ai-tools-study-work-foundations",
+      "expectedExistingModuleIds": [
+        "8e8e39ea-c206-4baf-8b40-800264d5e60b",
+        "c72a99e1-98b9-4deb-8ab7-27f308aa4f30",
+        "a4ad0f40-66b6-4953-8288-cfbbb634776a"
+      ],
+      "additions": [
+        {
+          "key": "expansion-module-05",
+          "title": "Task and Tool Selection",
+          "lessons": [
+            {
+              "title": "Define the task",
+              "objective": "Compare tool capabilities against task constraints"
+            },
+            {
+              "title": "Choose a tool safely",
+              "objective": "Choose a safe input and output workflow"
+            },
+            {
+              "title": "Verify results",
+              "objective": "Recognize when human verification is necessary"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-06",
+          "title": "Document Workflows",
+          "lessons": [
+            {
+              "title": "Prepare permitted documents",
+              "objective": "Plan document extraction and drafting"
+            },
+            {
+              "title": "Generate and reconcile a draft",
+              "objective": "Check output against source material"
+            },
+            {
+              "title": "Review and export",
+              "objective": "Preserve sensitive information and version history"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-07",
+          "title": "Productivity Project",
+          "lessons": [
+            {
+              "title": "Map a repetitive task",
+              "objective": "Design an AI-assisted study or work process"
+            },
+            {
+              "title": "Pilot a workflow",
+              "objective": "Measure quality and effort against a baseline"
+            },
+            {
+              "title": "Evaluate and improve",
+              "objective": "Document limits and fallback steps"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "courseSlug": "freelancing-foundations",
+      "pathSlug": "freelancing-foundations-path",
+      "expectedExistingModuleIds": [
+        "ce20a379-09dd-440f-8857-27e0cf37be4d",
+        "c8201d29-c561-4a89-8deb-787fe903188b",
+        "b8800e61-5adb-4ad8-86e6-e34f2b2b6518"
+      ],
+      "additions": [
+        {
+          "key": "expansion-module-08",
+          "title": "Client Discovery and Qualification",
+          "lessons": [
+            {
+              "title": "Discovery questions",
+              "objective": "Clarify a client's objective and constraints"
+            },
+            {
+              "title": "Qualify opportunities",
+              "objective": "Assess fit before quoting"
+            },
+            {
+              "title": "Document a decision",
+              "objective": "Identify scope and payment risks"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-09",
+          "title": "Project Communication and Revisions",
+          "lessons": [
+            {
+              "title": "Status updates",
+              "objective": "Communicate status and uncertainty clearly"
+            },
+            {
+              "title": "Revision triage",
+              "objective": "Distinguish revision from scope change"
+            },
+            {
+              "title": "Change requests",
+              "objective": "Negotiate a documented change"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-10",
+          "title": "Handover and Client Simulation",
+          "lessons": [
+            {
+              "title": "Acceptance review",
+              "objective": "Check agreed deliverables and acceptance criteria"
+            },
+            {
+              "title": "Handover pack",
+              "objective": "Prepare handover and support boundaries"
+            },
+            {
+              "title": "Client simulation",
+              "objective": "Resolve an outstanding client issue professionally"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "courseSlug": "digital-marketing-foundations",
+      "pathSlug": "digital-marketing-foundations-path",
+      "expectedExistingModuleIds": [
+        "5a87a6db-9280-4851-8a5d-1f2dc6ea214f",
+        "29ef2aaf-08f3-4b59-86da-d7d9f89b5fb5",
+        "94ac9fee-1a34-4c65-8d7c-ac6f869e9631"
+      ],
+      "additions": [
+        {
+          "key": "expansion-module-11",
+          "title": "Creative Experimentation",
+          "lessons": [
+            {
+              "title": "Creative hypotheses",
+              "objective": "Form a testable creative hypothesis"
+            },
+            {
+              "title": "Experiment design",
+              "objective": "Design a controlled comparison"
+            },
+            {
+              "title": "Interpret performance",
+              "objective": "Interpret results without overstating causality"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-12",
+          "title": "Budget Optimization",
+          "lessons": [
+            {
+              "title": "Unit economics",
+              "objective": "Allocate spend using contribution and acquisition data"
+            },
+            {
+              "title": "Budget trade-offs",
+              "objective": "Distinguish marginal from blended efficiency"
+            },
+            {
+              "title": "Monitor and adjust",
+              "objective": "Adjust budgets with measurement guardrails"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-13",
+          "title": "Campaign Strategy Case",
+          "lessons": [
+            {
+              "title": "Campaign brief",
+              "objective": "Align objective, audience, offer and funnel"
+            },
+            {
+              "title": "Channel and KPI plan",
+              "objective": "Select channel and measurement plan"
+            },
+            {
+              "title": "Strategy review",
+              "objective": "Recommend corrective actions from a case"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "courseSlug": "prompt-engineering-generative-ai",
+      "pathSlug": "prompt-engineering-generative-ai",
+      "expectedExistingModuleIds": [
+        "0900c235-9625-4e1d-82c1-36ce289cf217",
+        "fd20350b-c2e1-4558-8b06-ea0c5344a533",
+        "86d6418b-ef0a-471d-8304-38050d7c495d",
+        "75eddaa0-fc78-4553-8b7a-f269e5dcf302"
+      ],
+      "additions": [
+        {
+          "key": "expansion-module-14",
+          "title": "Multimodal Prompting and Safety",
+          "lessons": [
+            {
+              "title": "Modality selection",
+              "objective": "Choose suitable instructions for mixed inputs"
+            },
+            {
+              "title": "Safe input design",
+              "objective": "Identify input privacy and provenance risks"
+            },
+            {
+              "title": "Verification",
+              "objective": "Evaluate multimodal output against evidence"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-15",
+          "title": "Advanced Prompt Refinement",
+          "lessons": [
+            {
+              "title": "Failure diagnosis",
+              "objective": "Diagnose prompt failure from test cases"
+            },
+            {
+              "title": "Prompt variants",
+              "objective": "Revise constraints and examples without overfitting"
+            },
+            {
+              "title": "Regression evaluation",
+              "objective": "Compare revisions against a fixed rubric"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "courseSlug": "cybersecurity-digital-safety",
+      "pathSlug": "cybersecurity-digital-safety",
+      "expectedExistingModuleIds": [
+        "b8446981-d2fc-4878-864e-8a13abd1cebd",
+        "940be67e-43b0-4713-8a61-55d748dd7d37",
+        "02d41535-fb35-49cd-8268-dcd6dcdeef44",
+        "597862bb-0cf2-4621-8b45-6fa51bef4243"
+      ],
+      "additions": [
+        {
+          "key": "expansion-module-16",
+          "title": "Safe Browsing and Device Security",
+          "lessons": [
+            {
+              "title": "Browser trust signals",
+              "objective": "Recognize unsafe downloads and deceptive sites"
+            },
+            {
+              "title": "Device hygiene",
+              "objective": "Choose appropriate device protection and update actions"
+            },
+            {
+              "title": "Safe response",
+              "objective": "Respond safely to a suspicious browser event"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-17",
+          "title": "Incident Response Simulation",
+          "lessons": [
+            {
+              "title": "Incident recognition",
+              "objective": "Recognize and report suspected compromise"
+            },
+            {
+              "title": "Contain and report",
+              "objective": "Prioritize containment and evidence preservation"
+            },
+            {
+              "title": "Recover and learn",
+              "objective": "Explain safe recovery and prevention steps"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "courseSlug": "data-analytics-dashboards",
+      "pathSlug": "data-analytics-dashboards",
+      "expectedExistingModuleIds": [
+        "5592771b-165a-4cb3-871c-94279951a932",
+        "5479bc17-970f-4960-8c87-592cd7c27cd3",
+        "c98024b3-da58-4138-8030-e990d1e900b0",
+        "3e0b7ac6-cb1e-47dc-86c9-73110f31edc7"
+      ],
+      "additions": [
+        {
+          "key": "expansion-module-18",
+          "title": "Descriptive Analysis and Uncertainty",
+          "lessons": [
+            {
+              "title": "Summarize a dataset",
+              "objective": "Select suitable summary statistics"
+            },
+            {
+              "title": "Compare distributions",
+              "objective": "Interpret variation and uncertainty"
+            },
+            {
+              "title": "Interpret limits",
+              "objective": "Distinguish association from causal evidence"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-19",
+          "title": "Evidence-Based Decision Reporting",
+          "lessons": [
+            {
+              "title": "Frame the decision",
+              "objective": "Translate a business question into a measurable decision"
+            },
+            {
+              "title": "Write the evidence narrative",
+              "objective": "Communicate evidence and limitations"
+            },
+            {
+              "title": "Define next checks",
+              "objective": "Recommend a monitored action"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "courseSlug": "applied-ai-workflows",
+      "pathSlug": "applied-ai-workflows",
+      "expectedExistingModuleIds": [
+        "6f120d45-7679-4aec-883c-ef5267c03bde",
+        "a52d3cf1-89ec-4f96-84d4-36ec210288c6",
+        "099a8a0b-6002-42aa-8905-741dca9b605b",
+        "ee2ce40f-a543-4f2b-8e30-8c78d3b5f9b4"
+      ],
+      "additions": [
+        {
+          "key": "expansion-module-20",
+          "title": "Triggers, Actions and Branches",
+          "lessons": [
+            {
+              "title": "Process mapping",
+              "objective": "Map a process into explicit triggers and actions"
+            },
+            {
+              "title": "Branch design",
+              "objective": "Specify deterministic branch conditions"
+            },
+            {
+              "title": "Test cases",
+              "objective": "Test normal and edge-case paths"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-21",
+          "title": "Exception Handling and Reliability",
+          "lessons": [
+            {
+              "title": "Failure analysis",
+              "objective": "Identify failure modes in automated processes"
+            },
+            {
+              "title": "Retry and idempotency",
+              "objective": "Design bounded retries and safe fallbacks"
+            },
+            {
+              "title": "Monitoring",
+              "objective": "Monitor and recover without duplicate actions"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "courseSlug": "sales-client-negotiation",
+      "pathSlug": "sales-client-negotiation",
+      "expectedExistingModuleIds": [
+        "d2e232cd-e855-4270-8b5a-d598000d3e18",
+        "16cf76f5-65c4-4e98-89cf-d9c97f3c84fe",
+        "089006da-ef9f-4ff3-8673-4d0c4deda426",
+        "69176a95-e3fe-4bb9-8a85-ff9f5c3a413c"
+      ],
+      "additions": [
+        {
+          "key": "expansion-module-22",
+          "title": "Qualification and Value Proposition",
+          "lessons": [
+            {
+              "title": "Qualify the opportunity",
+              "objective": "Identify customer fit and decision criteria"
+            },
+            {
+              "title": "Map needs to benefits",
+              "objective": "Connect evidence to customer needs"
+            },
+            {
+              "title": "Test value claims",
+              "objective": "Communicate value without unsupported claims"
+            }
+          ]
+        },
+        {
+          "key": "expansion-module-23",
+          "title": "Negotiation and Retention",
+          "lessons": [
+            {
+              "title": "Negotiation preparation",
+              "objective": "Compare concession costs and alternatives"
+            },
+            {
+              "title": "Concession decisions",
+              "objective": "Negotiate mutually understood terms"
+            },
+            {
+              "title": "Retention planning",
+              "objective": "Plan follow-up and retention actions"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
