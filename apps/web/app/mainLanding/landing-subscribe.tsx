@@ -12,7 +12,11 @@ import {
   postHostedJazzCashForm,
   readBillingError,
 } from "../../lib/jazzcash-checkout";
-import { buildLandingAnalyticsContext, trackAddToCart } from "../../lib/landing-analytics";
+import {
+  buildLandingAnalyticsContext,
+  trackAddToCart,
+  trackJazzCashRedirect,
+} from "../../lib/landing-analytics";
 import {
   buildLandingPath,
   type LandingCampaign,
@@ -149,6 +153,7 @@ export function LandingSubscribeCard({
         setMessage("JazzCash payment form was incomplete. Please try again.");
         return;
       }
+      trackJazzCashRedirect(analyticsContext);
       postHostedJazzCashForm(link.actionUrl, link.fields);
       handedOffToProvider = true;
       // CSP form-action (or a blocked navigation) leaves this page mounted with busy=true.

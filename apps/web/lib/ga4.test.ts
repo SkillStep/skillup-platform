@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { bootGa4, isGa4Configured, logGa4Event, trackGa4PageView } from "./ga4";
+import { bootGa4, isGa4Configured, logGa4Event, readGa4BrowserIds, trackGa4PageView } from "./ga4";
 
 describe("ga4 loader", () => {
   const events: Array<{ name: string; params: Record<string, unknown> }> = [];
@@ -122,6 +122,32 @@ describe("ga4 loader", () => {
     }) as { [index: number]: unknown } | undefined;
     // Still disable auto page_view so Ga4Boot owns Landing Page paths (/landing2, etc.).
     expect(config?.[2]).toEqual({ send_page_view: false });
+  });
+
+  it("reads GA4 client and session ids from the gtag cookies", () => {
+    vi.stubGlobal("document", {
+      cookie:
+        "_ga=GA1.1.1234567890.1600000000; _ga_GF9V7B4HSL=GS1.1.1700000001.1.1.1700000001.0.0.0",
+      querySelector: () => null,
+    });
+    expect(readGa4BrowserIds()).toEqual({
+      ga_client_id: "1234567890.1600000000",
+      ga_session_id: "1700000001",
+    });
+  });
+
+  it("ignores a session cookie for a different measurement id", () => {
+    vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "G-OTHER123");
+    vi.stubGlobal("document", {
+      cookie: "_ga=GA1.1.9.8; _ga_GF9V7B4HSL=GS1.1.1700000001.1.1.1700000001.0.0.0",
+      querySelector: () => null,
+    });
+    expect(readGa4BrowserIds()).toEqual({ ga_client_id: "9.8" });
+  });
+
+  it("returns no ids when the document has no GA cookies", () => {
+    vi.stubGlobal("document", { cookie: "skillup_session=abc", querySelector: () => null });
+    expect(readGa4BrowserIds()).toEqual({});
   });
 
   it("page_view includes stable page_path for campaign landings", () => {

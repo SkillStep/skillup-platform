@@ -29,6 +29,13 @@ describe("landing Subscribe Now pay-first flow", () => {
     expect(source).toContain("buildLandingAnalyticsContext");
   });
 
+  it("fires jazzcash_redirect immediately before the hosted form post", () => {
+    const redirectAt = source.indexOf("trackJazzCashRedirect(analyticsContext)");
+    const postAt = source.indexOf("postHostedJazzCashForm(link.actionUrl, link.fields)");
+    expect(redirectAt).toBeGreaterThan(-1);
+    expect(postAt).toBeGreaterThan(redirectAt);
+  });
+
   it("posts backend funnel events on Subscribe Now", () => {
     expect(source).toContain("postPremiumFunnelEvent");
     expect(source).toContain('"plan_selected"');

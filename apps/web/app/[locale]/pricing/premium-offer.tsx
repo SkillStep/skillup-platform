@@ -4,6 +4,7 @@ import type { Route } from "next";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { trackUnsubscribe } from "../../../lib/landing-analytics";
 import { buildLandingPath, DEFAULT_LANDING_CAMPAIGN } from "../../../lib/landing-campaign";
 import { rememberPostPremiumReturn } from "../../../lib/post-premium-return";
 import { safeReturnTo } from "../../../lib/return-to";
@@ -106,6 +107,7 @@ export function PremiumOffer({
     const params = new URLSearchParams(window.location.search);
     if (params.get("unsubscribed") === "1") {
       setUnsubscribed(true);
+      trackUnsubscribe();
       params.delete("unsubscribed");
       const next = `${window.location.pathname}${params.toString() ? `?${params}` : ""}${window.location.hash}`;
       window.history.replaceState({}, "", next);
