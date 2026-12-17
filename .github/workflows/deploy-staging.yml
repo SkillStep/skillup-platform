@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 15
     environment: staging
     env:
-      EXPECTED_RELEASE: 351ae2615c3f8e65273d6c73832c6e53d01e4ed9
+      EXPECTED_RELEASE: 0a2c501a90944a1275d8442a2caf4bbf1fac3073
       BANK_COMMIT: 50f20edc46a8f259fa0f34ce5d6133d062cf2397
       MARKETING_SHA: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
       INTERVIEW_SHA: 1eb8394e449ed631408be991e0e974dc89630e835f3b94ca8d28e748cf02c787
@@ -35,7 +35,7 @@ jobs:
       - name: Checkout exact deployed engineering release
         uses: actions/checkout@v4
         with:
-          ref: 351ae2615c3f8e65273d6c73832c6e53d01e4ed9
+          ref: 0a2c501a90944a1275d8442a2caf4bbf1fac3073
           path: release-source
           persist-credentials: false
 
@@ -101,7 +101,7 @@ jobs:
     timeout-minutes: 30
     environment: codistan-staging
     env:
-      EXPECTED_RELEASE: 351ae2615c3f8e65273d6c73832c6e53d01e4ed9
+      EXPECTED_RELEASE: 0a2c501a90944a1275d8442a2caf4bbf1fac3073
       MARKETING_SHA: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
       INTERVIEW_SHA: 1eb8394e449ed631408be991e0e974dc89630e835f3b94ca8d28e748cf02c787
     steps:
@@ -217,7 +217,7 @@ jobs:
     timeout-minutes: 20
     environment: codistan-staging
     env:
-      EXPECTED_RELEASE: 351ae2615c3f8e65273d6c73832c6e53d01e4ed9
+      EXPECTED_RELEASE: 0a2c501a90944a1275d8442a2caf4bbf1fac3073
       MARKETING_DIGEST: d94ae71b6145d06bcadb19344e57b398655775967450088dad6612f7c05dd1cd
       INTERVIEW_DIGEST: 1eb8394e449ed631408be991e0e974dc89630e835f3b94ca8d28e748cf02c787
     steps:
@@ -278,4 +278,3 @@ jobs:
             unset PGPASSWORD
             rm -rf -- "$inbox"
             echo "V2 CODISTAN STAGING APPROVALS + GRANTS: PASS"
-
