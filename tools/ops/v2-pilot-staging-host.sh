@@ -2,7 +2,7 @@
 # Staging only. Uses the same protected EC2 target as the green deployment.
 set -euo pipefail
 umask 077
-test "$EXPECTED_RELEASE" = "351ae2615c3f8e65273d6c73832c6e53d01e4ed9"
+test "$EXPECTED_RELEASE" = "0a2c501a90944a1275d8442a2caf4bbf1fac3073"
 [[ "$RUN_KEY" =~ ^[0-9]+-[0-9]+$ ]]
 inbox="$PWD"
 test "$inbox" = "/opt/skillup/v2-pilot-inbox/$RUN_KEY"
