@@ -1,0 +1,128 @@
+name: V2 Codistan owner read-only preflight
+on:
+  push:
+    branches: [qa/v2-owner-staging-readonly-20261218]
+    paths: ['.github/workflows/v2-owner-staging-readonly.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-v2-owner-readonly
+  cancel-in-progress: false
+jobs:
+  verify-staging:
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/v2-owner-staging-readonly-20261218'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: codistan-staging
+    steps:
+      - name: Read-only verified Codistan inventory and config readiness
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 5m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            EXPECTED_RELEASE=0a2c501a90944a1275d8442a2caf4bbf1fac3073
+            export EXPECTED_RELEASE
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl --fail --silent --show-error --max-time 10 "$endpoint" |
+                python3 -c 'import json,os,sys; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"]'
+            done
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            test -n "$api_id" && test -n "$web_id"
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED_RELEASE"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED_RELEASE"
+            export PGPASSWORD="$(grep -m1 '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)"
+            test -n "$PGPASSWORD"
+            identity_sql="select concat_ws('|', current_database(), current_user, (select oid::text from pg_database where datname=current_database()), extract(epoch from pg_postmaster_start_time())::text)"
+            identity="$(psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -U skillup_staging -d skillup_staging -c "$identity_sql")"
+            unset PGPASSWORD
+            [[ "$identity" == skillup_staging\|skillup_staging\|* ]]
+            export owner_dir="$(mktemp -d /opt/skillup/v2-owner-preflight.XXXXXX)"
+            chmod 700 "$owner_dir"
+            trap 'rm -rf -- "$owner_dir"' ERR
+            docker exec -i --user node -e "EXPECTED_DB_IDENTITY=$identity" -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" "$api_id" node --input-type=module - > "$owner_dir/inventory.json" <<'NODE'
+            import { createDatabaseClient } from "/app/node_modules/@skillup/database/dist/index.js";
+            import assert from "node:assert/strict";
+            const expected = [{"slug":"interview-workplace-communication","path":"interview-workplace-communication-foundations","existing":[{"title":"Use Evidence in Interview Answers","id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3","levels":["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7","a487482f-bbdb-4936-8f7d-435d27ce7cc7","90766c22-345e-4c46-8e31-239e94e26fbf","f5007025-34f4-41e2-893a-b1bf3a52a8cf","3c315a1a-824a-413e-836d-69a9fc8bad1f"]},{"title":"Professional Introductions","id":"4fdf2ad4-4683-4ab8-8f48-fc6be0ad8ac2","levels":["3197666c-6434-42ac-8c99-e0414c61f3c7","158bc1e2-c1d1-4f7d-8168-b0824b50ad0c","fcd4710b-2431-4c22-8cf8-4c3164403352","5ad8903d-7e1d-4378-8d24-9bba6ee284ea"]},{"title":"Workplace Messages","id":"54944cce-ab98-4168-830c-8dd54b74660d","levels":["6c4f138b-1565-413e-832b-bb9ecc182e84","b1a8b1e9-2944-4429-84ff-114597774bae","d47a5fc6-ff26-4e7c-8416-c1bbc3bafcf1","db31f9ff-eaaa-4116-8f3e-3e0d63c4acfc"]},{"title":"Difficult Conversations","id":"047f501e-4564-4947-8950-fa843ff18ab9","levels":["48253524-0956-4ad8-8dea-bf3158653a8b","a802f74b-5947-4295-8b9e-d74968a80c30","7f2471e5-f2a8-497b-859f-1d7a84fd3160","daf97dbc-264b-430e-84d1-c61a0fb86b21"]},{"title":"Assessment and Next Steps","id":"e16259d4-b8ca-4b2c-87b5-8f518fdbc1e2","levels":["a546dc2d-c120-4109-8694-5b935ca1f47b","f3fed25a-19c1-4dc0-891f-d7d01ff2c509","33f70fed-6878-48e0-86b9-e6744d831647","efa6ef04-666f-4191-8016-e9954cfba83b"]}],"proposed":["Role Fit and Evidence Selection"]},{"slug":"practical-english-study-work","path":"practical-english-study-work-foundations","existing":[{"title":"Instructions and Clarification","id":"0753fd05-115f-4208-8ae9-a7ab06625e49","levels":["a708cd04-e1a1-41b7-8fd8-fbb777a295df","82a42088-4803-4322-8455-53014a65b2d3","45363fda-b0eb-49c1-8bef-dcc43966a324","8a577041-51f4-4745-86b2-71aab0e0dec9"]},{"title":"Professional Messages","id":"33aa3e5d-0335-4832-8cb8-8665bf359b99","levels":["68841392-9d3d-4c04-8fa9-d91c95f60a31","9c4a5e00-b76b-4101-8008-f77a8b993bca","89845c81-6d7a-4169-8880-697f85f1dc81","7b15ad80-6de9-4778-8254-24846bcf0a17"]},{"title":"Study and Work Conversations","id":"20b5f359-b7f2-4491-86b0-4919fa4ea7ea","levels":["6484bdd5-a7cc-4ded-8ef5-41993a7d14f0","d9ec5fc7-4af8-4e55-8b01-ee6c32a67e28","a84b31b7-1eb5-44a0-8935-f9a42d63db1d","90482592-7045-4a90-85e9-5c158e772686"]}],"proposed":["Contextual Vocabulary","Contextual Grammar","Reading Comprehension and Inference"]},{"slug":"ai-tools-study-work","path":"ai-tools-study-work-foundations","existing":[{"title":"Prompt Foundations","id":"8e8e39ea-c206-4baf-8b40-800264d5e60b","levels":["61ef5b63-c813-49bb-87d2-03f43d815643","809d4fa0-8fba-4ef5-8c78-5532df83d76a","cfd7fc08-9cfa-41b2-8c0d-d3451d83d6ac","74574df1-2012-4425-8f55-87db63ee1e56"]},{"title":"Verification and Quality","id":"c72a99e1-98b9-4deb-8ab7-27f308aa4f30","levels":["9695273c-2cb7-487e-865b-2ed2c79b8da5","b95079ff-4104-42df-81c9-70e1ae7965a4","6a1e9ead-d0a1-4c48-84a7-b6f6a7563919","523ac78c-fa87-4fc9-8c19-72145ad3ad0c"]},{"title":"Safe AI Workflows","id":"a4ad0f40-66b6-4953-8288-cfbbb634776a","levels":["cfa20bb8-15c8-4924-807d-55e9c11ec32f","73b67caf-3237-413b-8942-d1c97be63186","787b8eeb-7755-4a02-810c-2d06bf832ba1","dd736c4f-0ff4-4cb5-8c9c-7c93734fd21a"]}],"proposed":["Task and Tool Selection","Document Workflows","Productivity Project"]},{"slug":"freelancing-foundations","path":"freelancing-foundations-path","existing":[{"title":"Offer and Client Brief","id":"ce20a379-09dd-440f-8857-27e0cf37be4d","levels":["04b5c54c-31c9-40b8-8800-e8938fa66117","743ca9a6-8a06-4631-85a3-747ff28c4903","85763c17-6061-429d-8b40-a1f1e208b64c","0a45f04c-d7e6-445c-841f-0ccfd3df3042"]},{"title":"Scope and Commercials","id":"c8201d29-c561-4a89-8deb-787fe903188b","levels":["c790b8e5-12f1-4ad9-85d3-28d32550e783","754fdeb6-3eba-4fd2-8a45-240b1c194c89","1a4a70db-8f74-489e-8f8f-7f5bd2ecbfe7","64a17d18-2275-4946-8df9-14f3cd769005"]},{"title":"Delivery and Client Safety","id":"b8800e61-5adb-4ad8-86e6-e34f2b2b6518","levels":["eb4b9a72-ac71-4b3f-85c7-1dc7d5ee49e8","772f9866-741b-4715-84d4-13984d5c0f3c","609b2770-82ca-487c-8293-df6cb1c57c8a","085ec39f-a501-4e6c-8c13-0f40c82541b2"]}],"proposed":["Client Discovery and Qualification","Project Communication and Revisions","Handover and Client Simulation"]},{"slug":"digital-marketing-foundations","path":"digital-marketing-foundations-path","existing":[{"title":"Audience and Offer","id":"5a87a6db-9280-4851-8a5d-1f2dc6ea214f","levels":["80753a55-0795-4cd4-8c80-d9ba33ff70a4","d32c806a-cb3e-451e-8370-a7d59cde2506","2f5db60e-47e6-4936-8956-da7c75ca3842","23ac08d9-40fb-4e5d-82bb-9f66636a0e25"]},{"title":"Funnel and Content","id":"29ef2aaf-08f3-4b59-86da-d7d9f89b5fb5","levels":["529a8d7e-8edd-48e2-8f88-e9843823b002","3379e1cf-8213-4908-870b-27e6722c4758","82dc43a5-fc79-465c-811a-e1b3a66456bd","7d586631-166f-43b7-8f07-704fe52b9e6e"]},{"title":"Measurement and Improvement","id":"94ac9fee-1a34-4c65-8d7c-ac6f869e9631","levels":["43361205-b382-49d3-834a-06b8e6b0bedc","277a8ae6-068b-4c94-8466-badff44abd89","a6cab21b-3e6d-4501-855b-d2681aa4e8cc","ee660a6a-930c-4b56-8239-38c3444fe0a0"]}],"proposed":["Creative Experimentation","Budget Optimization","Campaign Strategy Case"]},{"slug":"prompt-engineering-generative-ai","path":"prompt-engineering-generative-ai","existing":[{"title":"Prompt Basics and Clear Instructions","id":"0900c235-9625-4e1d-82c1-36ce289cf217","levels":["fc7f520c-c67a-4fc2-83b5-74ef763b097a","43496cd7-c3c5-4f3d-85d2-c61d56a174f6","95f12a41-6d56-42d7-8e4f-8b7c386483a4","7613a651-3058-43c0-8a11-77bf86370719","ade4dd51-26f6-4ad4-8455-9ca2fab0a6b6","d8ae4f3a-41dc-4cde-8215-1177e19f27fc"]},{"title":"Context, Constraints and Iteration","id":"fd20350b-c2e1-4558-8b06-ea0c5344a533","levels":["d0ffc8a6-26bc-490f-84fe-79fcd8951658","44b545b3-6c01-4466-88d0-edb4491cb5c2","37c46c93-62a9-4a5c-896b-53a4dad2d28d","ffa0cf12-bba5-41f7-86e0-ee4b33dc78cc","c238126d-3c2d-4536-8713-012f9f6d1dd8","134892b2-a9a5-4b22-8baa-3e2465474374"]},{"title":"Output Evaluation and Fact-Checking","id":"86d6418b-ef0a-471d-8304-38050d7c495d","levels":["563da2a9-866d-4b68-80c7-4aca69a36e1c","c26ca919-1080-4cb3-8490-e14b8b7ba64a","3e40a7a3-88b8-4b7e-8e40-247857f077fa","15eb7384-bf9a-49bc-847a-05793312de16","d803fb94-7db5-400e-8204-c34bd567d3f8","dc73d720-a0d6-4de8-8061-c4771ccb6a30"]},{"title":"Reusable Prompt Toolkit Capstone","id":"75eddaa0-fc78-4553-8b7a-f269e5dcf302","levels":["6d1c60c0-1441-4566-846f-cc31267bd5da","ab4647b2-6e11-42e5-85e8-8186a4e4090d","934d916b-c599-4ae6-8b4b-ef17e472302a","b9fe860b-6548-454c-8dfe-e5acca14cde2","706214b3-9af4-4edd-8586-31a152dbaa67","0248de0c-d721-4efb-8139-8832db6b5e29"]}],"proposed":["Multimodal Prompting and Safety","Advanced Prompt Refinement"]},{"slug":"cybersecurity-digital-safety","path":"cybersecurity-digital-safety","existing":[{"title":"Recognizing Phishing and Scams","id":"b8446981-d2fc-4878-864e-8a13abd1cebd","levels":["49f54034-d5ca-4cc7-8b56-d9dfc3930982","77641aa8-5762-44e3-8f3a-12728d9b6910","18a79b08-6e5a-4a25-8ab3-00cd6a6c2dc3","c5d0ced9-bfba-4027-8355-9b90ced09fef","6b12dfd4-6514-4a24-8b99-5f7c9b23b459","f348d394-19aa-425d-898c-641fc75f39ec"]},{"title":"Passwords and Account Security","id":"940be67e-43b0-4713-8a61-55d748dd7d37","levels":["ed480c2d-92da-4527-8d7d-07a9064a3fc2","5d47b04a-cb6b-4d0a-8c6a-04d76fb99488","15830c62-1ff6-4e74-89ef-cbd0877854df","2e3a155f-67aa-42e5-8368-31ecc3f00c90","1b38357e-6d7c-4870-81bb-3d5dce8f9c93","23390ce5-cd76-49be-81d4-4d3ea06983a0"]},{"title":"Privacy and Data Protection","id":"02d41535-fb35-49cd-8268-dcd6dcdeef44","levels":["a056da66-057e-455b-872d-a316bd7e33db","31d4bac9-6f34-4c29-8ab2-8a8fdc414bc6","e94e38d3-43ea-43a1-860b-3cd25c2b361b","27a43576-76db-4b35-8e7a-9e44a15886af","370aa4a4-8f84-43ce-8f87-08a2938ee380","bdd23c13-9da3-4155-8f87-9e0a7c568360"]},{"title":"Scam Response and Safety Capstone","id":"597862bb-0cf2-4621-8b45-6fa51bef4243","levels":["fcaf6666-a6aa-4c98-8be6-0e0249fd5afe","bc00bfce-96a2-4725-849f-ac7255867d59","ad240882-ce76-473e-8001-af39cf6e4fb6","ecf75212-05dc-4bbe-8e76-97bfb5fa8e58","a20be24c-37f4-48f2-8c97-9d77d50a0503","74f86a7e-b8a9-400a-83d0-1e2759d15e91"]}],"proposed":["Safe Browsing and Device Security","Incident Response Simulation"]},{"slug":"data-analytics-dashboards","path":"data-analytics-dashboards","existing":[{"title":"Data Questions and Metrics","id":"5592771b-165a-4cb3-871c-94279951a932","levels":["e53824c9-76f4-4445-86cd-7a8878dd207d","28e11164-b2fd-44b9-83cb-0caa6d10c405","c8c1e504-7e7a-426f-81c4-30f828f7d5db","be5d2382-a938-441c-866c-0e8397845362","a0b2bb52-b848-45cd-8fdb-2ba06ad935f9","2d31b1d0-dae6-4ba6-8ef7-8b3337d4a97a"]},{"title":"Data Cleaning and Checks","id":"5479bc17-970f-4960-8c87-592cd7c27cd3","levels":["0bb7cbd3-7a4c-4981-8e95-f3cc55da3d10","949e16e1-6f5d-4e2a-8b95-7f21e31f5df4","29db9da3-9bae-479d-8959-71dcef90e614","f0aea3cc-2194-49fb-8d66-ab3acdd5fe57","39f6e74d-1f91-49dd-8ed5-5613197ded4c","f68e575a-ee90-4b68-83e7-afd0ee77972f"]},{"title":"Visual Analysis","id":"c98024b3-da58-4138-8030-e990d1e900b0","levels":["ef7836de-8e0d-4c43-86a1-13492bf8d82b","45911ab9-f4b2-4a9a-892c-7e739f439de0","63bc1ba4-5f8c-4447-83a9-d71a0e582de5","dbef6dd4-cce6-4205-851a-f46724baaa39","4d076026-3ba2-4d97-83b8-ebae85f605c3","16d5aadc-536b-4e69-8589-fe52d800ac54"]},{"title":"Dashboard Capstone","id":"3e0b7ac6-cb1e-47dc-86c9-73110f31edc7","levels":["3088951a-4695-4c04-8a55-5afd5f24475a","ec9e3dc4-e49d-4efb-8fd7-fb3b632fb60f","e6b6b4f1-3123-4be4-8829-65c1b56f837c","82aab4db-9089-4532-80b5-31f02fbe395d","de6e6072-19b0-442f-828b-c6d517a5da73","49f18974-dd02-43cd-8945-af47c56ddfef"]}],"proposed":["Descriptive Analysis and Uncertainty","Evidence-Based Decision Reporting"]},{"slug":"applied-ai-workflows","path":"applied-ai-workflows","existing":[{"title":"Workflow Identification","id":"6f120d45-7679-4aec-883c-ef5267c03bde","levels":["f0f43566-6cf9-487d-812e-ad7655b1e7dd","52d3104e-c9f9-46af-8580-a45cbb5f3799","d15a5972-e5de-4b96-8182-74e3a6397240","53218579-b315-40f6-8dd1-be62e2ea2e6f","c318ba45-7502-4923-8238-df666e408294","7faa67a9-75e5-4d89-8245-08df84190c11"]},{"title":"Prompt and Tool Patterns","id":"a52d3cf1-89ec-4f96-84d4-36ec210288c6","levels":["619a97e1-fc6a-431b-8ea4-0b375aa80077","588c007d-67cb-4aa3-8129-eb5f90eed018","8f323a6e-8eff-49a9-8eb6-51942146386d","24458d6c-7f09-45b3-836f-77d3e4971156","bcd8c7d9-038e-4dc1-807f-75a7bd58fe61","49060a31-e33e-4f95-8b96-1666f4ec1c3d"]},{"title":"Verification and Privacy","id":"099a8a0b-6002-42aa-8905-741dca9b605b","levels":["890aaad9-d6b2-49c4-858c-93de68db81c6","f8eff238-7a5d-4674-87c4-e548c937669b","e60576eb-0731-4eb9-845f-c8795cccf878","266ce1f3-0832-4ab4-85a7-b8a626b99db8","37eacf5a-1280-4abd-8bbb-8acc74583af5","6efd4c3a-df4a-4c3c-85b8-5c2229c8ae3f"]},{"title":"Applied AI Capstone","id":"ee2ce40f-a543-4f2b-8e30-8c78d3b5f9b4","levels":["fc0cbfa1-40cb-4d05-8f9a-3801e987a4f3","d5e95e26-19b3-478b-8612-b0a5ada8e19e","f5969d64-b8d4-452d-8bd0-2c384e46e193","eb901949-11d1-4236-8cf8-0b5a0cfe55d5","0b52e85b-cc7b-43dd-85de-4283fed3d246","97154433-768c-48ad-8a9c-e559b186d954"]}],"proposed":["Triggers, Actions and Branches","Exception Handling and Reliability"]},{"slug":"sales-client-negotiation","path":"sales-client-negotiation","existing":[{"title":"Needs Discovery","id":"d2e232cd-e855-4270-8b5a-d598000d3e18","levels":["9c6f6f2d-8ffb-4e74-8381-d0d4ad1e05da","9b6b081f-5458-42a0-838b-353851cc4407","af5290c6-7a75-45b3-8dd1-c0c9e515055a","9bcb00c0-1feb-4b27-8455-c56fc13eeb35","185a3c71-3273-49f9-8da7-9cf64f9de12b","6cab1264-fd06-44d4-829b-cd2e64adbdf7"]},{"title":"Proposal and Pricing","id":"16cf76f5-65c4-4e98-89cf-d9c97f3c84fe","levels":["d27e960f-b35c-4988-84c9-697c7124c565","af751ddd-551f-48f0-8eb8-a0ee8577bc69","34343e09-cc8c-4fb0-8e05-fa5709545173","1f1bc2e1-6495-4530-852d-827c34c8ac8a","0fcd1e18-d08c-4b09-8127-1c6e40be09f1","99968d76-c216-4d74-8f05-11c02c7c8879"]},{"title":"Objections and Boundaries","id":"089006da-ef9f-4ff3-8673-4d0c4deda426","levels":["da5a6036-1211-45c7-8212-c87d25c036dd","56dc904b-4814-4cda-8c2c-398d33b0bf23","aa1a5e97-7911-4d65-8790-ca0e9913e4f1","f4f953ba-d36c-49e7-8635-9f206660131c","7377d7d3-0f50-4bcb-86ab-77abf3f04e85","e6bb26bd-acbc-470b-85a0-b0330a517cf7"]},{"title":"Sales Conversation Capstone","id":"69176a95-e3fe-4bb9-8a85-ff9f5c3a413c","levels":["ea11d947-752b-4dd1-843c-f1220884b4ad","85dc029b-2ce7-4a73-8332-eaa8f0bb4c64","65f1f202-49ed-4157-8ddf-5c65069dc9c1","0d2b06f3-c738-4aac-8660-57aaaee226fa","60355729-f543-404a-8fd9-c01625897e75","46be8ba9-7a17-494d-8e52-a65e1af0df5e"]}],"proposed":["Qualification and Value Proposition","Negotiation and Retention"]}];
+            const db = createDatabaseClient({connectionString: process.env.DATABASE_URL,maxConnections:1});
+            let connection;
+            try {
+              assert.equal(process.env.APP_ENV,"staging");
+              assert.equal(process.env.RELEASE_SHA,process.env.EXPECTED_RELEASE);
+              const url = new URL(process.env.DATABASE_URL);
+              assert.equal(decodeURIComponent(url.pathname.slice(1)),"skillup_staging");
+              assert.equal(decodeURIComponent(url.username),"skillup_staging");
+              connection = await db.pool.connect();
+              await connection.query("begin isolation level repeatable read read only");
+              await connection.query("set local statement_timeout='30s'");
+              await connection.query("set local lock_timeout='3s'");
+              const identity = await connection.query("select concat_ws('|', current_database(), current_user, (select oid::text from pg_database where datname=current_database()), extract(epoch from pg_postmaster_start_time())::text) as identity");
+              assert.equal(identity.rows[0].identity,process.env.EXPECTED_DB_IDENTITY);
+              const result = await connection.query("with published as (\n  select s.slug as course_slug, s.id as skill_id, sv.id as skill_version_id,\n    sv.locale, p.id as path_id, p.slug as path_slug, pv.id as path_version_id,\n    m.id as module_id, m.slug as module_slug, mv.id as module_version_id,\n    mv.title as module_title, le.id as lesson_id, lev.id as lesson_version_id,\n    l.id as level_id, lv.id as level_version_id\n  from skills s\n  join lateral (\n    select id, locale from skill_versions where skill_id = s.id and locale = 'en'\n      and status = 'published' and reviewed_at is not null and published_at <= now()\n    order by version desc limit 1\n  ) sv on true\n  join learning_paths p on p.skill_id = s.id and p.status = 'published'\n  join lateral (\n    select id from learning_path_versions where learning_path_id = p.id\n      and locale = sv.locale and status = 'published' and reviewed_at is not null\n      and published_at <= now() order by version desc limit 1\n  ) pv on true\n  join learning_modules m on m.learning_path_id = p.id\n  join lateral (\n    select id, title from learning_module_versions where module_id = m.id\n      and learning_path_version_id = pv.id and locale = sv.locale and state = 'published'\n      and reviewed_at is not null and published_at <= now()\n    order by version desc limit 1\n  ) mv on true\n  left join lessons le on le.module_id = m.id\n  left join lateral (\n    select id from lesson_versions where lesson_id = le.id and module_version_id = mv.id\n      and locale = sv.locale and state = 'published' and reviewed_at is not null\n      and published_at <= now() order by version desc limit 1\n  ) lev on true\n  left join levels l on l.lesson_id = le.id\n  left join lateral (\n    select id from level_versions where level_id = l.id and lesson_version_id = lev.id\n      and locale = sv.locale and state = 'published' and reviewed_at is not null\n      and published_at <= now() order by version desc limit 1\n  ) lv on true\n  where s.status = 'published' and s.slug = any($1::text[])\n)\nselect p.*, coalesce((\n  select jsonb_agg(jsonb_build_object('id', o.id, 'code', o.code, 'statement', o.statement)\n    order by o.code, o.id)\n  from learning_objectives o where o.level_version_id = p.level_version_id and o.assessable\n), '[]'::jsonb) as objectives\nfrom published p\nwhere p.lesson_version_id is not null and p.level_version_id is not null\norder by p.course_slug, p.module_id, p.lesson_id, p.level_id;", [expected.map(c=>c.slug)]);
+              const banks = await connection.query("select module_version_id::text,content_digest from v2x_banks order by module_version_id,content_digest");
+              const rows = result.rows;
+              let existingMatched=0, existingLevelSetsMatched=0, proposedPublished=0, existingObjectiveComplete=0;
+              const courseCounts=[];
+              for(const course of expected){
+                const cr=rows.filter(r=>r.course_slug===course.slug&&r.path_slug===course.path);
+                const byId=new Map();
+                for(const r of cr){ if(!byId.has(r.module_id))byId.set(r.module_id,[]); byId.get(r.module_id).push(r); }
+                let matches=0, additions=0;
+                for(const old of course.existing){
+                  const group=byId.get(old.id);
+                  if(!group||group.some(r=>r.module_title!==old.title))continue;
+                  matches++;existingMatched++;
+                  if(JSON.stringify([...new Set(group.map(r=>r.level_id))].sort())===JSON.stringify(old.levels.slice().sort()))existingLevelSetsMatched++;
+                  if(group.every(r=>Array.isArray(r.objectives)&&r.objectives.length>0))existingObjectiveComplete++;
+                }
+                for(const title of course.proposed){
+                  const g=[...byId.values()].filter(group=>group.every(r=>r.module_title===title));
+                  if(g.length===1){proposedPublished++;additions++;}
+                }
+                courseCounts.push({courseSlug:course.slug,expectedExisting:course.existing.length,existingMatched:matches,expectedProposed:course.proposed.length,proposedPublished:additions,publishedModules:byId.size});
+              }
+              const mode = (process.env.JAZZCASH_MODE??"").toLowerCase();
+              const flag = key => ["true","1"].includes((process.env[key]??"").toLowerCase());
+              const summary = {existingMatched,existingLevelSetsMatched,existingObjectiveComplete,proposedPublished,courseCounts,publishedLevels:rows.length,expansionBankRows:banks.rows.length,
+                paymentMode:["sandbox","live","test","disabled","production"].includes(mode)?mode:"unknown",
+                paymentEnabled:flag("FEATURE_PAYMENT_SERVICE_ENABLED"),
+                expansionEnabled:flag("FEATURE_V2_EXPANSION"),aiGenerationEnabled:flag("FEATURE_AI_GENERATION_ENABLED"),
+                actualIndependentApprovalsVerified:0};
+              await connection.query("rollback");
+              console.log(JSON.stringify({environment:"staging",platformCommit:process.env.EXPECTED_RELEASE,databaseIdentity:identity.rows[0].identity,rows,existingExpansionBanks:banks.rows,summary}));
+            } catch {
+              if(connection)await connection.query("rollback").catch(()=>{});
+              console.error("Protected read-only staging inventory rejected; no DB change.");
+              process.exitCode=1;
+            } finally {
+              if(connection)connection.release();
+              await db.close();
+            }
+            NODE
+            test -s "$owner_dir/inventory.json"
+            chmod 600 "$owner_dir/inventory.json"
+            python3 - "$owner_dir/inventory.json" <<'PY'
+            import hashlib, json, sys
+            p=sys.argv[1]
+            with open(p,'rb') as f: r=f.read()
+            j=json.loads(r)
+            assert j["environment"]=="staging" and j["platformCommit"]=="0a2c501a90944a1275d8442a2caf4bbf1fac3073"
+            print(json.dumps({"status":"read_only_catalogue_inventory_saved_on_staging","inventorySha256":hashlib.sha256(r).hexdigest(),"summary":j["summary"]}))
+            PY
+            worker_id="$(compose ps -q ai-worker 2>/dev/null || true)"
+            if [[ -n "$worker_id" ]]; then
+              docker exec "$worker_id" python -c 'import os,json; provider=os.environ.get("AI_PROVIDER","disabled").lower(); assert os.environ.get("APP_ENV")=="staging"; print(json.dumps({"workerEnvironment":"staging","generationEnabled":os.environ.get("FEATURE_AI_GENERATION_ENABLED","false").lower() in ("true","1"),"provider":provider if provider in ("disabled","deepseek","groq","openrouter","deterministic") else "unknown","deepseekConfigured":bool(os.environ.get("DEEPSEEK_API_KEY"))}))'
+            else
+              echo '{"workerEnvironment":"not_running","generationEnabled":false,"deepseekConfigured":false}'
+            fi
+            trap - ERR
+            echo "Owner-only inventory retained at $owner_dir/inventory.json; no application, payment, publication, grant, or database mutation."
