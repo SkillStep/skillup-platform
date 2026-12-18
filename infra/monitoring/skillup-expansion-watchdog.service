@@ -1,0 +1,18 @@
+# Template only; no host installation from CI.
+[Unit]
+Description=SkillUp independent staging monitor watchdog
+[Service]
+Type=oneshot
+User=skillup-monitor
+Group=skillup-monitor
+WorkingDirectory=/opt/skillup/operations
+EnvironmentFile=/etc/skillup/monitor-staging.env
+ExecStart=/usr/bin/node /opt/skillup/operations/tools/expansion-collector-run.mjs watchdog staging ${RELEASE_SHA} /var/lib/skillup-monitor/collector-state/heartbeat.json /var/lib/skillup-monitor/watchdog-state
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/skillup-monitor/watchdog-state
+UMask=0077
+TimeoutStartSec=180
+SuccessExitStatus=1

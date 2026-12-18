@@ -1,0 +1,18 @@
+# Template only; no host installation from CI.
+[Unit]
+Description=SkillUp authorized read-only staging monitor collector
+[Service]
+Type=oneshot
+User=skillup-monitor
+Group=skillup-monitor
+WorkingDirectory=/opt/skillup/operations
+EnvironmentFile=/etc/skillup/monitor-staging.env
+ExecStart=/usr/bin/node /opt/skillup/operations/tools/expansion-collector-run.mjs collect staging ${RELEASE_SHA} /etc/skillup/collector.json /var/lib/skillup-monitor/collector-state
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/skillup-monitor/collector-state
+UMask=0077
+TimeoutStartSec=180
+SuccessExitStatus=1

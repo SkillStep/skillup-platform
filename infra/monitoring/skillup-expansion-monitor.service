@@ -1,0 +1,18 @@
+# Example only: install through authorized infrastructure change, not CI.
+[Unit]
+Description=SkillUp expansion monitoring (staging, aggregate only)
+[Service]
+Type=oneshot
+User=skillup-monitor
+Group=skillup-monitor
+WorkingDirectory=/opt/skillup/operations
+EnvironmentFile=/etc/skillup/monitor-staging.env
+ExecStart=/usr/bin/node /opt/skillup/operations/tools/expansion-ops.mjs monitor-tick staging ${RELEASE_SHA} /var/lib/skillup-monitor/input/snapshot.json /var/lib/skillup-monitor/input/requests.jsonl /var/lib/skillup-monitor/state
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/skillup-monitor/state
+UMask=0077
+TimeoutStartSec=90
+SuccessExitStatus=1

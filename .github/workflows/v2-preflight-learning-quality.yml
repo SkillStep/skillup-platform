@@ -1,0 +1,45 @@
+name: Deployment preflight and learning analytics checks
+on:
+  push:
+    branches: [qa/v2-preflight-learning-analytics-20261215]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: fixture-only
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U test" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Test deployment preflight
+        run: node --test tools/v2-deployment-preflight.test.mjs
+      - name: Validate aggregate analytics and small-cohort suppression
+        env:
+          PGPASSWORD: fixture-only
+        run: |
+          set -eu
+          umask 077
+          pg() { psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U test -d test "$@"; }
+          pg -f tools/sql/v2-learning-quality-fixture.sql
+          pg -f tools/sql/v2-learning-quality.sql > "$RUNNER_TEMP/analytics.json"
+          node --input-type=module - "$RUNNER_TEMP/analytics.json" <<'NODE'
+          import assert from "node:assert/strict";
+          import {readFileSync} from "node:fs";
+          const x=JSON.parse(readFileSync(process.argv[2],"utf8"));
+          assert.equal(x.suppressedCourses,1);
+          assert.deepEqual(x.courses,[{course:"synthetic-course",learners:10,completedSix:1,inactiveIncomplete:8,firstObjective:2,firstCorrect:1,retries:1,retryCorrect:1,writtenSubmitted:1,writtenSettled:1}]);
+          console.log("Aggregate analytics fixture and privacy suppression passed.");
+          NODE
