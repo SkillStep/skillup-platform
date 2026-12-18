@@ -51,6 +51,11 @@ const GameplaySessionViewSchema = z.object({
   startedAt: z.iso.datetime(),
   expiresAt: z.iso.datetime(),
   currentChallenge: PublicChallengeSchema.nullable(),
+  lessonMaterial: z
+    .object({ title: z.string().min(3).max(120), instructions: z.string().min(20).max(4000) })
+    .nullable()
+    .optional(),
+  practiceHint: z.string().min(8).max(300).nullable().optional(),
 });
 
 export type GameplaySessionView = z.infer<typeof GameplaySessionViewSchema>;
@@ -334,6 +339,15 @@ async function sessionView(
   now: Date,
 ): Promise<GameplaySessionView> {
   const session = await expireSessionIfRequired(database, sessionInput, now);
+  const material = await database.query<{ title: string; instructions: string }>(
+    `select lv.title, lv.instructions from level_versions lv
+      join lesson_versions lsv on lsv.id = lv.lesson_version_id
+      join learning_module_versions mv on mv.id = lsv.module_version_id
+      where lv.id = $1 and lv.level_id = $2 and lv.state = 'published'
+        and lsv.state = 'published' and mv.state = 'published'`,
+    [session.level_version_id, session.level_id],
+  );
+  const lessonMaterial = material.rows[0] ?? null;
   const sequence = await loadSequence(database, session.id, session.current_challenge_ordinal);
   if (!sequence) {
     return GameplaySessionViewSchema.parse({
@@ -349,11 +363,19 @@ async function sessionView(
       startedAt: session.started_at.toISOString(),
       expiresAt: session.expires_at.toISOString(),
       currentChallenge: null,
+      lessonMaterial,
+      practiceHint: null,
     });
   }
 
   const challenge = await loadChallenge(database, sequence.challenge_version_id);
   const attemptsUsed = await countAttempts(database, session.id, sequence.challenge_version_id);
+  // Explicit opt-in formative hint, not an evaluator field or an assessment-bank answer.
+  const hint = challenge.row.public_payload["practiceHint"];
+  const practiceHint =
+    lessonMaterial && typeof hint === "string" && hint.length >= 8 && hint.length <= 300
+      ? hint
+      : null;
   return GameplaySessionViewSchema.parse({
     id: session.id,
     levelId: session.level_id,
@@ -367,6 +389,8 @@ async function sessionView(
     startedAt: session.started_at.toISOString(),
     expiresAt: session.expires_at.toISOString(),
     currentChallenge: challenge.publicChallenge,
+    lessonMaterial,
+    practiceHint,
   });
 }
 

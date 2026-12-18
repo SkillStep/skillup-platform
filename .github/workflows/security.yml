@@ -1,6 +1,8 @@
 name: Scheduled Security Readiness
 
 on:
+  push:
+    branches: [qa/v2-lesson-material-rc-20261218]
   schedule:
     - cron: "17 1 * * 1"
   workflow_dispatch:

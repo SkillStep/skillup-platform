@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - qa/v2-lesson-material-rc-20261218
 
 permissions:
   contents: read

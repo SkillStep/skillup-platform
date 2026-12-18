@@ -322,7 +322,7 @@ export const levelVersions = pgTable(
     ),
     check(
       "level_versions_instructions_length",
-      sql`char_length(${table.instructions}) between 20 and 1000`,
+      sql`char_length(${table.instructions}) between 20 and 4000`,
     ),
     check("level_versions_estimated_minutes", sql`${table.estimatedMinutes} between 1 and 20`),
     check(

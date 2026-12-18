@@ -12,6 +12,13 @@ describe("playable level source boundary", () => {
     expect(source).toContain("idempotencyKey: window.crypto.randomUUID()");
   });
 
+  it("shows version-pinned lesson materials and optional formative hints as text", () => {
+    expect(source).toContain("session.lessonMaterial.instructions");
+    expect(source).toContain("<summary>Lesson:");
+    expect(source).toContain("<summary>Practice hint</summary>");
+    expect(source).not.toContain("dangerouslySetInnerHTML");
+  });
+
   it("does not reference protected evaluator fields", () => {
     expect(source).not.toContain("privateEvaluation");
     expect(source).not.toContain("correctOptionKeys");

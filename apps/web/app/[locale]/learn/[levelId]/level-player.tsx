@@ -71,6 +71,8 @@ type GameplaySession = Readonly<{
   startedAt: string;
   expiresAt: string;
   currentChallenge: PublicChallenge | null;
+  lessonMaterial?: Readonly<{ title: string; instructions: string }> | null;
+  practiceHint?: string | null;
 }>;
 
 type ChallengeResult = Readonly<{
@@ -475,6 +477,14 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
         </span>
       </div>
 
+      {session.lessonMaterial ? (
+        <details className={styles["lessonMaterial"]} open>
+          <summary>Lesson: {session.lessonMaterial.title}</summary>
+          {session.lessonMaterial.instructions.split(/\n\s*\n/).map((paragraph) => (
+            <p key={paragraph}>{paragraph}</p>
+          ))}
+        </details>
+      ) : null}
       <div className={styles["card"]}>
         {challenge ? (
           <>
@@ -490,6 +500,12 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
             </h1>
             {challenge.instruction ? (
               <p className={styles["instruction"]}>{challenge.instruction}</p>
+            ) : null}
+            {session.practiceHint && !feedback ? (
+              <details className={styles["practiceHint"]} key={challenge.versionId}>
+                <summary>Practice hint</summary>
+                <p>{session.practiceHint}</p>
+              </details>
             ) : null}
           </>
         ) : null}

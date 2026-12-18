@@ -1,9 +1,10 @@
+import type { DatabaseClient } from "@skillup/database";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildApi } from "./app.js";
 import type { AuthService } from "./auth.js";
 import type { ApiConfig } from "./config.js";
-import type { GameplayService, GameplaySessionView } from "./gameplay.js";
+import { createGameplayService as createRealGameplayService, type GameplayService, type GameplaySessionView } from "./gameplay.js";
 
 const applications: ReturnType<typeof buildApi>[] = [];
 
@@ -68,6 +69,8 @@ const sessionView: GameplaySessionView = {
   maxAttempts: 2,
   startedAt: "2026-07-30T12:00:00.000Z",
   expiresAt: "2026-07-31T12:00:00.000Z",
+  lessonMaterial: { title: "Evidence lesson", instructions: "Compare the evidence with an observable outcome." },
+  practiceHint: "Look for a specific observable action.",
   currentChallenge: {
     id: challengeId,
     versionId: challengeVersionId,
@@ -211,6 +214,8 @@ describe("server-authoritative gameplay routes", () => {
     expect(response.json()).toMatchObject({
       id: gameplaySessionId,
       levelVersionId,
+      lessonMaterial: sessionView.lessonMaterial,
+      practiceHint: sessionView.practiceHint,
       currentChallenge: { id: challengeId, versionId: challengeVersionId },
     });
   });
@@ -290,5 +295,67 @@ describe("server-authoritative gameplay routes", () => {
     expect(response.body).not.toContain("correctOptionKeys");
     expect(response.body).not.toContain("correctOrder");
     expect(response.body).not.toContain("rubric");
+  });
+});
+
+
+describe("published version-pinned teaching material", () => {
+  function fixture(published: boolean, hint: unknown) {
+    const query = vi.fn(async (sql: string, args?: unknown[]) => {
+      if (sql.includes("from level_play_sessions")) {
+        expect(args).toEqual([gameplaySessionId, learner.id]);
+        return { rows: [{ id: gameplaySessionId, user_id: learner.id, level_id: levelId,
+          level_version_id: levelVersionId, state: "active", current_challenge_ordinal: 0,
+          awarded_points: 0, max_points: 10, started_at: new Date("2026-07-30T12:00:00Z"),
+          expires_at: new Date("2026-07-31T12:00:00Z") }] };
+      }
+      if (sql.includes("select lv.title, lv.instructions")) {
+        expect(args).toEqual([levelVersionId, levelId]);
+        expect(sql).toContain("lv.state = 'published'");
+        expect(sql).toContain("lsv.state = 'published'");
+        expect(sql).toContain("mv.state = 'published'");
+        return { rows: published ? [sessionView.lessonMaterial] : [] };
+      }
+      if (sql.includes("from level_session_challenges")) {
+        return { rows: [{ ordinal: 0, challenge_id: challengeId, challenge_version_id: challengeVersionId, max_attempts: 2, max_points: 10 }] };
+      }
+      if (sql.includes("from challenge_versions cv")) {
+        return { rows: [{ challenge_id: challengeId, challenge_version_id: challengeVersionId,
+          slug: "choose-evidence", version: 1, locale: "en", type: "multiple_choice",
+          prompt: "Which response is supported by relevant evidence?", instruction: "Choose one answer.",
+          explanation: "Only after submission should the explanation be shown.",
+          public_payload: { selectionLimit: 1, practiceHint: hint, correctOptionKeys: ["a"] },
+          private_evaluation: { correctOptionKeys: ["a"], confidential: "not-returned" }, points: 10 }] };
+      }
+      if (sql.includes("from challenge_answer_options")) {
+        return { rows: [{ option_key: "a", label: "A checked example", accessible_label: null },
+          { option_key: "b", label: "An unsupported claim", accessible_label: null }] };
+      }
+      if (sql.includes("from challenge_attempts")) return { rows: [{ attempts: 0 }] };
+      return { rows: [] };
+    });
+    const pool = { connect: async () => ({ query, release: () => undefined }) } as unknown as DatabaseClient["pool"];
+    return createRealGameplayService({ pool, now: () => new Date("2026-07-30T12:00:00Z") });
+  }
+
+  it("returns only the published lesson and explicit formative hint, never evaluation fields", async () => {
+    const result = await fixture(true, "Look for the checked example.").getSession(learner.id, gameplaySessionId);
+    expect(result.lessonMaterial).toEqual(sessionView.lessonMaterial);
+    expect(result.practiceHint).toBe("Look for the checked example.");
+    expect(JSON.stringify(result)).not.toContain("correctOptionKeys");
+    expect(JSON.stringify(result)).not.toContain("not-returned");
+    expect(JSON.stringify(result)).not.toContain("Only after submission");
+  });
+
+  it("does not expose draft or unavailable lesson instructions or a hint", async () => {
+    const result = await fixture(false, "A draft hint is not released.").getSession(learner.id, gameplaySessionId);
+    expect(result.lessonMaterial).toBeNull();
+    expect(result.practiceHint).toBeNull();
+  });
+
+  it("ignores malformed hints rather than forwarding arbitrary payloads", async () => {
+    const result = await fixture(true, { evaluation: "secret" }).getSession(learner.id, gameplaySessionId);
+    expect(result.lessonMaterial).toEqual(sessionView.lessonMaterial);
+    expect(result.practiceHint).toBeNull();
   });
 });

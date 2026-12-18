@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - qa/v2-lesson-material-rc-20261218
 
 permissions:
   contents: read
@@ -59,6 +60,11 @@ jobs:
 
       - name: Install locked workspace dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Verify candidate formatting early (no writes retained)
+        shell: bash
+        run: |
+          pnpm format:check || { pnpm exec biome format --write .; git diff -- apps/api/src/gameplay.ts apps/api/src/gameplay.test.ts 'apps/web/app/[locale]/learn/[levelId]' packages/database/src/cli/v2-migration-smoke.ts packages/database/src/learning-schema.ts packages/database/drizzle/meta/_journal.json; exit 1; }
 
       - name: Reject high-severity production dependency findings
         shell: bash

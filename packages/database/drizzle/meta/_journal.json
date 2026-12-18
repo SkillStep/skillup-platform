@@ -288,6 +288,13 @@
       "when": 1800000000000,
       "tag": "0040_v2_expansion",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1800000000001,
+      "tag": "0041_v2_lesson_material_length",
+      "breakpoints": true
     }
   ]
 }
