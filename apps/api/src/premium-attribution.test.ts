@@ -105,6 +105,42 @@ describe("PremiumAttributionInputSchema", () => {
     ).toThrow();
   });
 
+  it("keeps valid GA client and session ids and drops anything else", () => {
+    expect(
+      PremiumAttributionInputSchema.parse({
+        utm: "T",
+        ga_client_id: "1234567890.1600000000",
+        ga_session_id: "1700000001",
+      }),
+    ).toMatchObject({
+      ga_client_id: "1234567890.1600000000",
+      ga_session_id: "1700000001",
+    });
+    expect(() =>
+      PremiumAttributionInputSchema.parse({ ga_client_id: "not-a-client-id" }),
+    ).toThrow();
+    expect(() => PremiumAttributionInputSchema.parse({ ga_session_id: "abc" })).toThrow();
+    expect(
+      sanitizePremiumAttribution({
+        utm: "D",
+        ga_client_id: "123.456",
+        ga_session_id: "999",
+        password: "secret",
+      }),
+    ).toEqual({
+      utm: "D",
+      utm_source: "D",
+      ga_client_id: "123.456",
+      ga_session_id: "999",
+    });
+    expect(
+      sanitizePremiumAttribution({
+        ga_client_id: "dropped",
+        ga_session_id: "12ab",
+      }),
+    ).toEqual({});
+  });
+
   it("accepts ttclid for TikTok Events API matching", () => {
     expect(
       PremiumAttributionInputSchema.parse({

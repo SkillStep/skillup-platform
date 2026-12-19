@@ -1,3 +1,4 @@
+import { readGa4BrowserIds } from "./ga4";
 import type { LandingCampaign } from "./landing-campaign";
 
 /** localStorage key for last-touch Premium campaign attribution (30-day TTL). */
@@ -36,6 +37,10 @@ export type PremiumAttribution = Readonly<{
   he?: string;
   /** TikTok Click ID from ad landing URL (Events API matching). */
   ttclid?: string;
+  /** GA4 browser client id (`_ga`), forwarded so server events stay on the same user. */
+  ga_client_id?: string;
+  /** GA4 session id (`_ga_<measurement>`), forwarded with Measurement Protocol events. */
+  ga_session_id?: string;
 }>;
 
 type StoredAttribution = Readonly<{
@@ -204,8 +209,8 @@ export function attributionForBilling(
   campaign?: LandingCampaign,
   options?: Readonly<{ landing: string; landingPath?: string }>,
 ): PremiumAttribution {
-  if (campaign && options) {
-    return captureLandingAttribution(campaign, options);
-  }
-  return readStoredAttribution();
+  const base =
+    campaign && options ? captureLandingAttribution(campaign, options) : readStoredAttribution();
+  // Overlay live cookies at send time. Do not persist them in the 30-day UTM blob.
+  return { ...base, ...readGa4BrowserIds() };
 }

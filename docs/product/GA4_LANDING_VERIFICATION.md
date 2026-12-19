@@ -21,7 +21,7 @@ These assert: first-load `page_view` ownership, TikTok/GA4 once-per-load dedupe,
 2. Load:
    - `/landing2?utm=T&package=2&parameter=scotty&payment=jazzcash`
    - `/mainLanding?utm=D&package=default&parameter=default&payment=jazzcash`
-3. Confirm events: `page_view`, `landing_view`, `view_item`.
+3. Confirm events: `page_view`, `landing_view`, `landing_page_view`, `view_item`.
 4. Confirm `page_path` is `/landing2` (not only `/en`).
 5. Confirm event params include `utm_source=tiktok` (landing2) vs `utm_source=direct` (mainLanding), plus `landing`, `package_id`, `banner_parameter`.
 
@@ -52,3 +52,16 @@ These assert: first-load `page_view` ownership, TikTok/GA4 once-per-load dedupe,
 | Pixel Helper single PageView/ViewContent | Chrome extension |
 
 > Code cannot export GA4 console screenshots. Capture these after staging deploy and attach to the ticket.
+
+## Off-session events (Measurement Protocol)
+
+Set `GA4_API_SECRET` on the API (optional `GA4_MEASUREMENT_ID`, default `G-GF9V7B4HSL`). Without the secret, browser events still send and these server events are skipped:
+
+| Webhook | GA4 event |
+| --- | --- |
+| `payment.completed` with a positive amount | `purchase` (PKR, amount, transaction id) |
+| `payment.failed` | `payment_failed` |
+| `subscription.renewed` | `renewal_success` |
+| `subscription.payment_failed` | `renewal_failed` |
+
+Browser `client_id` / `session_id` are stored on campaign attribution at wallet-link start and attached to these hits. If the cookies were missing, the hit uses `skillup.<userId>`.

@@ -4,7 +4,7 @@ import type { Route } from "next";
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 
-import { trackPaymentConversion } from "../../lib/landing-analytics";
+import { trackPaymentConversion, trackWalletLinkResult } from "../../lib/landing-analytics";
 import { consumePostPremiumReturn, peekPostPremiumReturn } from "../../lib/post-premium-return";
 import { markPremiumUnlocked } from "../../lib/premium-unlock";
 import { withReturnTo } from "../../lib/return-to";
@@ -43,6 +43,17 @@ async function verifyConversionReceipt(
   } catch {
     return "unavailable";
   }
+}
+
+/** Reasons Skill Up already shows for a JazzCash return that did not link the wallet. */
+function walletLinkFailureReason(payment: string): string | null {
+  if (payment === "wallet_not_found") {
+    return "Wallet does not exist or the provided information does not match";
+  }
+  if (payment === "failed" || payment === "error") return "wallet_link_failed";
+  if (payment === "cancelled") return "checkout_cancelled";
+  if (payment === "expired") return "checkout_expired";
+  return null;
 }
 
 function paymentCopy(payment: string | null | undefined): Readonly<{
@@ -209,6 +220,22 @@ export function HomePaymentBanner({ payment, orderId, conversionReceipt }: Payme
             paymentStatus: resolvedPayment,
             transactionId: orderId,
             receiptVerified,
+          });
+        }
+      }
+
+      if (!cancelled && resolvedPayment === "succeeded") {
+        trackWalletLinkResult({
+          outcome: "success",
+          ...(orderId ? { transactionId: orderId } : {}),
+        });
+      } else if (!cancelled) {
+        const failureReason = walletLinkFailureReason(resolvedPayment);
+        if (failureReason) {
+          trackWalletLinkResult({
+            outcome: "failed",
+            failureReason,
+            ...(orderId ? { transactionId: orderId } : {}),
           });
         }
       }

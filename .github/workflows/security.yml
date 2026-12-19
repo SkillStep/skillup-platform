@@ -2,7 +2,7 @@ name: Scheduled Security Readiness
 
 on:
   push:
-    branches: [qa/v2-lesson-material-rc-20261218]
+    branches: [qa/v2-lesson-material-rc-20261218, qa/v2-consolidated-rc-20261219]
   schedule:
     - cron: "17 1 * * 1"
   workflow_dispatch:
@@ -43,6 +43,10 @@ jobs:
 
       - name: Reject high-severity production dependency findings
         run: pnpm audit --prod --audit-level=high
+
+      - name: Reject moderate-and-above findings on consolidated candidate
+        if: github.ref == 'refs/heads/qa/v2-consolidated-rc-20261219'
+        run: pnpm audit --prod --audit-level=moderate
 
       - name: Validate production readiness contract
         run: pnpm production:check

@@ -9,6 +9,8 @@ export const LP_CONTEXT_STORAGE_KEY = "lp_context";
 export const LP_SENT_TOKENS_STORAGE_KEY = "lp_sent_tokens";
 /** Once-per-tab guard so global + page LandingAnalyticsBoot do not double-fire TikTok/GA4. */
 export const LP_VIEW_SENT_STORAGE_KEY = "lp_view_sent";
+/** Dedupe wallet-link / unsubscribe beacons separately from payment conversion tokens. */
+export const LP_ANALYTICS_SENT_STORAGE_KEY = "lp_analytics_sent";
 
 export type TrafficSource = "meta" | "tiktok" | "direct";
 
@@ -355,14 +357,26 @@ export function trackLandingView(context: LandingAnalyticsContext): boolean {
   if (hasSentLandingView(dedupeKey)) return false;
 
   const params = eventParams(context);
+  // Keep landing_view for existing GA4 explorations. landing_page_view is the required name.
   logGa4Event("landing_view", params);
+  logGa4Event("landing_page_view", params);
   logGa4Event("view_item", params);
   pushGtmDataLayer("skillup_landing_view", params);
+  pushGtmDataLayer("landing_page_view", params);
   // TikTok (client-approved): PageView + ViewContent on landing open (Pixel + Events API).
   dualSendTikTok("PageView", params);
   dualSendTikTok("ViewContent", params);
   markSentLandingView(dedupeKey);
   return true;
+}
+
+/** User is being handed to the JazzCash hosted paywall. Not a conversion. */
+export function trackJazzCashRedirect(context: LandingAnalyticsContext): void {
+  persistLandingAnalyticsContext(context);
+  // Redirect is not a deduction. Omit value so it cannot be summed as revenue.
+  const params = eventParams(context, { value: undefined });
+  logGa4Event("jazzcash_redirect", params);
+  pushGtmDataLayer("jazzcash_redirect", params);
 }
 
 export function trackAddToCart(context: LandingAnalyticsContext): void {
@@ -375,6 +389,68 @@ export function trackAddToCart(context: LandingAnalyticsContext): void {
   // Do not fire AddToCart on TikTok. Dual-send Pixel + Events API with shared event_id.
   dualSendTikTok("InitiateCheckout", params);
   dualSendTikTok("AddPaymentInfo", eventParams(context));
+}
+
+function hasSentAnalyticsId(id: string): boolean {
+  const session = browserSessionStorage();
+  const local = browserLocalStorage();
+  const fromSession = readStorageJson<string[]>(session, LP_ANALYTICS_SENT_STORAGE_KEY) ?? [];
+  const fromLocal = readStorageJson<string[]>(local, LP_ANALYTICS_SENT_STORAGE_KEY) ?? [];
+  return fromSession.includes(id) || fromLocal.includes(id);
+}
+
+function markSentAnalyticsId(id: string): void {
+  const merge = (storage: Storage | undefined): void => {
+    const sent = readStorageJson<string[]>(storage, LP_ANALYTICS_SENT_STORAGE_KEY) ?? [];
+    if (sent.includes(id)) return;
+    writeStorageJson(storage, LP_ANALYTICS_SENT_STORAGE_KEY, [...sent, id].slice(-50));
+  };
+  merge(browserSessionStorage());
+  merge(browserLocalStorage());
+}
+
+/**
+ * Wallet linking is Rs. 0 and is not a payment deduction.
+ * Success and failure are deduped separately from purchase/subscribe tokens.
+ */
+export function trackWalletLinkResult(
+  options: Readonly<{
+    outcome: "success" | "failed";
+    transactionId?: string;
+    failureReason?: string;
+    context?: LandingAnalyticsContext | null;
+  }>,
+): void {
+  const transactionId = options.transactionId?.trim() || "";
+  const dedupeId = `wallet_link_${options.outcome}:${transactionId || options.failureReason || "return"}`;
+  if (hasSentAnalyticsId(dedupeId)) return;
+
+  const context =
+    options.context ?? readLandingAnalyticsContext() ?? rebuildLandingAnalyticsContext();
+  persistLandingAnalyticsContext(context);
+  const eventName = options.outcome === "success" ? "wallet_link_success" : "wallet_link_failed";
+  const params = eventParams(context, {
+    value: 0,
+    payment_status: options.outcome === "success" ? "linked" : "failed",
+    ...(transactionId ? { transaction_id: transactionId } : {}),
+    ...(options.outcome === "failed"
+      ? { failure_reason: options.failureReason?.trim() || "wallet_link_failed" }
+      : {}),
+  });
+  logGa4Event(eventName, params);
+  pushGtmDataLayer(eventName, params);
+  markSentAnalyticsId(dedupeId);
+}
+
+/** Successful Premium unsubscription. Once per browser profile. */
+export function trackUnsubscribe(context?: LandingAnalyticsContext | null): void {
+  if (hasSentAnalyticsId("unsubscribe")) return;
+  const resolved = context ?? readLandingAnalyticsContext() ?? rebuildLandingAnalyticsContext();
+  persistLandingAnalyticsContext(resolved);
+  const params = eventParams(resolved, { value: undefined });
+  logGa4Event("unsubscribe", params);
+  pushGtmDataLayer("unsubscribe", params);
+  markSentAnalyticsId("unsubscribe");
 }
 
 function hasSentToken(transactionId: string): boolean {

@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - qa/v2-lesson-material-rc-20261218
+      - qa/v2-consolidated-rc-20261219
 
 permissions:
   contents: read

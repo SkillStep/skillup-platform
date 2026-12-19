@@ -11,8 +11,11 @@ import {
   readLandingAnalyticsContext,
   rebuildLandingAnalyticsContext,
   trackAddToCart,
+  trackJazzCashRedirect,
   trackLandingView,
   trackPaymentConversion,
+  trackUnsubscribe,
+  trackWalletLinkResult,
 } from "./landing-analytics";
 import { UTM_ATTRIBUTION_STORAGE_KEY } from "./utm-attribution";
 
@@ -150,7 +153,11 @@ describe("landing analytics session + events", () => {
     expect(sessionStore.has(LP_CONTEXT_STORAGE_KEY)).toBe(true);
     expect(localStore.has(LP_CONTEXT_STORAGE_KEY)).toBe(true);
     expect(readLandingAnalyticsContext()?.package_id).toBe("default");
-    expect(events.map((event) => event.name)).toEqual(["landing_view", "view_item"]);
+    expect(events.map((event) => event.name)).toEqual([
+      "landing_view",
+      "landing_page_view",
+      "view_item",
+    ]);
     expect(events[0]?.params).toMatchObject({
       utm_source: "direct",
       utm_medium: "none",
@@ -168,6 +175,7 @@ describe("landing analytics session + events", () => {
     expect(trackLandingView(context)).toBe(true);
     expect(trackLandingView(context)).toBe(false);
     expect(events.filter((event) => event.name === "landing_view")).toHaveLength(1);
+    expect(events.filter((event) => event.name === "landing_page_view")).toHaveLength(1);
     expect(tiktokEvents.filter((name) => name === "PageView")).toEqual(["PageView"]);
     expect(tiktokEvents.filter((name) => name === "ViewContent")).toEqual(["ViewContent"]);
   });
@@ -263,5 +271,137 @@ describe("landing analytics session + events", () => {
     expect(tiktokEvents).toContain("AddPaymentInfo");
     expect(tiktokEvents.filter((name) => name === "Subscribe")).toEqual(["Subscribe"]);
     expect(localStore.get(LP_SENT_TOKENS_STORAGE_KEY)).toContain("order-1");
+  });
+
+  it("fires jazzcash_redirect once per call without a TikTok conversion", () => {
+    stubBrowser();
+    const context = buildLandingAnalyticsContext(
+      { utm: "T", package: "2", parameter: "scotty", payment: "jazzcash" },
+      { landing: "landing2" },
+    );
+    trackJazzCashRedirect(context);
+    expect(events.map((event) => event.name)).toEqual(["jazzcash_redirect"]);
+    expect(events[0]?.params["value"]).toBeUndefined();
+    expect(events[0]?.params).toMatchObject({
+      utm_source: "tiktok",
+      landing: "landing2",
+      package_id: "2",
+      currency: "PKR",
+    });
+    expect(tiktokEvents).toEqual([]);
+    const dataLayer = (window as unknown as { dataLayer: Array<{ event?: string }> }).dataLayer;
+    expect(dataLayer.some((row) => row.event === "jazzcash_redirect")).toBe(true);
+  });
+
+  it("records wallet link success at Rs 0 and does not repeat it", () => {
+    stubBrowser();
+    trackWalletLinkResult({ outcome: "success", transactionId: "order-9" });
+    trackWalletLinkResult({ outcome: "success", transactionId: "order-9" });
+    expect(events.map((event) => event.name)).toEqual(["wallet_link_success"]);
+    expect(events[0]?.params).toMatchObject({
+      value: 0,
+      currency: "PKR",
+      transaction_id: "order-9",
+    });
+  });
+
+  it("records wallet link failure with the reason already known to Skill Up", () => {
+    stubBrowser();
+    trackWalletLinkResult({
+      outcome: "failed",
+      transactionId: "order-9",
+      failureReason: "Wallet does not exist or the provided information does not match",
+    });
+    expect(events.map((event) => event.name)).toEqual(["wallet_link_failed"]);
+    expect(events[0]?.params).toMatchObject({
+      value: 0,
+      failure_reason: "Wallet does not exist or the provided information does not match",
+    });
+  });
+
+  it("fires unsubscribe once and does not attach a revenue value", () => {
+    stubBrowser();
+    trackUnsubscribe();
+    trackUnsubscribe();
+    expect(events.map((event) => event.name)).toEqual(["unsubscribe"]);
+    expect(events[0]?.params["value"]).toBeUndefined();
+  });
+
+  it("keeps landing_page_view aligned with landing_view and still sends one TikTok PageView", () => {
+    stubBrowser();
+    const context = buildLandingAnalyticsContext(
+      { utm: "D", package: "default", parameter: "default", payment: "jazzcash" },
+      { landing: "mainLanding" },
+    );
+    expect(trackLandingView(context)).toBe(true);
+    expect(trackLandingView(context)).toBe(false);
+    const landingView = events.find((event) => event.name === "landing_view");
+    const required = events.find((event) => event.name === "landing_page_view");
+    expect(required?.params).toEqual(landingView?.params);
+    expect(required?.params).toMatchObject({ utm_source: "direct", value: 990 });
+    expect(events.filter((event) => event.name === "landing_page_view")).toHaveLength(1);
+    expect(tiktokEvents.filter((name) => name === "PageView")).toEqual(["PageView"]);
+  });
+
+  it("does not let a wallet-link beacon suppress the later payment conversion", () => {
+    stubBrowser();
+    const context = buildLandingAnalyticsContext(
+      { utm: "T", package: "2", parameter: "scotty", payment: "jazzcash" },
+      { landing: "landing2" },
+    );
+    trackWalletLinkResult({ outcome: "success", transactionId: "order-1", context });
+    trackPaymentConversion({
+      paymentStatus: "succeeded",
+      transactionId: "order-1",
+      context,
+      receiptVerified: true,
+    });
+    expect(events.map((event) => event.name)).toEqual([
+      "wallet_link_success",
+      "payment_result",
+      "subscribe",
+    ]);
+    expect(events[0]?.params["value"]).toBe(0);
+    expect(events[2]?.params["value"]).toBe(990);
+    expect(tiktokEvents.filter((name) => name === "Subscribe")).toEqual(["Subscribe"]);
+  });
+
+  it("still records a later wallet-link success after a failure for the same reference", () => {
+    stubBrowser();
+    trackWalletLinkResult({
+      outcome: "failed",
+      transactionId: "order-2",
+      failureReason: "checkout_cancelled",
+    });
+    trackWalletLinkResult({ outcome: "success", transactionId: "order-2" });
+    expect(events.map((event) => event.name)).toEqual([
+      "wallet_link_failed",
+      "wallet_link_success",
+    ]);
+  });
+
+  it("keeps wallet-link dedupe when the tab session is cleared but localStorage remains", () => {
+    stubBrowser();
+    trackWalletLinkResult({ outcome: "success", transactionId: "order-3" });
+    sessionStore.clear();
+    trackWalletLinkResult({ outcome: "success", transactionId: "order-3" });
+    expect(events.filter((event) => event.name === "wallet_link_success")).toHaveLength(1);
+  });
+
+  it("does not send subscribe or purchase when the return is not succeeded", () => {
+    stubBrowser();
+    trackPaymentConversion({ paymentStatus: "failed", transactionId: "order-4" });
+    expect(events.map((event) => event.name)).toEqual(["payment_result"]);
+    expect(events[0]?.params).toMatchObject({
+      payment_status: "failed",
+      transaction_id: "order-4",
+    });
+    expect(tiktokEvents).not.toContain("Subscribe");
+  });
+
+  it("uses a fallback wallet-link reason when the caller sends a blank one", () => {
+    stubBrowser();
+    trackWalletLinkResult({ outcome: "failed", transactionId: "order-5", failureReason: "   " });
+    expect(events[0]?.params["failure_reason"]).toBe("wallet_link_failed");
   });
 });

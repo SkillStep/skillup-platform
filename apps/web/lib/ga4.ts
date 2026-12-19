@@ -33,6 +33,24 @@ export function isGa4Configured(): boolean {
   return measurementId() !== null;
 }
 
+/** GA4 client/session ids from the gtag cookies, for server Measurement Protocol matching. */
+export function readGa4BrowserIds(): Readonly<{
+  ga_client_id?: string;
+  ga_session_id?: string;
+}> {
+  if (typeof document === "undefined" || typeof document.cookie !== "string") return {};
+  const cookie = document.cookie;
+  const client = /(?:^|;\s*)_ga=GA\d+\.\d+\.(\d{1,20}\.\d{1,20})(?:;|$)/.exec(cookie);
+  const measurement = (measurementId() ?? "G-GF9V7B4HSL").replace(/^G-/i, "");
+  const session = new RegExp(
+    `(?:^|;\\s*)_ga_${measurement}=GS\\d+\\.\\d+\\.(\\d{1,20})(?:\\.|;)`,
+  ).exec(cookie);
+  return {
+    ...(client?.[1] ? { ga_client_id: client[1] } : {}),
+    ...(session?.[1] ? { ga_session_id: session[1] } : {}),
+  };
+}
+
 function gtagScriptAlreadyPresent(id: string): boolean {
   if (typeof document === "undefined" || typeof document.querySelector !== "function") {
     return false;

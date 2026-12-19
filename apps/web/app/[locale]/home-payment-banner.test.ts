@@ -31,6 +31,20 @@ describe("home payment status message", () => {
     expect(source).toContain('url.searchParams.delete("cv")');
   });
 
+  it("reports wallet-link success and failure without treating the return as the charge", () => {
+    expect(source).toContain("trackWalletLinkResult");
+    expect(source).toContain('outcome: "success"');
+    expect(source).toContain('outcome: "failed"');
+    expect(source).toContain('return "checkout_cancelled"');
+    expect(source).toContain('return "checkout_expired"');
+    expect(source).toContain('return "wallet_link_failed"');
+    const successAt = source.indexOf('outcome: "success"');
+    const failureAt = source.indexOf("walletLinkFailureReason");
+    expect(successAt).toBeGreaterThan(-1);
+    expect(failureAt).toBeGreaterThan(-1);
+    expect(source).not.toContain("trackPaymentFailed");
+  });
+
   it("shows JazzCash wallet-missing copy on homepage", () => {
     expect(source).toContain('payment === "wallet_not_found"');
     expect(source).toContain("Wallet does not exist or the provided information does not match");

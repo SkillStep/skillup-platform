@@ -14,6 +14,7 @@ import {
   type ExternalPaymentStatus,
   type ExternalSubscription,
 } from "./external-payment-client.js";
+import { emitGa4PaymentWebhook } from "./ga4-measurement-protocol.js";
 import {
   GET_STATUS_TIMEOUT_MS,
   getStatusWithTimeout,
@@ -941,6 +942,14 @@ export function createExternalBillingService(
         }
       };
 
+      const reportGa4 = (): void => {
+        // Off-session money events only. Browser returns already cover wallet-link.
+        // Duplicate webhooks skip this so GA4 is not charged twice.
+        void emitGa4PaymentWebhook(options.pool, event).catch((error: unknown) => {
+          console.error("[ga4] measurement protocol failed", error);
+        });
+      };
+
       if (marked.duplicate) {
         await tryRecordCampaignOrder();
         return { duplicate: true, stale: false };
@@ -966,6 +975,7 @@ export function createExternalBillingService(
               statusError,
             );
             await finishWebhook(options.pool, event.eventId, "processed", null, observedAt);
+            reportGa4();
             return { duplicate: false, stale: false };
           }
           throw statusError;
@@ -987,6 +997,7 @@ export function createExternalBillingService(
           null,
           observedAt,
         );
+        if (!result.stale) reportGa4();
         return { duplicate: false, stale: result.stale };
       } catch (error) {
         const errorCode =

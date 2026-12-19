@@ -1,0 +1,186 @@
+name: V2 Consolidated Candidate Rollback Rehearsal
+
+on:
+  push:
+    branches: [qa/v2-consolidated-rc-20261219]
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:18.4-bookworm
+        env:
+          POSTGRES_DB: skillup_rc_baseline
+          POSTGRES_USER: skillup_fixture
+          POSTGRES_PASSWORD: fixture-only-not-a-real-secret
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U skillup_fixture -d skillup_rc_baseline"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql://skillup_fixture:fixture-only-not-a-real-secret@127.0.0.1:54329/skillup_rc_baseline
+      FEATURE_AI_GENERATION_ENABLED: 'false'
+      AI_PROVIDER: disabled
+      AI_FALLBACK_PROVIDER: disabled
+      EMAIL_PROVIDER: disabled
+      PUBLIC_APP_URL: https://skillup.example
+      SESSION_SECRET: ci-only-session-secret-at-least-32-random-bytes
+      BASELINE_SHA: a9c897be7e2fa167726d0ad7274b3024773adbac
+      PG_CONTAINER: ${{ job.services.postgres.id }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          path: candidate
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: a9c897be7e2fa167726d0ad7274b3024773adbac
+          persist-credentials: false
+          path: baseline
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: candidate/.node-version
+      - name: Confirm exact baseline ancestry and immutable migration prefix
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$CI" = true
+          test "$GITHUB_ACTIONS" = true
+          test "$APP_ENV" = test
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+          git -C candidate merge-base --is-ancestor "$BASELINE_SHA" "$GITHUB_SHA"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const journal = dir => JSON.parse(fs.readFileSync(dir+'/packages/database/drizzle/meta/_journal.json','utf8')).entries;
+          const old=journal('baseline'), next=journal('candidate');
+          assert.deepEqual(next.slice(0,old.length),old);
+          assert.equal(old.length,41);assert.equal(next.length,42);
+          assert.equal(next.at(-1).tag,'0041_v2_lesson_material_length');
+          for(const row of old) assert.deepEqual(fs.readFileSync('baseline/packages/database/drizzle/'+row.tag+'.sql'),fs.readFileSync('candidate/packages/database/drizzle/'+row.tag+'.sql'));
+          NODE
+      - name: Prepare exact workspace dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@11.17.0 --activate
+          (cd baseline && pnpm install --frozen-lockfile)
+          (cd candidate && pnpm install --frozen-lockfile)
+      - name: Create baseline only on the isolated runner database
+        working-directory: baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm db:wait
+          pnpm db:migrate
+          pnpm db:seed
+          pnpm shared:build
+          pnpm --filter @skillup/api build
+          pnpm db:smoke
+          node tools/smoke-gameplay-resume.mjs
+      - name: Rehearse backup, restore, exact data preservation and repeatable upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/skillup-rollback"
+          mkdir -p "$work"
+          trap 'rm -f "$work/baseline.dump"' EXIT
+          psql_ci() {
+            local db="$1"; shift
+            case "$db" in skillup_rc_baseline|skillup_rc_restore) ;; *) exit 95 ;; esac
+            docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -qAt -U skillup_fixture -d "$db" "$@"
+          }
+          fingerprint() {
+            psql_ci "$1" <<'SQL'
+          select format('select %L, count(*), md5(coalesce(string_agg(md5(to_jsonb(r)::text),'''' order by md5(to_jsonb(r)::text)),'''')) from %I.%I r;', schemaname||'.'||tablename, schemaname, tablename)
+          from pg_tables where schemaname='public' order by tablename
+          \gexec
+          SQL
+          }
+          schema_dump() {
+            docker exec "$PG_CONTAINER" pg_dump -U skillup_fixture --schema-only --no-owner "$1" | sed -E '/^\\(un)?restrict /d'
+          }
+          test "$(psql_ci skillup_rc_baseline -c 'select current_database()')" = skillup_rc_baseline
+          test "$(psql_ci skillup_rc_baseline -c 'select count(*) from drizzle.__drizzle_migrations')" = 41
+          psql_ci skillup_rc_baseline -c "select pg_get_constraintdef(oid) from pg_constraint where conname='level_versions_instructions_length'" | grep -q 1000
+          fingerprint skillup_rc_baseline > "$work/baseline.tsv"
+          schema_dump skillup_rc_baseline > "$work/baseline-schema.sql"
+          docker exec "$PG_CONTAINER" pg_dump -U skillup_fixture --format=custom skillup_rc_baseline > "$work/baseline.dump"
+          archive_sha="$(sha256sum "$work/baseline.dump" | cut -d' ' -f1)"
+          docker exec "$PG_CONTAINER" createdb -U skillup_fixture skillup_rc_restore
+          test "$(psql_ci skillup_rc_restore -c 'select current_database()')" = skillup_rc_restore
+          docker exec -i "$PG_CONTAINER" pg_restore -U skillup_fixture --exit-on-error -d skillup_rc_restore < "$work/baseline.dump"
+          test "$(sha256sum "$work/baseline.dump" | cut -d' ' -f1)" = "$archive_sha"
+          fingerprint skillup_rc_restore > "$work/restored.tsv"
+          schema_dump skillup_rc_restore > "$work/restored-schema.sql"
+          cmp "$work/baseline.tsv" "$work/restored.tsv"
+          cmp "$work/baseline-schema.sql" "$work/restored-schema.sql"
+          test "$(psql_ci skillup_rc_restore -c 'select count(*) from drizzle.__drizzle_migrations')" = 41
+          (cd candidate && pnpm db:migrate && pnpm db:migrate)
+          test "$(psql_ci skillup_rc_baseline -c 'select count(*) from drizzle.__drizzle_migrations')" = 42
+          psql_ci skillup_rc_baseline -c "select pg_get_constraintdef(oid) from pg_constraint where conname='level_versions_instructions_length'" | grep -q 4000
+          fingerprint skillup_rc_baseline > "$work/upgraded.tsv"
+          cmp "$work/baseline.tsv" "$work/upgraded.tsv"
+          export ARCHIVE_SHA="$archive_sha"
+          export TABLE_COUNT="$(wc -l < "$work/baseline.tsv" | tr -d ' ')"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const tables=Number(process.env.TABLE_COUNT);assert.ok(tables>50);
+          const evidence={syntheticOnly:true,baselineSha:process.env.BASELINE_SHA,candidateSha:process.env.GITHUB_SHA,archiveSha256:process.env.ARCHIVE_SHA,tablesCompared:tables,mismatchedTables:0,restoredSchemaAndAclIdentical:true,baselineMigrations:41,candidateMigrations:42,repeatable:true,unchangedPublicRows:true,actualStagingVerified:false};
+          fs.writeFileSync(process.env.RUNNER_TEMP+'/skillup-rollback/result.json',JSON.stringify(evidence,null,2)+'\n');
+          console.log(JSON.stringify(evidence));
+          NODE
+      - name: Verify exact previous application/database code against widened schema
+        working-directory: baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm db:smoke
+          # Previous gameplay service already exercised pre-upgrade; use a fresh
+          # synthetic user instead of repeating fixed-ID smoke after upgrade.
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {randomUUID} from 'node:crypto';
+          import {createDatabaseClient} from './packages/database/dist/index.js';
+          import {createGameplayService} from './apps/api/dist/gameplay.js';
+          const db=createDatabaseClient({connectionString:process.env.DATABASE_URL,applicationName:'rollback-ci'});
+          try{
+            const user=randomUUID();
+            await db.pool.query("insert into users(id,status) values($1,'active')",[user]);
+            const gp=createGameplayService({pool:db.pool,now:()=>new Date('2026-12-18T15:00:00Z')});
+            const a=await gp.startLevel(user,'3c315a1a-824a-413e-836d-69a9fc8bad1f',{locale:'en'});
+            const b=await gp.startLevel(user,'3c315a1a-824a-413e-836d-69a9fc8bad1f',{locale:'en'});
+            assert.equal(a.id,b.id);assert.equal(b.state,'active');
+            console.log('Previous application gameplay replay check PASS');
+          }finally{await db.close();}
+          NODE
+      - name: Finalize isolated rollback evidence
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const p=process.env.RUNNER_TEMP+'/skillup-rollback/result.json';
+          const r=JSON.parse(fs.readFileSync(p));
+          r.previousCodeSmokePassed=true;r.deploymentAuthorized=false;r.productionAuthorized=false;
+          fs.writeFileSync(p,JSON.stringify(r,null,2)+'\n');
+          NODE
+      - name: Upload synthetic evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-rollback-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/skillup-rollback/result.json
+          if-no-files-found: error
+          retention-days: 14

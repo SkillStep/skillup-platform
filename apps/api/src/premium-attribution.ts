@@ -16,6 +16,10 @@ const ATTRIBUTION_STRING_KEYS = [
   "he",
   /** TikTok Click ID from ad landing URL (Events API matching). */
   "ttclid",
+  /** GA4 browser client id, used only to join Measurement Protocol hits. */
+  "ga_client_id",
+  /** GA4 session id, used only to join Measurement Protocol hits. */
+  "ga_session_id",
 ] as const;
 
 export type PremiumAttribution = Readonly<
@@ -57,6 +61,16 @@ export const PremiumAttributionInputSchema = z
       .max(256)
       .optional()
       .transform((value) => (value && value.length > 0 ? value : undefined)),
+    ga_client_id: z
+      .string()
+      .trim()
+      .regex(/^\d{1,20}\.\d{1,20}$/)
+      .optional(),
+    ga_session_id: z
+      .string()
+      .trim()
+      .regex(/^\d{1,20}$/)
+      .optional(),
   })
   .strict();
 
@@ -119,6 +133,16 @@ export function sanitizePremiumAttribution(input: unknown): PremiumAttribution {
     // Keep enough of landingPath for query recovery / debugging (ttclid values are long).
     const max = key === "landingPath" ? 512 : key === "ttclid" ? 256 : 80;
     out[key] = clip(trimmed, max);
+  }
+
+  if (
+    typeof out["ga_client_id"] === "string" &&
+    !/^\d{1,20}\.\d{1,20}$/.test(out["ga_client_id"])
+  ) {
+    delete out["ga_client_id"];
+  }
+  if (typeof out["ga_session_id"] === "string" && !/^\d{1,20}$/.test(out["ga_session_id"])) {
+    delete out["ga_session_id"];
   }
 
   if (typeof source["omitFromCampaignReport"] === "boolean") {
