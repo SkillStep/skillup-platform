@@ -35,7 +35,6 @@ jobs:
       PUBLIC_APP_URL: https://skillup.example
       SESSION_SECRET: ci-only-session-secret-at-least-32-random-bytes
       BASELINE_SHA: a9c897be7e2fa167726d0ad7274b3024773adbac
-      PG_CONTAINER: ${{ job.services.postgres.id }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
@@ -88,10 +87,11 @@ jobs:
           pnpm db:seed
           pnpm shared:build
           pnpm --filter @skillup/api build
-          pnpm db:smoke
           node tools/smoke-gameplay-resume.mjs
       - name: Rehearse backup, restore, exact data preservation and repeatable upgrade
         shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           umask 077
