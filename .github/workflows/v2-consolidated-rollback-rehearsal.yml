@@ -80,6 +80,8 @@ jobs:
       - name: Create baseline only on the isolated runner database
         working-directory: baseline
         shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           pnpm db:wait
@@ -87,6 +89,9 @@ jobs:
           pnpm db:seed
           pnpm shared:build
           pnpm --filter @skillup/api build
+          # The full legacy DB smoke intentionally expects an empty identity
+          # table after seed. Preserve a separate clean seed clone for that test.
+          docker exec "$PG_CONTAINER" createdb -U skillup_fixture -T skillup_rc_baseline skillup_rc_smoke
           node tools/smoke-gameplay-resume.mjs
       - name: Rehearse backup, restore, exact data preservation and repeatable upgrade
         shell: bash
@@ -100,7 +105,7 @@ jobs:
           trap 'rm -f "$work/baseline.dump"' EXIT
           psql_ci() {
             local db="$1"; shift
-            case "$db" in skillup_rc_baseline|skillup_rc_restore) ;; *) exit 95 ;; esac
+            case "$db" in skillup_rc_baseline|skillup_rc_restore|skillup_rc_smoke) ;; *) exit 95 ;; esac
             docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -qAt -U skillup_fixture -d "$db" "$@"
           }
           fingerprint() {
@@ -176,6 +181,10 @@ jobs:
           psql_ci skillup_rc_baseline -c "select pg_get_constraintdef(oid) from pg_constraint where conname='level_versions_instructions_length'" | grep -q 4000
           fingerprint skillup_rc_baseline > "$work/upgraded.tsv"
           cmp "$work/baseline.tsv" "$work/upgraded.tsv"
+          # Independently migrate the empty-identity seed clone for legacy full DB smoke.
+          (cd candidate && DATABASE_URL="${DATABASE_URL%/*}/skillup_rc_smoke" pnpm db:migrate)
+          test "$(psql_ci skillup_rc_smoke -c 'select count(*) from drizzle.__drizzle_migrations')" = 42
+          test "$(psql_ci skillup_rc_smoke -c 'select count(*) from users')" = 0
           export ARCHIVE_SHA="$archive_sha"
           export TABLE_COUNT="$(wc -l < "$work/baseline.tsv" | tr -d ' ')"
           node --input-type=module <<'NODE'
@@ -191,9 +200,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pnpm db:smoke
-          # Previous gameplay service already exercised pre-upgrade; use a fresh
-          # synthetic user instead of repeating fixed-ID smoke after upgrade.
+          DATABASE_URL="${DATABASE_URL%/*}/skillup_rc_smoke" pnpm db:smoke
+          # On the separate populated upgraded fixture, resume the exact
+          # pre-migration learner session using the previous application code.
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import {randomUUID} from 'node:crypto';
@@ -201,12 +210,18 @@ jobs:
           import {createGameplayService} from './apps/api/dist/gameplay.js';
           const db=createDatabaseClient({connectionString:process.env.DATABASE_URL,applicationName:'rollback-ci'});
           try{
-            const user=randomUUID();
-            await db.pool.query("insert into users(id,status) values($1,'active')",[user]);
-            const gp=createGameplayService({pool:db.pool,now:()=>new Date('2026-12-18T15:00:00Z')});
-            const a=await gp.startLevel(user,'3c315a1a-824a-413e-836d-69a9fc8bad1f',{locale:'en'});
-            const b=await gp.startLevel(user,'3c315a1a-824a-413e-836d-69a9fc8bad1f',{locale:'en'});
-            assert.equal(a.id,b.id);assert.equal(b.state,'active');
+            const user='17171717-1717-4171-8171-171717171717';
+            const level='3c315a1a-824a-413e-836d-69a9fc8bad1f';
+            const before=await db.pool.query("select id from level_play_sessions where user_id=$1 and level_id=$2 and state='active'",[user,level]);
+            assert.equal(before.rows.length,1);
+            const gp=createGameplayService({pool:db.pool,now:()=>new Date('2026-07-30T15:00:00.000Z')});
+            const a=await gp.startLevel(user,level,{locale:'en'});
+            const b=await gp.startLevel(user,level,{locale:'en'});
+            assert.equal(a.id,before.rows[0].id);assert.equal(a.id,b.id);assert.equal(b.state,'active');
+            const fresh=randomUUID();
+            await db.pool.query("insert into users(id,status) values($1,'active')",[fresh]);
+            const c=await gp.startLevel(fresh,level,{locale:'en'});
+            assert.equal(c.state,'active');assert.notEqual(c.id,a.id);
             console.log('Previous application gameplay replay check PASS');
           }finally{await db.close();}
           NODE
