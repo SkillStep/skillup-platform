@@ -134,6 +134,20 @@ jobs:
           import collections, difflib, pathlib, re, sys
           def canonical(path):
               text=pathlib.Path(path).read_text()
+              # PostgreSQL reparses CHECKs on restore and flattens associative
+              # AND nodes. Permit only the three observed, exact equivalent
+              # deparser outputs; every other definition/ACL byte is compared.
+              equivalents=[
+                  ("CONSTRAINT ai_generated_artifacts_score CHECK ((((quality_score >= 0) AND (quality_score <= 100)) AND ((quality_threshold >= 1) AND (quality_threshold <= 100))))",
+                   "CONSTRAINT ai_generated_artifacts_score CHECK (((quality_score >= 0) AND (quality_score <= 100) AND ((quality_threshold >= 1) AND (quality_threshold <= 100))))"),
+                  ("CONSTRAINT points_ledger_delta_range CHECK ((((points_delta >= '-100000'::integer) AND (points_delta <= 100000)) AND (points_delta <> 0)))",
+                   "CONSTRAINT points_ledger_delta_range CHECK (((points_delta >= '-100000'::integer) AND (points_delta <= 100000) AND (points_delta <> 0)))"),
+                  ("CONSTRAINT privileged_audit_events_target_length CHECK ((((char_length(target_type) >= 2) AND (char_length(target_type) <= 80)) AND ((char_length(target_id) >= 1) AND (char_length(target_id) <= 200))))",
+                   "CONSTRAINT privileged_audit_events_target_length CHECK (((char_length(target_type) >= 2) AND (char_length(target_type) <= 80) AND ((char_length(target_id) >= 1) AND (char_length(target_id) <= 200))))"),
+              ]
+              for before,after in equivalents:
+                  assert text.count(before)+text.count(after)==1, 'Unexpected CHECK definition'
+                  text=text.replace(before,after)
               text=text.split('-- PostgreSQL database dump complete',1)[0].rstrip()
               blocks=re.split(r'(?m)^-- Name: ',text)
               assert len(blocks)>100
