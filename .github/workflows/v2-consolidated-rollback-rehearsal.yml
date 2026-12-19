@@ -111,7 +111,7 @@ jobs:
           SQL
           }
           schema_dump() {
-            docker exec "$PG_CONTAINER" pg_dump -U skillup_fixture --schema-only --no-owner "$1" | sed -E '/^\\(un)?restrict /d'
+            docker exec "$PG_CONTAINER" pg_dump -U skillup_fixture --schema-only "$1" | sed -E '/^\\(un)?restrict /d'
           }
           test "$(psql_ci skillup_rc_baseline -c 'select current_database()')" = skillup_rc_baseline
           test "$(psql_ci skillup_rc_baseline -c 'select count(*) from drizzle.__drizzle_migrations')" = 41
@@ -127,7 +127,35 @@ jobs:
           fingerprint skillup_rc_restore > "$work/restored.tsv"
           schema_dump skillup_rc_restore > "$work/restored-schema.sql"
           cmp "$work/baseline.tsv" "$work/restored.tsv"
-          cmp "$work/baseline-schema.sql" "$work/restored-schema.sql"
+          # pg_dump may order independently restorable objects by internal OID.
+          # Compare full SQL object blocks (not a set of lines); keep every
+          # definition, ownership statement, ACL statement and duplicate block.
+          python3 - "$work/baseline-schema.sql" "$work/restored-schema.sql" <<'PY'
+          import collections, difflib, pathlib, re, sys
+          def canonical(path):
+              text=pathlib.Path(path).read_text()
+              text=text.split('-- PostgreSQL database dump complete',1)[0].rstrip()
+              blocks=re.split(r'(?m)^-- Name: ',text)
+              assert len(blocks)>100
+              # Remove only structural separator comments between blocks.
+              def clean(x):
+                  return re.sub(r'(?m)(?:^--\s*$\n?)+\Z','',x.rstrip()+'\n').strip()
+              header=clean(blocks[0])
+              return header,collections.Counter(clean(b) for b in blocks[1:])
+          a,b=map(canonical,sys.argv[1:])
+          assert a[0]==b[0], 'Schema dump header differs'
+          if a[1]!=b[1]:
+              # All inputs here are synthetic CI schema; surface exact differing SQL.
+              left=sorted((a[1]-b[1]).elements())
+              right=sorted((b[1]-a[1]).elements())
+              print(''.join(difflib.unified_diff('\n'.join(left).splitlines(True),'\n'.join(right).splitlines(True),fromfile='baseline',tofile='restored'))[:10000])
+              raise SystemExit('Schema object SQL or ACL differs')
+          print('Normalized full schema object and ACL blocks match:',sum(a[1].values()))
+          PY
+          ledger() {
+            psql_ci "$1" -c "select count(*), md5(string_agg(to_jsonb(r)::text,',' order by id)) from drizzle.__drizzle_migrations r"
+          }
+          test "$(ledger skillup_rc_baseline)" = "$(ledger skillup_rc_restore)"
           test "$(psql_ci skillup_rc_restore -c 'select count(*) from drizzle.__drizzle_migrations')" = 41
           (cd candidate && pnpm db:migrate && pnpm db:migrate)
           test "$(psql_ci skillup_rc_baseline -c 'select count(*) from drizzle.__drizzle_migrations')" = 42
