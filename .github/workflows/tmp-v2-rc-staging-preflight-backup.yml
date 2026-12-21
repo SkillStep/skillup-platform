@@ -1,0 +1,155 @@
+# Temporary ops: live Codistan identity + real staging backup + isolated restore.
+# Does not deploy, migrate, publish content, or enable V2 expansion.
+name: Temporary V2 RC Staging Preflight Backup
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Inspect Codistan and restore-verify a fresh backup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: codistan-staging
+    steps:
+      - name: SSH inspect, backup, isolated restore
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${STAGING_HOST:-}"
+          test -n "${STAGING_SSH_USER:-}"
+          test -n "${STAGING_SSH_KEY:-}"
+
+          key_file="$RUNNER_TEMP/v2-rc-preflight-key"
+          known_hosts_file="$RUNNER_TEMP/v2-rc-preflight-known-hosts"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$STAGING_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          ssh \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o "UserKnownHostsFile=$known_hosts_file" \
+            -o StrictHostKeyChecking=yes \
+            "$STAGING_SSH_USER@$STAGING_HOST" \
+            "bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          set -a
+          # shellcheck disable=SC1091
+          source .env
+          set +a
+
+          export PGUSER="${POSTGRES_USER:-skillup_staging}"
+          export PGDATABASE="${POSTGRES_DB:-skillup_staging}"
+          export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD missing in .env}"
+          PG_CONTAINER="$(docker ps --format '{{.Names}}' | grep -E 'skillup-postgres' | head -n1)"
+          test -n "${PG_CONTAINER:-}"
+
+          psql_db() {
+            local db="$1"; shift
+            docker exec -e PGPASSWORD -i "$PG_CONTAINER" \
+              psql -U "$PGUSER" -d "$db" -X -v ON_ERROR_STOP=1 -P pager=off "$@" </dev/null
+          }
+
+          echo "=== host / containers ==="
+          hostname
+          docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}' | grep -E 'skillup-|NAMES'
+          echo "RELEASE_SHA=${RELEASE_SHA:-unknown}"
+          echo "WEB_RELEASE_ARTIFACT_REF=${WEB_RELEASE_ARTIFACT_REF:-unknown}"
+          echo "API_RELEASE_ARTIFACT_REF=${API_RELEASE_ARTIFACT_REF:-unknown}"
+          echo "AI_RELEASE_ARTIFACT_REF=${AI_RELEASE_ARTIFACT_REF:-unknown}"
+
+          echo "=== feature flags (no secrets) ==="
+          for key in \
+            FEATURE_V2_ASSESSMENT_PILOT \
+            FEATURE_V2_PILOT_ADMIN \
+            FEATURE_V2_EXPANSION \
+            FEATURE_PAYMENT_SERVICE_ENABLED \
+            FEATURE_PAYMENT_FAILURE_ACCESS_RESTRICTION \
+            PUBLIC_APP_URL
+          do
+            raw="$(grep -m1 "^${key}=" .env | cut -d= -f2- || true)"
+            echo "${key}=${raw:-[missing]}"
+          done
+
+          echo "=== db identity ==="
+          psql_db "$PGDATABASE" -c "SELECT current_database() AS db, current_user AS db_user, inet_server_addr() AS server_addr, version();"
+          echo "=== migration journal ==="
+          psql_db "$PGDATABASE" -c "SELECT count(*) AS migration_rows, min(id) AS min_id, max(id) AS max_id FROM drizzle.__drizzle_migrations;"
+          psql_db "$PGDATABASE" -c "SELECT id, left(hash,12) AS hash12, created_at FROM drizzle.__drizzle_migrations ORDER BY id DESC LIMIT 5;"
+
+          echo "=== public table counts (live, names + counts only) ==="
+          psql_db "$PGDATABASE" -Atc "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1;" > /tmp/skillup-live-tables.txt
+          echo "public_tables=$(wc -l < /tmp/skillup-live-tables.txt)"
+
+          BACKUP_DIR="/opt/skillup/backups"
+          mkdir -p "$BACKUP_DIR"
+          STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+          DUMP_PATH="${BACKUP_DIR}/skillup_staging_${STAMP}.dump"
+          echo "=== backup ==="
+          docker exec -e PGPASSWORD "$PG_CONTAINER" \
+            pg_dump -U "$PGUSER" -d "$PGDATABASE" --format=custom --no-owner --no-privileges \
+            > "$DUMP_PATH"
+          test -s "$DUMP_PATH"
+          DUMP_SHA="$(sha256sum "$DUMP_PATH" | awk '{print $1}')"
+          DUMP_BYTES="$(wc -c < "$DUMP_PATH")"
+          echo "backup_path=$DUMP_PATH"
+          echo "backup_sha256=$DUMP_SHA"
+          echo "backup_bytes=$DUMP_BYTES"
+          echo "backup_utc=$STAMP"
+
+          RESTORE_DB="skillup_staging_restore_drill"
+          echo "=== isolated restore into ${RESTORE_DB} ==="
+          psql_db postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='${RESTORE_DB}' AND pid <> pg_backend_pid();" || true
+          psql_db postgres -c "DROP DATABASE IF EXISTS ${RESTORE_DB};"
+          psql_db postgres -c "CREATE DATABASE ${RESTORE_DB};"
+          docker exec -i -e PGPASSWORD "$PG_CONTAINER" \
+            pg_restore -U "$PGUSER" -d "$RESTORE_DB" --no-owner --no-privileges \
+            < "$DUMP_PATH"
+
+          echo "=== compare public table counts ==="
+          mismatch=0
+          compared=0
+          while IFS= read -r table; do
+            [ -n "$table" ] || continue
+            live="$(psql_db "$PGDATABASE" -Atc "SELECT count(*) FROM public.\"${table}\";")"
+            restored="$(psql_db "$RESTORE_DB" -Atc "SELECT count(*) FROM public.\"${table}\";")"
+            compared=$((compared + 1))
+            if [ "$live" != "$restored" ]; then
+              echo "MISMATCH table=${table} live=${live} restored=${restored}"
+              mismatch=$((mismatch + 1))
+            fi
+          done < /tmp/skillup-live-tables.txt
+          echo "tables_compared=$compared mismatches=$mismatch"
+
+          live_mig="$(psql_db "$PGDATABASE" -Atc "SELECT count(*) FROM drizzle.__drizzle_migrations;")"
+          rest_mig="$(psql_db "$RESTORE_DB" -Atc "SELECT count(*) FROM drizzle.__drizzle_migrations;")"
+          echo "live_migrations=$live_mig restored_migrations=$rest_mig"
+          if [ "$live_mig" != "$rest_mig" ]; then
+            echo "MISMATCH migration journal count"
+            mismatch=$((mismatch + 1))
+          fi
+
+          echo "=== drop isolated restore db ==="
+          psql_db postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='${RESTORE_DB}' AND pid <> pg_backend_pid();" || true
+          psql_db postgres -c "DROP DATABASE IF EXISTS ${RESTORE_DB};"
+
+          rm -f /tmp/skillup-live-tables.txt
+          if [ "$mismatch" -ne 0 ]; then
+            echo "PREFLIGHT_BACKUP_FAIL"
+            exit 1
+          fi
+          echo "PREFLIGHT_BACKUP_PASS"
+          REMOTE
+
+          rm -f "$key_file" "$known_hosts_file"
