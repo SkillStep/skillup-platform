@@ -179,13 +179,15 @@ jobs:
                   "${PAYMENT_BASE}/v1/users/${probe_id}/status" || true
               )"
               echo "http_code=${code}"
-              python3 -c 'import json,sys; p=sys.argv[1];
-try:
-  raw=open(p,encoding="utf-8").read();
-  print(json.dumps(json.loads(raw), indent=2)[:6000])
-except Exception as e:
-  print(open(p,encoding="utf-8").read()[:6000] if True else e)' \
-                "/tmp/digisphere-status-${probe_id}.json" || true
+              python3 - "/tmp/digisphere-status-${probe_id}.json" <<'PY' || true
+          import json, sys
+          p = sys.argv[1]
+          try:
+            raw = open(p, encoding="utf-8").read()
+            print(json.dumps(json.loads(raw), indent=2)[:6000])
+          except Exception:
+            print("[unreadable]")
+          PY
             done
           else
             echo "PAYMENT_SERVICE_BASE_URL/API_KEY missing; skip Digisphere probe"
