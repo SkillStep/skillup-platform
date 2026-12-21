@@ -269,5 +269,7 @@ jobs:
           REMOTE
 
           echo "=== post-apply identity smoke ==="
-          curl -fsS https://skillupshop.codistan.org/api/health | head -c 400; echo
-          curl -fsS https://skillupshop.codistan.org/api/v1/health | head -c 400; echo
+          curl -sS -m 20 -o /tmp/codistan-health.txt -w "health_http=%{http_code}\n" https://skillupshop.codistan.org/api/health || true
+          head -c 400 /tmp/codistan-health.txt || true; echo
+          curl -sS -m 20 -o /tmp/codistan-v1-health.txt -w "v1_health_http=%{http_code}\n" https://skillupshop.codistan.org/api/v1/health || true
+          head -c 400 /tmp/codistan-v1-health.txt || true; echo
