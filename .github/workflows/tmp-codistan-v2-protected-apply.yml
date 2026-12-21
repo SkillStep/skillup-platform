@@ -1,0 +1,216 @@
+name: Temporary Codistan V2 Protected Apply (PM waiver)
+
+# Staging-only. PM multi-role waiver 2026-12-21.
+# Publishes 23 additive modules + imports 60 frozen banks on Codistan.
+# Does NOT enable FEATURE_V2_EXPANSION grants/releases or touch production.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_phrase:
+        description: Type APPLY-V2-PROTECTED-CODISTAN-STAGING-PM-WAIVER
+        required: true
+        type: string
+
+concurrency:
+  group: tmp-codistan-v2-protected-apply
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  fetch-private:
+    name: Fetch private protected tip
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 15
+    steps:
+      - name: Confirm phrase
+        env:
+          PHRASE: ${{ inputs.confirm_phrase }}
+        run: |
+          set -euo pipefail
+          test "$PHRASE" = "APPLY-V2-PROTECTED-CODISTAN-STAGING-PM-WAIVER"
+
+      - name: Checkout private tip
+        uses: actions/checkout@v4
+        with:
+          repository: SkillStep/aifs-private-assessment-bank
+          ref: 8ad6079e379ebad6bf0cf1fe7950117ee0e04b03
+          token: ${{ secrets.AIFS_PRIVATE_BANK_TOKEN }}
+          path: private-bank
+
+      - name: Verify private HEAD
+        run: |
+          set -euo pipefail
+          test "$(git -C private-bank rev-parse HEAD)" = "8ad6079e379ebad6bf0cf1fe7950117ee0e04b03"
+          test -f private-bank/v2/expansion-20261214/release-20261218/protected-release.mjs
+
+      - name: Pack private checkout
+        run: |
+          set -euo pipefail
+          tar -C private-bank -czf private-bank.tgz .
+          ls -lh private-bank.tgz
+
+      - name: Upload private artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-bank-8ad6079
+          path: private-bank.tgz
+          retention-days: 1
+
+  apply:
+    name: Apply curriculum publish + bank import
+    needs: fetch-private
+    runs-on: ubuntu-24.04
+    environment: codistan-staging
+    timeout-minutes: 45
+    steps:
+      - name: Confirm phrase
+        env:
+          PHRASE: ${{ inputs.confirm_phrase }}
+        run: |
+          set -euo pipefail
+          test "$PHRASE" = "APPLY-V2-PROTECTED-CODISTAN-STAGING-PM-WAIVER"
+
+      - name: Checkout platform RC (clean exact SHA)
+        uses: actions/checkout@v4
+        with:
+          ref: d9e40e8357d0a2579a9cf86d1232a0f12d75e91b
+          path: platform
+
+      - name: Checkout ops branch for apply script only
+        uses: actions/checkout@v4
+        with:
+          ref: ops/v2-codistan-protected-apply-20261221
+          sparse-checkout: |
+            tools/tmp-codistan-v2-protected-apply.mjs
+          sparse-checkout-cone-mode: false
+          path: ops-tools
+
+      - name: Download private artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: private-bank-8ad6079
+          path: .
+
+      - name: Restore private checkout + stage apply script outside platform tree
+        run: |
+          set -euo pipefail
+          mkdir -p private-bank
+          tar -C private-bank -xzf private-bank.tgz
+          test "$(git -C private-bank rev-parse HEAD)" = "8ad6079e379ebad6bf0cf1fe7950117ee0e04b03"
+          test "$(git -C platform rev-parse HEAD)" = "d9e40e8357d0a2579a9cf86d1232a0f12d75e91b"
+          test -z "$(git -C platform status --porcelain)"
+          install -m 700 -D ops-tools/tools/tmp-codistan-v2-protected-apply.mjs "$RUNNER_TEMP/tmp-codistan-v2-protected-apply.mjs"
+
+      - name: Setup Node + pnpm (platform pg client)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: platform/.node-version
+
+      - name: Install platform deps
+        working-directory: platform
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@11.17.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm --filter @skillup/database... build || true
+          pnpm --filter api... exec node -e "require('pg')" >/dev/null
+
+      - name: Fresh backup then SSH tunnel + protected apply
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${STAGING_HOST:-}"
+          test -n "${STAGING_SSH_USER:-}"
+          test -n "${STAGING_SSH_KEY:-}"
+
+          key_file="$RUNNER_TEMP/codistan-v2-apply.key"
+          known_hosts_file="$RUNNER_TEMP/codistan-v2-apply.known"
+          printf '%s\n' "$STAGING_SSH_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -H -T 10 "$STAGING_HOST" > "$known_hosts_file"
+          chmod 600 "$known_hosts_file"
+
+          ssh_base=(ssh -i "$key_file" -o BatchMode=yes -o ConnectTimeout=20 -o "UserKnownHostsFile=$known_hosts_file" -o StrictHostKeyChecking=yes)
+
+          echo "=== pre-apply backup on Codistan ==="
+          "${ssh_base[@]}" "$STAGING_SSH_USER@$STAGING_HOST" "bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          set -a; source .env; set +a
+          export PGUSER="${POSTGRES_USER:-skillup_staging}"
+          export PGDATABASE="${POSTGRES_DB:-skillup_staging}"
+          export PGPASSWORD="${POSTGRES_PASSWORD:?missing}"
+          PG="$(docker ps --format '{{.Names}}' | grep -E 'skillup-postgres' | head -n1)"
+          test -n "$PG"
+          mkdir -p /opt/skillup/backups
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          dump="/opt/skillup/backups/skillup_staging_pre_v2_protected_${stamp}.dump"
+          docker exec -e PGPASSWORD "$PG" pg_dump -U "$PGUSER" -d "$PGDATABASE" -Fc -f "/tmp/skillup_pre_v2.dump"
+          docker cp "$PG:/tmp/skillup_pre_v2.dump" "$dump"
+          sha256sum "$dump"
+          echo "BACKUP_OK $dump"
+          REMOTE
+
+          echo "=== discover postgres publish port ==="
+          mapfile -t PORT_INFO < <("${ssh_base[@]}" "$STAGING_SSH_USER@$STAGING_HOST" "bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/skillup
+          set -a; source .env; set +a
+          echo "DBNAME=${POSTGRES_DB:-skillup_staging}"
+          echo "DBUSER=${POSTGRES_USER:-skillup_staging}"
+          echo "DBPASS=${POSTGRES_PASSWORD:?missing}"
+          # Prefer host-mapped ports used by Codistan compose.
+          for p in 5443 5433 5432; do
+            if (echo >/dev/tcp/127.0.0.1/$p) >/dev/null 2>&1; then
+              echo "DBPORT=$p"
+              break
+            fi
+          done
+          REMOTE
+          )
+          DBNAME=""; DBUSER=""; DBPASS=""; DBPORT=""
+          for line in "${PORT_INFO[@]}"; do
+            case "$line" in
+              DBNAME=*) DBNAME="${line#DBNAME=}" ;;
+              DBUSER=*) DBUSER="${line#DBUSER=}" ;;
+              DBPASS=*) DBPASS="${line#DBPASS=}" ;;
+              DBPORT=*) DBPORT="${line#DBPORT=}" ;;
+            esac
+          done
+          test -n "$DBNAME" && test -n "$DBUSER" && test -n "$DBPASS" && test -n "$DBPORT"
+          test "$DBPORT" != "5432"
+
+          LOCAL_PORT=15433
+          echo "Tunnel local $LOCAL_PORT -> remote 127.0.0.1:$DBPORT"
+          "${ssh_base[@]}" -f -N -L "$LOCAL_PORT:127.0.0.1:$DBPORT" "$STAGING_SSH_USER@$STAGING_HOST"
+          sleep 2
+
+          ENC_PASS="$(DBPASS="$DBPASS" python3 -c 'import urllib.parse,os; print(urllib.parse.quote(os.environ["DBPASS"], safe=""))')"
+
+          export APP_ENV=staging
+          export SKILLUP_V2_PROTECTED_TARGET=codistan-staging
+          export SKILLUP_V2_PLATFORM_COMMIT=d9e40e8357d0a2579a9cf86d1232a0f12d75e91b
+          export SKILLUP_V2_PRIVATE_COMMIT=8ad6079e379ebad6bf0cf1fe7950117ee0e04b03
+          export SKILLUP_V2_EXPECTED_DATABASE="$DBNAME"
+          export SKILLUP_V2_EXPECTED_DB_USER="$DBUSER"
+          export SKILLUP_V2_STAGING_DATABASE_URL="postgresql://${DBUSER}:${ENC_PASS}@127.0.0.1:${LOCAL_PORT}/${DBNAME}"
+          export SKILLUP_V2_CONFIRM=APPLY_SIGNED_CODISTAN_STAGING_ONLY
+          export PM_MULTI_ROLE_WAIVER=CODISTAN_STAGING_ONLY_20261221
+
+          echo "=== running protected apply (no secrets logged) ==="
+          node "$RUNNER_TEMP/tmp-codistan-v2-protected-apply.mjs" \
+            "$(pwd)/private-bank" \
+            "$(pwd)/platform"
+
+          echo "=== post-apply identity smoke ==="
+          curl -fsS https://skillupshop.codistan.org/api/health | head -c 400; echo
+          curl -fsS https://skillupshop.codistan.org/api/v1/health | head -c 400; echo
