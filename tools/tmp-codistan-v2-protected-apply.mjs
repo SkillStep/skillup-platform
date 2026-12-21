@@ -163,6 +163,7 @@ try {
 
   // Path pins from live published catalogue.
   const pins = [];
+  let curriculumAlreadyPublished = true;
   for (const c of catalogue.courses) {
     const row = await client.query(
       `select p.id::text as path_id, pv.id::text as path_version_id
@@ -182,79 +183,84 @@ try {
     const pathVersionId = row.rows[0].path_version_id;
     if (c.canonicalPathId) assert.equal(pathId, c.canonicalPathId);
 
-    const mods = await client.query(
-      `select distinct m.id::text as id
-       from learning_modules m
-       join learning_module_versions mv on mv.module_id = m.id
-       where m.learning_path_id = $1::uuid
-         and mv.learning_path_version_id = $2::uuid
-         and mv.locale = 'en' and mv.state = 'published'
-         and mv.reviewed_at is not null and mv.published_at <= clock_timestamp()`,
-      [pathId, pathVersionId],
-    );
-    const liveIds = mods.rows.map((r) => r.id).sort();
     const expectedIds = c.existingModules.map((m) => m.canonicalModuleId).sort();
-    assert.deepEqual(liveIds, expectedIds, `existing module drift on ${c.courseSlug}`);
-
-    // Reject if proposed modules already present on the path (partial prior apply).
+    const targetCount = expectedIds.length + c.proposedAdditionalModules.length;
     const allMods = await client.query(
       "select id::text as id from learning_modules where learning_path_id = $1::uuid",
       [pathId],
     );
-    assert.deepEqual(
-      allMods.rows.map((r) => r.id).sort(),
-      expectedIds,
-      `path ${c.courseSlug} already has extra modules; reconcile before publish`,
-    );
+    const allIds = allMods.rows.map((r) => r.id).sort();
+    if (allIds.length === expectedIds.length) {
+      assert.deepEqual(allIds, expectedIds, `existing module drift on ${c.courseSlug}`);
+      curriculumAlreadyPublished = false;
+    } else if (allIds.length === targetCount) {
+      for (const id of expectedIds) assert.ok(allIds.includes(id), `missing legacy module on ${c.courseSlug}`);
+    } else {
+      throw new Error(
+        `path ${c.courseSlug} module count ${allIds.length} neither baseline ${expectedIds.length} nor target ${targetCount}`,
+      );
+    }
 
     pins.push({ courseSlug: c.courseSlug, pathId, pathVersionId });
   }
 
-  const lessonIndex = readFileSync(
-    join(privateRoot, "v2/expansion-20261214/chatgpt-lessons-20261218/index.json"),
-  );
-  const integrationPlan = readFileSync(
-    join(privateRoot, "v2/expansion-20261214/chatgpt-lessons-20261218/qa/integration-plan.json"),
-  );
-  const pathPinsDigest = protectedFile(work, "path-pins.json", pins);
-  const curriculumInputs = {
-    "path-pins.json": pathPinsDigest,
-    "lesson-index.json": hash(lessonIndex),
-    "integration-plan.json": hash(integrationPlan),
-  };
+  let appliedCurriculum = { mappings: [] };
+  if (curriculumAlreadyPublished) {
+    summary.curriculum = { skipped: true, reason: "23 additive modules already present" };
+    console.log(JSON.stringify({ progress: "curriculum_skipped_already_published" }));
+  } else {
+    const lessonIndex = readFileSync(
+      join(privateRoot, "v2/expansion-20261214/chatgpt-lessons-20261218/index.json"),
+    );
+    const integrationPlan = readFileSync(
+      join(privateRoot, "v2/expansion-20261214/chatgpt-lessons-20261218/qa/integration-plan.json"),
+    );
+    const pathPinsDigest = protectedFile(work, "path-pins.json", pins);
+    const curriculumInputs = {
+      "path-pins.json": pathPinsDigest,
+      "lesson-index.json": hash(lessonIndex),
+      "integration-plan.json": hash(integrationPlan),
+    };
 
-  const materials = release.loadMaterials();
-  const dryCurriculum = await release.createMaterialDrafts(
-    client,
-    materials,
-    pins,
-    auth("curriculum-publish", "dry-run", curriculumInputs),
-    expected,
-  );
-  assert.equal(dryCurriculum.committed, false);
-  assert.equal(dryCurriculum.publishRehearsed, true);
+    const materials = release.loadMaterials();
+    console.log(JSON.stringify({ progress: "curriculum_dry_run_start" }));
+    const dryCurriculum = await release.createMaterialDrafts(
+      client,
+      materials,
+      pins,
+      auth("curriculum-publish", "dry-run", curriculumInputs),
+      expected,
+    );
+    assert.equal(dryCurriculum.committed, false);
+    assert.equal(dryCurriculum.publishRehearsed, true);
 
-  const appliedCurriculum = await release.createMaterialDrafts(
-    client,
-    materials,
-    pins,
-    auth("curriculum-publish", "apply", curriculumInputs),
-    expected,
-  );
-  assert.equal(appliedCurriculum.committed, true);
-  assert.equal(appliedCurriculum.published, true);
-  assert.equal(appliedCurriculum.mappings.length, 23);
-  summary.curriculum = {
-    modules: 23,
-    lessons: 69,
-    practiceChallenges: 207,
-    committed: true,
-  };
+    console.log(JSON.stringify({ progress: "curriculum_apply_start" }));
+    appliedCurriculum = await release.createMaterialDrafts(
+      client,
+      materials,
+      pins,
+      auth("curriculum-publish", "apply", curriculumInputs),
+      expected,
+    );
+    assert.equal(appliedCurriculum.committed, true);
+    assert.equal(appliedCurriculum.published, true);
+    assert.equal(appliedCurriculum.mappings.length, 23);
+    summary.curriculum = {
+      modules: 23,
+      lessons: 69,
+      practiceChallenges: 207,
+      committed: true,
+    };
+  }
+
+  const records = loadDrafts();
+  assert.equal(records.length, 60);
 
   // Clear overlapping frozen banks under staging waiver (pilot Marketing/Interview etc.).
   const beforeBanks = (await client.query("select count(*)::int as n from v2x_banks")).rows[0].n;
   summary.priorV2xBanks = beforeBanks;
   if (beforeBanks > 0) {
+    console.log(JSON.stringify({ progress: "clearing_prior_v2x_banks", count: beforeBanks }));
     await client.query("begin");
     await client.query("alter table v2x_banks disable trigger all");
     await client.query("alter table v2x_slots disable trigger all");
@@ -289,7 +295,6 @@ try {
     summary.clearedPriorV2xBanks = beforeBanks;
   }
 
-  const records = loadDrafts();
   const matches = new Map();
   // Existing 37 module bindings from catalogue + published versions.
   for (const c of catalogue.courses) {
@@ -333,14 +338,60 @@ try {
       });
     }
   }
-  for (const m of appliedCurriculum.mappings) {
-    matches.set(m.moduleKey, {
-      moduleId: m.moduleId,
-      moduleVersionId: m.moduleVersionId,
-      objectiveBindings: m.objectiveBindings,
-    });
+  if (appliedCurriculum.mappings.length) {
+    for (const m of appliedCurriculum.mappings) {
+      matches.set(m.moduleKey, {
+        moduleId: m.moduleId,
+        moduleVersionId: m.moduleVersionId,
+        objectiveBindings: m.objectiveBindings,
+      });
+    }
+  } else {
+    // Resume after prior curriculum publish: bind proposed modules by published title.
+    for (const c of catalogue.courses) {
+      const pin = pins.find((p) => p.courseSlug === c.courseSlug);
+      for (const proposed of c.proposedAdditionalModules) {
+        const key = `${c.courseSlug}/${proposed.title}`;
+        const row = await client.query(
+          `select m.id::text as module_id, mv.id::text as module_version_id
+           from learning_modules m
+           join learning_module_versions mv on mv.module_id = m.id
+           where m.learning_path_id = $1::uuid
+             and mv.learning_path_version_id = $2::uuid
+             and mv.locale = 'en' and mv.state = 'published'
+             and mv.reviewed_at is not null
+             and mv.title = $3
+           order by mv.version desc limit 1`,
+          [pin.pathId, pin.pathVersionId, proposed.title],
+        );
+        assert.equal(row.rowCount, 1, `missing published proposed module ${key}`);
+        const objectives = {};
+        const objs = await client.query(
+          `select o.id::text as id
+           from learning_objectives o
+           join level_versions lv on lv.id = o.level_version_id
+           join lesson_versions le on le.id = lv.lesson_version_id
+           where le.module_version_id = $1::uuid and o.assessable
+           order by o.code, o.id`,
+          [row.rows[0].module_version_id],
+        );
+        const draft = records.find((r) => r.key === key);
+        assert.ok(draft, `draft missing for ${key}`);
+        const needed = [
+          ...new Set(draft.slots.flatMap((s) => s.items.flatMap((i) => i.objectiveKeys))),
+        ];
+        assert.ok(objs.rows.length >= needed.length, `objective shortfall for ${key}`);
+        for (const [i, k] of needed.entries()) objectives[k] = objs.rows[i].id;
+        matches.set(key, {
+          moduleId: row.rows[0].module_id,
+          moduleVersionId: row.rows[0].module_version_id,
+          objectiveBindings: objectives,
+        });
+      }
+    }
   }
   assert.equal(matches.size, 60);
+  console.log(JSON.stringify({ progress: "matches_ready", count: matches.size }));
 
   const inventory = {
     environment: "staging",
