@@ -117,8 +117,10 @@ jobs:
           corepack enable
           corepack prepare pnpm@11.17.0 --activate
           pnpm install --frozen-lockfile
-          pnpm --filter @skillup/database... build || true
-          pnpm --filter api... exec node -e "require('pg')" >/dev/null
+          pnpm --filter @skillup/contracts build
+          pnpm --filter @skillup/content-schema build
+          node -e "require('module').createRequire(require('path').resolve('apps/api/package.json'))('pg'); console.log('pg_ok')"
+          test -f packages/content-schema/dist/index.js
 
       - name: Fresh backup then SSH tunnel + protected apply
         env:
