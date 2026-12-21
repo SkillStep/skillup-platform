@@ -122,7 +122,7 @@ jobs:
           node -e "require('module').createRequire(require('path').resolve('apps/api/package.json'))('pg'); console.log('pg_ok')"
           test -f packages/content-schema/dist/index.js
 
-      - name: Fresh backup then SSH tunnel + protected apply
+      - name: Fresh backup then on-host protected apply
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
@@ -141,7 +141,8 @@ jobs:
           ssh-keyscan -H -T 10 "$STAGING_HOST" > "$known_hosts_file"
           chmod 600 "$known_hosts_file"
 
-          ssh_base=(ssh -i "$key_file" -o BatchMode=yes -o ConnectTimeout=20 -o "UserKnownHostsFile=$known_hosts_file" -o StrictHostKeyChecking=yes)
+          ssh_base=(ssh -i "$key_file" -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -o TCPKeepAlive=yes -o "UserKnownHostsFile=$known_hosts_file" -o StrictHostKeyChecking=yes)
+          scp_base=(scp -i "$key_file" -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -o TCPKeepAlive=yes -o "UserKnownHostsFile=$known_hosts_file" -o StrictHostKeyChecking=yes)
 
           echo "=== pre-apply backup on Codistan ==="
           "${ssh_base[@]}" "$STAGING_SSH_USER@$STAGING_HOST" "bash -s" <<'REMOTE'
@@ -162,56 +163,100 @@ jobs:
           echo "BACKUP_OK $dump"
           REMOTE
 
-          echo "=== discover postgres publish port ==="
-          mapfile -t PORT_INFO < <("${ssh_base[@]}" "$STAGING_SSH_USER@$STAGING_HOST" "bash -s" <<'REMOTE'
+          echo "=== pack platform + private tip for on-host apply ==="
+          test -z "$(git -C platform status --porcelain)"
+          test -z "$(git -C private-bank status --porcelain)"
+          tar -czf "$RUNNER_TEMP/v2-apply-bundle.tgz" platform private-bank
+          ls -lh "$RUNNER_TEMP/v2-apply-bundle.tgz"
+          remote_dir="/tmp/skillup-v2-apply-${GITHUB_RUN_ID}"
+          "${ssh_base[@]}" "$STAGING_SSH_USER@$STAGING_HOST" "rm -rf '$remote_dir' && mkdir -p '$remote_dir'"
+          "${scp_base[@]}" "$RUNNER_TEMP/v2-apply-bundle.tgz" "$RUNNER_TEMP/tmp-codistan-v2-protected-apply.mjs" "$STAGING_SSH_USER@$STAGING_HOST:$remote_dir/"
+
+          echo "=== running protected apply on Codistan host (no secrets logged) ==="
+          "${ssh_base[@]}" "$STAGING_SSH_USER@$STAGING_HOST" "bash -s" <<REMOTE
           set -euo pipefail
+          remote_dir='$remote_dir'
+          cd "\$remote_dir"
+          tar -xzf v2-apply-bundle.tgz
+          test "\$(git -C platform rev-parse HEAD)" = "d9e40e8357d0a2579a9cf86d1232a0f12d75e91b"
+          test "\$(git -C private-bank rev-parse HEAD)" = "8ad6079e379ebad6bf0cf1fe7950117ee0e04b03"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=safe.directory
+          export GIT_CONFIG_VALUE_0="\$remote_dir/platform"
+          export GIT_CONFIG_KEY_1=safe.directory
+          export GIT_CONFIG_VALUE_1="\$remote_dir/private-bank"
+
           cd /opt/skillup
           set -a; source .env; set +a
-          echo "DBNAME=${POSTGRES_DB:-skillup_staging}"
-          echo "DBUSER=${POSTGRES_USER:-skillup_staging}"
-          echo "DBPASS=${POSTGRES_PASSWORD:?missing}"
-          # Prefer host-mapped ports used by Codistan compose.
+          DBNAME="\${POSTGRES_DB:-skillup_staging}"
+          DBUSER="\${POSTGRES_USER:-skillup_staging}"
+          DBPASS="\${POSTGRES_PASSWORD:?missing}"
+          DBPORT=""
           for p in 5443 5433 5432; do
-            if (echo >/dev/tcp/127.0.0.1/$p) >/dev/null 2>&1; then
-              echo "DBPORT=$p"
+            if (echo >/dev/tcp/127.0.0.1/\$p) >/dev/null 2>&1; then
+              DBPORT="\$p"
               break
             fi
           done
-          REMOTE
-          )
-          DBNAME=""; DBUSER=""; DBPASS=""; DBPORT=""
-          for line in "${PORT_INFO[@]}"; do
-            case "$line" in
-              DBNAME=*) DBNAME="${line#DBNAME=}" ;;
-              DBUSER=*) DBUSER="${line#DBUSER=}" ;;
-              DBPASS=*) DBPASS="${line#DBPASS=}" ;;
-              DBPORT=*) DBPORT="${line#DBPORT=}" ;;
-            esac
-          done
-          test -n "$DBNAME" && test -n "$DBUSER" && test -n "$DBPASS" && test -n "$DBPORT"
-          test "$DBPORT" != "5432"
-
-          LOCAL_PORT=15433
-          echo "Tunnel local $LOCAL_PORT -> remote 127.0.0.1:$DBPORT"
-          "${ssh_base[@]}" -f -N -L "$LOCAL_PORT:127.0.0.1:$DBPORT" "$STAGING_SSH_USER@$STAGING_HOST"
-          sleep 2
-
-          ENC_PASS="$(DBPASS="$DBPASS" python3 -c 'import urllib.parse,os; print(urllib.parse.quote(os.environ["DBPASS"], safe=""))')"
+          test -n "\$DBPORT"
+          test "\$DBPORT" != "5432"
+          if command -v python3 >/dev/null 2>&1; then
+            ENC_PASS="\$(DBPASS="\$DBPASS" python3 -c 'import urllib.parse,os; print(urllib.parse.quote(os.environ["DBPASS"], safe=""))')"
+          else
+            ENC_PASS="\$(DBPASS="\$DBPASS" node -e 'process.stdout.write(encodeURIComponent(process.env.DBPASS))')"
+          fi
 
           export APP_ENV=staging
+          export CI=true
+          export GITHUB_ACTIONS=true
+          export RUNNER_TEMP="\$remote_dir/runner-temp"
+          mkdir -p "\$RUNNER_TEMP"
           export SKILLUP_V2_PROTECTED_TARGET=codistan-staging
           export SKILLUP_V2_PLATFORM_COMMIT=d9e40e8357d0a2579a9cf86d1232a0f12d75e91b
           export SKILLUP_V2_PRIVATE_COMMIT=8ad6079e379ebad6bf0cf1fe7950117ee0e04b03
-          export SKILLUP_V2_EXPECTED_DATABASE="$DBNAME"
-          export SKILLUP_V2_EXPECTED_DB_USER="$DBUSER"
-          export SKILLUP_V2_STAGING_DATABASE_URL="postgresql://${DBUSER}:${ENC_PASS}@127.0.0.1:${LOCAL_PORT}/${DBNAME}"
+          export SKILLUP_V2_EXPECTED_DATABASE="\$DBNAME"
+          export SKILLUP_V2_EXPECTED_DB_USER="\$DBUSER"
+          export SKILLUP_V2_STAGING_DATABASE_URL="postgresql://\${DBUSER}:\${ENC_PASS}@127.0.0.1:\${DBPORT}/\${DBNAME}"
           export SKILLUP_V2_CONFIRM=APPLY_SIGNED_CODISTAN_STAGING_ONLY
           export PM_MULTI_ROLE_WAIVER=CODISTAN_STAGING_ONLY_20261221
 
-          echo "=== running protected apply (no secrets logged) ==="
-          node "$RUNNER_TEMP/tmp-codistan-v2-protected-apply.mjs" \
-            "$(pwd)/private-bank" \
-            "$(pwd)/platform"
+          run_apply() {
+            node "\$remote_dir/tmp-codistan-v2-protected-apply.mjs" "\$remote_dir/private-bank" "\$remote_dir/platform"
+          }
+
+          host_node_major=0
+          if command -v node >/dev/null 2>&1; then
+            host_node_major="\$(node -p "process.versions.node.split('.')[0]")"
+          fi
+          if command -v git >/dev/null 2>&1 && [ "\$host_node_major" -ge 24 ]; then
+            echo "host_runtime=node:\$(node -v)"
+            run_apply
+          else
+            echo "host_runtime=docker-node"
+            docker run --rm --network host \
+              -v "\$remote_dir:\$remote_dir" \
+              -e APP_ENV -e CI -e GITHUB_ACTIONS -e RUNNER_TEMP \
+              -e GIT_CONFIG_COUNT -e GIT_CONFIG_KEY_0 -e GIT_CONFIG_VALUE_0 -e GIT_CONFIG_KEY_1 -e GIT_CONFIG_VALUE_1 \
+              -e SKILLUP_V2_PROTECTED_TARGET -e SKILLUP_V2_PLATFORM_COMMIT -e SKILLUP_V2_PRIVATE_COMMIT \
+              -e SKILLUP_V2_EXPECTED_DATABASE -e SKILLUP_V2_EXPECTED_DB_USER -e SKILLUP_V2_STAGING_DATABASE_URL \
+              -e SKILLUP_V2_CONFIRM -e PM_MULTI_ROLE_WAIVER \
+              -w "\$remote_dir" \
+              node:24-bookworm \
+              bash -lc 'set -euo pipefail; apt-get update -qq && apt-get install -y -qq git >/dev/null; node "\$0/tmp-codistan-v2-protected-apply.mjs" "\$0/private-bank" "\$0/platform"' "\$remote_dir"
+          fi
+
+          echo "=== post-apply bank counts ==="
+          PG="\$(docker ps --format '{{.Names}}' | grep -E 'skillup-postgres' | head -n1)"
+          docker exec -e PGPASSWORD="\$DBPASS" "\$PG" psql -U "\$DBUSER" -d "\$DBNAME" -v ON_ERROR_STOP=1 -c "
+            select
+              (select count(*)::int from learning_modules) as learning_modules,
+              (select count(*)::int from v2x_banks) as v2x_banks,
+              (select count(*)::int from v2x_slots) as v2x_slots,
+              (select count(*)::int from v2x_variants) as v2x_variants,
+              (select count(*)::int from v2x_releases) as v2x_releases,
+              (select count(*)::int from v2x_grants) as v2x_grants;"
+          rm -rf "\$remote_dir"
+          REMOTE
 
           echo "=== post-apply identity smoke ==="
           curl -fsS https://skillupshop.codistan.org/api/health | head -c 400; echo

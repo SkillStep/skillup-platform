@@ -65,6 +65,12 @@ const client = new Client({
   application_name: "skillup_protected_pm_waiver",
   connectionTimeoutMillis: 8000,
   query_timeout: 600000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
+});
+client.on("error", (error) => {
+  console.error("Protected Codistan apply failed: pg client error", error && error.message ? error.message : error);
+  process.exitCode = 1;
 });
 const expected = { database, username };
 const roles = ["publisher", "operator", "subject", "accessibility", "grading"];
