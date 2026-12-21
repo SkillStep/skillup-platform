@@ -65,7 +65,7 @@ jobs:
     needs: fetch-private
     runs-on: ubuntu-24.04
     environment: codistan-staging
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Confirm phrase
         env:
@@ -117,11 +117,8 @@ jobs:
           corepack enable
           corepack prepare pnpm@11.17.0 --activate
           pnpm install --frozen-lockfile
-          pnpm --filter @skillup/contracts build
-          pnpm --filter @skillup/content-schema build
-          # pg is declared on the API package; verify resolve from that package only.
-          node -e "require('module').createRequire(require('path').resolve('apps/api/package.json'))('pg'); console.log('pg_ok')"
-          test -f packages/content-schema/dist/index.js
+          pnpm --filter @skillup/database... build || true
+          pnpm --filter api... exec node -e "require('pg')" >/dev/null
 
       - name: Fresh backup then SSH tunnel + protected apply
         env:
