@@ -8,13 +8,12 @@ import os
 import subprocess
 import sys
 import uuid
-from http.cookiejar import CookieJar
 from typing import Any
 from urllib.error import HTTPError
-from urllib.request import HTTPCookieProcessor, Request, build_opener
+from urllib.request import Request, urlopen
 
 ORIGIN = "https://skillupshop.codistan.org"
-API = "https://skillupshop.codistan.org/api"
+API = "http://127.0.0.1:4020"
 PG_CONTAINER = os.environ["PG_CONTAINER"]
 PGUSER = os.environ["PGUSER"]
 PGDATABASE = os.environ["PGDATABASE"]
@@ -23,8 +22,18 @@ PGPASSWORD = os.environ["PGPASSWORD"]
 
 class Api:
     def __init__(self) -> None:
-        self.jar = CookieJar()
-        self.opener = build_opener(HTTPCookieProcessor(self.jar))
+        self.cookie = ""
+
+    def _store_cookies(self, headers: Any) -> None:
+        raw = headers.get_all("Set-Cookie") if hasattr(headers, "get_all") else None
+        if not raw:
+            single = headers.get("Set-Cookie")
+            raw = [single] if single else []
+        parts = []
+        for item in raw:
+            parts.append(item.split(";", 1)[0])
+        if parts:
+            self.cookie = "; ".join(parts)
 
     def request(
         self,
@@ -37,14 +46,18 @@ class Api:
         headers = {"accept": "application/json"}
         if origin:
             headers["origin"] = ORIGIN
+        if self.cookie:
+            headers["cookie"] = self.cookie
         if body is not None:
             headers["content-type"] = "application/json"
         req = Request(API + path, data=data, headers=headers, method=method)
         try:
-            with self.opener.open(req, timeout=20) as res:
+            with urlopen(req, timeout=20) as res:
+                self._store_cookies(res.headers)
                 raw = res.read().decode("utf-8")
                 return res.status, json.loads(raw) if raw else None
         except HTTPError as err:
+            self._store_cookies(err.headers)
             raw = err.read().decode("utf-8")
             try:
                 parsed = json.loads(raw) if raw else None
