@@ -101,6 +101,8 @@ try {
     );
   }
 
+  // Expansion modules can publish additional levels on the original launch skills.
+  // Those levels use the V2 assessment-bank contract, not the three-challenge launch contract.
   const incomplete = await client.pool.query<{
     level_id: string;
     title: string;
@@ -119,6 +121,10 @@ try {
        join learning_modules lm on lm.id = le.module_id
        join learning_paths lp on lp.id = lm.learning_path_id
        join skills s on s.id = lp.skill_id
+       join content_source_references launch_csr
+         on launch_csr.level_version_id = lv.id
+        and launch_csr.kind = 'internal_editorial'
+        and launch_csr.title like 'SkillUp reviewed % launch curriculum'
        left join challenge_versions cv
          on cv.level_version_id = lv.id and cv.state = 'published'
        left join learning_objectives lo on lo.level_version_id = lv.id
