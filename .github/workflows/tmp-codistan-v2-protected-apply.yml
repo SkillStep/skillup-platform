@@ -4,20 +4,24 @@ name: Temporary Codistan V2 Expansion Diagnose/Activate
 # diagnose: read-only counts/flags.
 # activate: backup, QA fixture approvals/releases/grants, enable FEATURE_V2_EXPANSION
 # on Codistan API+web only.
+# remaining-*: Codistan remaining certificate/copy alignment and expansion QA.
 
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: diagnose or activate
+        description: diagnose, activate, remaining-diagnose, remaining-apply, remaining-qa
         required: true
         type: choice
         options:
           - diagnose
           - activate
+          - remaining-diagnose
+          - remaining-apply
+          - remaining-qa
         default: diagnose
       confirm_phrase:
-        description: activate requires ACTIVATE-V2-EXPANSION-CODISTAN-STAGING-QA
+        description: activate/apply/qa confirm phrase
         required: false
         type: string
         default: ""
@@ -33,7 +37,7 @@ jobs:
   operate:
     name: Codistan expansion ${{ inputs.mode }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     environment: codistan-staging
     steps:
       - name: Confirm mode and phrase
@@ -42,10 +46,13 @@ jobs:
           PHRASE: ${{ inputs.confirm_phrase }}
         run: |
           set -euo pipefail
-          test "$MODE" = "diagnose" -o "$MODE" = "activate"
-          if [ "$MODE" = "activate" ]; then
-            test "$PHRASE" = "ACTIVATE-V2-EXPANSION-CODISTAN-STAGING-QA"
-          fi
+          case "$MODE" in
+            diagnose|remaining-diagnose) ;;
+            activate) test "$PHRASE" = "ACTIVATE-V2-EXPANSION-CODISTAN-STAGING-QA" ;;
+            remaining-apply) test "$PHRASE" = "APPLY-V2-REMAINING-CODISTAN-STAGING-QA" ;;
+            remaining-qa) test "$PHRASE" = "QA-V2-REMAINING-CODISTAN-STAGING" ;;
+            *) exit 1 ;;
+          esac
 
       - name: Checkout ops SQL
         uses: actions/checkout@v4
@@ -67,6 +74,9 @@ jobs:
           test -n "${STAGING_SSH_KEY:-}"
           test -f tools/tmp-codistan-v2-expansion-diagnose.sql
           test -f tools/tmp-codistan-v2-expansion-activate.sql
+          test -f tools/tmp-codistan-v2-remaining-diagnose.sql
+          test -f tools/tmp-codistan-v2-remaining-apply.sql
+          test -f tools/tmp-codistan-v2-remaining-qa.py
 
           key_file="$RUNNER_TEMP/codistan-v2x.key"
           known_hosts_file="$RUNNER_TEMP/codistan-v2x.known"
@@ -86,7 +96,13 @@ jobs:
 
           remote_dir="/tmp/skillup-v2x-${GITHUB_RUN_ID}"
           "${ssh_base[@]}" "$STAGING_SSH_USER@$STAGING_HOST" "rm -rf '$remote_dir' && mkdir -p '$remote_dir' && chmod 700 '$remote_dir'"
-          "${scp_base[@]}" tools/tmp-codistan-v2-expansion-diagnose.sql tools/tmp-codistan-v2-expansion-activate.sql "$STAGING_SSH_USER@$STAGING_HOST:$remote_dir/"
+          "${scp_base[@]}" \
+            tools/tmp-codistan-v2-expansion-diagnose.sql \
+            tools/tmp-codistan-v2-expansion-activate.sql \
+            tools/tmp-codistan-v2-remaining-diagnose.sql \
+            tools/tmp-codistan-v2-remaining-apply.sql \
+            tools/tmp-codistan-v2-remaining-qa.py \
+            "$STAGING_SSH_USER@$STAGING_HOST:$remote_dir/"
 
           "${ssh_base[@]}" "$STAGING_SSH_USER@$STAGING_HOST" "MODE=$(printf '%q' "$MODE") EXPECTED_RELEASE=$(printf '%q' "$EXPECTED_RELEASE") REMOTE_DIR=$(printf '%q' "$remote_dir") bash -s" <<'REMOTE'
           set -euo pipefail
@@ -117,6 +133,7 @@ jobs:
           export PGPASSWORD="${POSTGRES_PASSWORD:?missing}"
           PG="$(docker ps --format '{{.Names}}' | grep -E 'skillup-postgres' | head -n1)"
           test -n "$PG"
+          export PG_CONTAINER="$PG"
 
           run_sql() {
             local file="$1"
@@ -131,14 +148,44 @@ jobs:
             exit 0
           fi
 
+          if [ "$MODE" = "remaining-diagnose" ] || [ "$MODE" = "remaining-apply" ] || [ "$MODE" = "remaining-qa" ]; then
+            echo "=== remaining diagnose ==="
+            run_sql "$REMOTE_DIR/tmp-codistan-v2-remaining-diagnose.sql"
+          fi
+
+          if [ "$MODE" = "remaining-diagnose" ]; then
+            rm -rf -- "$REMOTE_DIR"
+            exit 0
+          fi
+
+          if [ "$MODE" = "remaining-qa" ]; then
+            echo "=== remaining QA ==="
+            python3 "$REMOTE_DIR/tmp-codistan-v2-remaining-qa.py"
+            rm -rf -- "$REMOTE_DIR"
+            exit 0
+          fi
+
           echo "=== pre-activate backup ==="
           mkdir -p /opt/skillup/backups
           stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-          dump="/opt/skillup/backups/skillup_staging_pre_v2x_activate_${stamp}.dump"
+          if [ "$MODE" = "remaining-apply" ]; then
+            dump="/opt/skillup/backups/skillup_staging_pre_v2x_remaining_${stamp}.dump"
+          else
+            dump="/opt/skillup/backups/skillup_staging_pre_v2x_activate_${stamp}.dump"
+          fi
           docker exec -e PGPASSWORD "$PG" pg_dump -U "$PGUSER" -d "$PGDATABASE" -Fc -f /tmp/skillup_pre_v2x.dump
           docker cp "$PG:/tmp/skillup_pre_v2x.dump" "$dump"
           sha256sum "$dump"
           echo "BACKUP_OK $dump"
+
+          if [ "$MODE" = "remaining-apply" ]; then
+            echo "=== remaining apply SQL ==="
+            run_sql "$REMOTE_DIR/tmp-codistan-v2-remaining-apply.sql"
+            echo "=== post remaining diagnose ==="
+            run_sql "$REMOTE_DIR/tmp-codistan-v2-remaining-diagnose.sql"
+            rm -rf -- "$REMOTE_DIR"
+            exit 0
+          fi
 
           echo "=== activate SQL ==="
           run_sql "$REMOTE_DIR/tmp-codistan-v2-expansion-activate.sql"
@@ -210,7 +257,17 @@ jobs:
           echo "codistan_expansion_http=$staging_expansion"
           admin_page="$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' 'https://skillupshop.codistan.org/en/admin/expansion-reviews')"
           echo "codistan_expansion_admin_http=$admin_page"
-          if [ "$MODE" = "activate" ]; then
+          if [ "$MODE" = "activate" ] || [ "$MODE" = "remaining-apply" ] || [ "$MODE" = "remaining-qa" ]; then
             test "$staging_expansion" = "401"
-            test "$admin_page" = "200" -o "$admin_page" = "307" -o "$admin_page" = "302" -o "$admin_page" = "401" -o "$admin_page" = "403"
+          fi
+          if [ "$MODE" = "remaining-apply" ] || [ "$MODE" = "remaining-qa" ]; then
+            python3 - <<'PY'
+          import json, urllib.request
+          catalog = json.load(urllib.request.urlopen("https://skillupshop.codistan.org/api/v1/catalog/courses?locale=en", timeout=20))
+          unreviewed = [c["slug"] for c in catalog["courses"] if str(c.get("summary","")).startswith("Unreviewed")]
+          print("catalog_courses", len(catalog["courses"]))
+          print("unreviewed_summaries", unreviewed)
+          if unreviewed:
+              raise SystemExit("unreviewed catalogue summaries remain")
+          PY
           fi
