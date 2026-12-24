@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
+import { requireAdminPageRole } from "../../../../lib/admin-page-session-request";
 import { V2ReviewerDashboard } from "../../../../lib/v2-assessment/v2-review-dashboard";
-import { AdminHeader } from "../admin-shell";
 import styles from "../admin.module.css";
+import { AdminHeader } from "../admin-shell";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,8 @@ export default async function ExpansionReviewsPage({
   ) {
     notFound();
   }
+
+  await requireAdminPageRole("content_reviewer", "/en/admin/expansion-reviews");
 
   return (
     <>
