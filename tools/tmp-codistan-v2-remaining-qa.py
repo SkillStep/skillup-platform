@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 ORIGIN = "https://skillupshop.codistan.org"
-API = "http://127.0.0.1:4020"
+API = "https://skillupshop.codistan.org/api"
 PG_CONTAINER = os.environ["PG_CONTAINER"]
 PGUSER = os.environ["PGUSER"]
 PGDATABASE = os.environ["PGDATABASE"]
