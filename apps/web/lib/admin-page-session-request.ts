@@ -1,3 +1,4 @@
+import type { Route } from "next";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 
@@ -23,7 +24,7 @@ export async function requireAdminPageRole(
   const session = await readAdminPageSession(await currentRequestCookieHeader());
   const decision = decideAdminPageAccess(session, requiredRole);
   if (decision === "unauthenticated") {
-    redirect(withReturnTo("/en/admin/sign-in", returnTo));
+    redirect(withReturnTo("/en/admin/sign-in", returnTo) as Route);
   }
   if (decision !== "allow") notFound();
 }
