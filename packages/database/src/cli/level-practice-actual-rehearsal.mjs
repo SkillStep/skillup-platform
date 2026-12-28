@@ -127,6 +127,8 @@ async function createFixtureUser(name) {
  const user=sid("user",name),token=sha("disposable-session:"+name+":"+digest);
  await q("insert into users(id,status) values($1,'active')",[user]);
  await q("insert into learner_profiles(user_id,display_name,onboarding_status) values($1,$2,'completed')",[user,"QA "+name]);
+ const email="qa-"+name+"@example.invalid";
+ await q("insert into user_email_identities(user_id,email_normalized,email_display,verified_at) values($1,$2,$2,now())",[user,email]);
  const hash=createHmac("sha256",process.env.SESSION_SECRET).update("session:"+token).digest("hex");
  await q("insert into auth_sessions(user_id,token_digest,expires_at,idle_expires_at) values($1,$2,now()+interval '8 hours',now()+interval '8 hours')",[user,hash]);
  return {user,token};

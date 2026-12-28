@@ -44,7 +44,7 @@ export async function request(path,{token=map.users.api.token,body,expected=200,
  if(token)headers.cookie="skillup_session="+token;
  if(body!==undefined)headers["content-type"]="application/json";
  const r=await fetch(fixtureURL+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),redirect:"manual"});
- assert.equal(r.status,expected,"Unexpected HTTP response at "+path.split("/").slice(0,5).join("/"));
+ assert.equal(r.status,expected,"Unexpected HTTP response "+r.status+" expected "+expected+" at "+path.split("/").slice(0,5).join("/"));
  const data=await r.json();
  return data;
 }
