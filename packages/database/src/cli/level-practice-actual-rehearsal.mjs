@@ -150,7 +150,7 @@ try {
  stage="actual bank draft import and rollback";await q("savepoint actual_import");await importDrafts(plan);await publishFixture(plan);
  await q("rollback to savepoint actual_import");assert.deepEqual(await snapshot(),parents);
  stage="actual bank disposable replay";await importDrafts(plan);await publishFixture(plan);
- const users={api:await createFixtureUser("api"),desktop:await createFixtureUser("desktop"),mobile:await createFixtureUser("mobile"),tablet:await createFixtureUser("tablet"),other:await createFixtureUser("other")};
+ const users={api:await createFixtureUser("api"),desktop:await createFixtureUser("desktop"),mobile:await createFixtureUser("mobile"),tablet:await createFixtureUser("tablet"),other:await createFixtureUser("other"),stress:await createFixtureUser("stress"),recovery:await createFixtureUser("recovery")};
  // Test-only requirements for the 10 synthetic skill cohorts. They must never be copied to live DB.
  for(const [skill,s] of skillIds){
   const ls=fixtureLevels.filter(l=>l.sourceSkill===skill).map(l=>plan.plans.find(p=>p.levelId===l.levelId));

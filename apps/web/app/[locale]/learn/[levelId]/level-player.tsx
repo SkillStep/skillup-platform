@@ -249,7 +249,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
       focusAfterFeedback.current = false;
       (session?.state === "completed" ? completionHeadingRef : questionHeadingRef).current?.focus();
     }
-  }, [feedback, session?.state]);
+  }, [feedback, session]);
 
   useEffect(() => {
     if (session?.state === "completed" && feedback === null) {
@@ -316,6 +316,30 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
       });
       if (response.status === 401) {
         window.location.replace(`/${locale}/sign-in`);
+        return;
+      }
+      if (response.status === 409) {
+        // Another device may have advanced the same server-authoritative session.
+        // Never resubmit a stale challenge or consume another attempt trying to catch up.
+        const refreshed = await fetch(`/api/v1/gameplay/sessions/${session.id}`, {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (refreshed.status === 401) {
+          window.location.replace(`/${locale}/sign-in`);
+          return;
+        }
+        if (refreshed.ok) {
+          const current = (await refreshed.json()) as GameplaySession;
+          setPendingSubmission(null);
+          focusAfterFeedback.current = true;
+          setSession(current);
+          setFeedback(null);
+          setSystemMessage("Your saved progress has been refreshed. Continue with the current challenge.");
+          return;
+        }
+        setPendingSubmission(null);
+        setSystemMessage("Your progress may have changed on another device. Reload this level to continue safely.");
         return;
       }
       if (!response.ok) {

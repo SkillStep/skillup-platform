@@ -21,7 +21,7 @@ export const sourceLevels=new Map(manifest.skillBanks.flatMap(x=>{
 export const map=JSON.parse(readFileSync(process.env.QA_FIXTURE_MAP));
 assert.equal(map.digest,digest);assert.equal(map.levels.length,258);
 export const id=()=>randomUUID();
-const blocked=new Set(["privateEvaluation","private_evaluation","acceptedAnswers","correctOptionKeys","correctOptionKey","correctPairs","correctOrder","negativeExamples"]);
+const blocked=new Set(["privateEvaluation","private_evaluation","acceptedAnswers","correctOptionKeys","correctOptionKey","correctPairs","correctOrder","alternativeOrders","negativeExamples"]);
 export function assertNoKeys(x){
  if(x&&typeof x==="object")for(const [key,val] of Object.entries(x)){
   assert.ok(!blocked.has(key),"Private scoring key exposed");

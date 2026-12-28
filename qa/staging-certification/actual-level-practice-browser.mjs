@@ -3,25 +3,30 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
-import { map, sourceLevels, responseFor, assertNoKeys, webURL, digest } from "./actual-level-practice-helpers.mjs";
+import { map, sourceLevels, responseFor, assertNoKeys, webURL, digest, request } from "./actual-level-practice-helpers.mjs";
 const viewport={desktop:{width:1440,height:900},mobile:{width:360,height:800},tablet:{width:768,height:1024}};
 const browser=await chromium.launch({headless:true});
 const onePerSkill=[...new Map(map.levels.map(l=>[l.sourceSkill,l])).values()];
 assert.equal(onePerSkill.length,10);
-const cases=[{level:onePerSkill[0],mode:"desktop",audit:true},{level:onePerSkill[0],mode:"mobile",audit:true},{level:onePerSkill[0],mode:"tablet",audit:true},...onePerSkill.slice(1).map((level,i)=>({level,mode:["desktop","mobile","tablet"][i%3],audit:false}))];
+const sampleCases=[{level:onePerSkill[0],mode:"desktop",audit:true},{level:onePerSkill[0],mode:"mobile",audit:true},{level:onePerSkill[0],mode:"tablet",audit:true},...onePerSkill.slice(1).map((level,i)=>({level,mode:["desktop","mobile","tablet"][i%3],audit:false}))];
+const full=process.env.QA_FULL_BROWSER==="1";
+const selectedViewport=process.env.QA_BROWSER_VIEWPORT;
+const shard=Number(process.env.QA_BROWSER_SHARD??0),shards=Number(process.env.QA_BROWSER_SHARDS??3);
+if(full){assert.ok(Object.hasOwn(viewport,selectedViewport));assert.equal(shards,3);assert.ok(Number.isInteger(shard)&&shard>=0&&shard<shards);}
+const cases=full?map.levels.map((level,index)=>({level,index,mode:selectedViewport,audit:true})).filter(c=>c.index%shards===shard):sampleCases;
 let caseNo=0,questions=0,correct=0,wrong=0,feedbackFocus=0,resumes=0,keyboardControls=0,axeChecks=0,layoutChecks=0,complete=0;
 const byViewport={desktop:[],mobile:[],tablet:[]},formats=new Set(),visitedSkills=new Set(),auditTypes=new Set();
 let stage="initial";
 async function noOverflow(page){assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Horizontal overflow");layoutChecks++;}
 async function checkAxe(page,kind,mode){
- const key=mode+":"+kind;if(auditTypes.has(key))return;
- await page.addScriptTag({path:process.env.QA_AXE_SCRIPT});
+ const key=(full?caseNo+":":"")+mode+":"+kind;if(auditTypes.has(key))return;
+ if(!await page.evaluate(()=>!!window.axe))await page.addScriptTag({path:process.env.QA_AXE_SCRIPT});
  const v=await page.evaluate(async()=>({violations:(await window.axe.run("main",{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}})).violations.map(x=>({id:x.id,impact:x.impact,count:x.nodes.length}))}));
  if(v.violations.length){console.error("Accessibility rule violations",mode,kind,JSON.stringify(v.violations));throw Error("Accessibility rule violations");}
  auditTypes.add(key);axeChecks++;
 }
 async function activate(locator){await locator.focus();await locator.press("Enter");keyboardControls++;}
-async function answer(page,current,response){
+async function fillAnswer(page,current,response){
  switch(current.type){
   case "multiple_choice":case "scenario":case "true_false":{
    const value=response.selectedOptionKeys?.[0]??response.selectedOptionKey;
@@ -69,10 +74,77 @@ async function answer(page,current,response){
   }
   default:throw Error("Unknown control");
  }
- const button=page.getByRole("button",{name:"Check answer",exact:true});assert.equal(await button.isEnabled(),true);
+}
+async function answer(page,current,response){
+ await fillAnswer(page,current,response);
+ const button=page.getByRole("button",{name:"Check answer",exact:true});await button.waitFor({state:"visible"});assert.equal(await button.isEnabled(),true);
  const responsePromise=page.waitForResponse(r=>r.url().includes("/submissions")&&r.request().method()==="POST");
  await activate(button);
  const res=await responsePromise;assert.equal(res.status(),200);return res.json();
+}
+async function crossDeviceRecovery(){
+ const user=map.users.recovery,level=map.levels[0],src=sourceLevels.get(level.sourceLevelId),url=webURL+"/en/learn/"+level.levelId;
+ const make=async mode=>{
+  const context=await browser.newContext({viewport:viewport[mode],reducedMotion:"reduce",isMobile:mode==="mobile",hasTouch:mode==="mobile"});
+  await context.route("**/*",r=>new URL(r.request().url()).origin===webURL?r.continue():r.abort());
+  await context.addCookies([{name:"skillup_session",value:user.token,url:webURL,httpOnly:true,sameSite:"Lax"}]);
+  const page=await context.newPage();
+  const started=page.waitForResponse(r=>r.url().includes("/gameplay/levels/"+level.levelId+"/sessions")&&r.request().method()==="POST");
+  await page.goto(url);const sr=await started;assert.equal(sr.status(),201);
+  const session=await sr.json();await page.locator("#challenge-title").waitFor({state:"visible"});
+  return {context,page,session};
+ };
+ const desktop=await make("desktop"),path="/v1/gameplay/sessions/"+desktop.session.id;
+ const sessionCookie=user.token;
+ async function transportFailure(device,current,q,afterCommit){
+  const page=device.page;let sent=null,intercepted=0;
+  const matcher="**/gameplay/sessions/*/submissions";
+  const routeHandler=async route=>{
+   intercepted++;sent=route.request().postDataJSON();
+   if(afterCommit){const committed=await route.fetch();assert.equal(committed.status(),200);}
+   await route.abort("failed");
+  };
+  await page.route(matcher,routeHandler,{times:1});
+  await fillAnswer(page,current,responseFor(q,true));await activate(page.getByRole("button",{name:"Check answer",exact:true}));
+  const retry=page.getByRole("button",{name:"Retry same answer",exact:true});await retry.waitFor({state:"visible"});
+  assert.equal(intercepted,1);assert.ok(sent?.idempotencyKey);
+  const observed=await request(path,{token:sessionCookie});
+  assert.equal(observed.awardedPoints,device.session.awardedPoints+(afterCommit?10:0));
+  let repeated;
+  const listener=r=>{if(r.url().includes("/submissions")&&r.method()==="POST")repeated=r.postDataJSON();};
+  page.on("request",listener);
+  const received=page.waitForResponse(r=>r.url().includes("/submissions")&&r.request().method()==="POST");
+  await activate(retry);const res=await received;assert.equal(res.status(),200);const result=await res.json();
+  page.off("request",listener);assert.deepEqual(repeated,sent);
+  assert.equal(result.result.attemptNumber,1);assert.equal(result.result.status,"correct");
+  assert.equal(result.session.awardedPoints,device.session.awardedPoints+10);
+  const feedback=page.locator('div[role="status"][tabindex="-1"]');await feedback.waitFor({state:"visible"});
+  await activate(feedback.getByRole("button"));await page.locator("#challenge-title").waitFor({state:"visible"});
+  device.session=result.session;return result;
+ }
+ try{
+  stage="network lost response after DB commit";
+  await transportFailure(desktop,desktop.session.currentChallenge,src.challenges[0],true);
+  stage="second independent device restore";
+  const phone=await make("mobile");
+  assert.equal(phone.session.id,desktop.session.id);assert.deepEqual(phone.session.currentChallenge,desktop.session.currentChallenge);assert.equal(phone.session.awardedPoints,10);
+  try{
+   stage="network drop before API send";
+   await transportFailure(phone,phone.session.currentChallenge,src.challenges[1],false);
+   stage="stale desktop submission and automatic progress recovery";
+   await fillAnswer(desktop.page,desktop.session.currentChallenge,responseFor(src.challenges[1],true));
+   const stale=desktop.page.waitForResponse(r=>r.url().includes("/submissions")&&r.request().method()==="POST");
+   await activate(desktop.page.getByRole("button",{name:"Check answer",exact:true}));assert.equal((await stale).status(),409);
+   await desktop.page.getByText("Your saved progress has been refreshed. Continue with the current challenge.",{exact:true}).waitFor({state:"visible"});
+   await desktop.page.waitForFunction(()=>document.activeElement===document.getElementById("challenge-title"));
+   assert.equal(await desktop.page.locator("#challenge-title").textContent(),src.challenges[2].prompt);
+   const actual=await request(path,{token:sessionCookie});assert.equal(actual.awardedPoints,20);assert.equal(actual.currentChallenge.id,src.challenges[2].id);assert.equal(actual.attemptsUsed,0);
+   stage="second device continued";
+   const third=await answer(desktop.page,actual.currentChallenge,responseFor(src.challenges[2],true));assert.equal(third.result.attemptNumber,1);assert.equal(third.session.awardedPoints,30);
+   console.log(JSON.stringify({status:"PASS",networkRecovery:{lostAfterCommit:1,dropBeforeSend:1,identicalIdempotencyKeys:2,independentDeviceRestore:1,staleConflictRefresh:1,advancedWithoutDuplicate:1,verifiedScore:30}}));
+   return {lostAfterCommit:1,dropBeforeSend:1,identicalIdempotencyKeys:2,independentDeviceRestore:1,staleConflictRefresh:1,advancedWithoutDuplicate:1,verifiedScore:30};
+  }finally{await phone.context.close();}
+ }finally{await desktop.context.close();}
 }
 try{
  // Guest negative test uses real frontend auth redirect, no account or OTP service.
@@ -98,19 +170,19 @@ try{
    let current=session.currentChallenge;assert.equal(current.id,q.id);assertNoKeys(current);
    await page.locator("#challenge-title").waitFor({state:"visible"});assert.equal(await page.locator("#challenge-title").textContent(),q.prompt);
    await noOverflow(page);
-   if(audit)await checkAxe(page,q.type,mode);
+   if(audit)await checkAxe(page,full?"question-"+(i+1)+"-"+q.type:q.type,mode);
    const checkFeedback=async expected=>{
     const feedback=page.locator('div[role="status"][tabindex="-1"]');await feedback.waitFor({state:"visible"});
-    assert.ok(await feedback.getByText(expected,{exact:true}).isVisible());assert.equal(await feedback.evaluate(e=>document.activeElement===e),true);feedbackFocus++;
+    assert.ok(await feedback.getByText(expected,{exact:true}).isVisible());await page.waitForFunction(()=>document.activeElement===document.querySelector('div[role="status"][tabindex="-1"]'));feedbackFocus++;
     assert.ok((await feedback.textContent()).length>30);await noOverflow(page);
-    if(audit)await checkAxe(page,"feedback",mode);
+    if(audit)await checkAxe(page,full?"feedback-"+expected:"feedback",mode);
     return feedback.getByRole("button");
    };
-   if(audit){
+   if(audit&&(!full||i===test.index%10)){
     const incorrect=await answer(page,current,responseFor(q,false));
     assert.equal(incorrect.result.status,"incorrect");assert.equal(incorrect.result.retryAllowed,true);assert.equal(incorrect.result.awardedPoints,0);wrong++;
     const retry=await checkFeedback("Not quite — try again");assert.equal(await retry.textContent(),"Try again");await activate(retry);
-    await page.locator("#challenge-title").waitFor({state:"visible"});assert.equal(await page.locator("#challenge-title").evaluate(e=>document.activeElement===e),true);
+    await page.locator("#challenge-title").waitFor({state:"visible"});await page.waitForFunction(()=>document.activeElement===document.getElementById("challenge-title"));
     session=incorrect.session;current=session.currentChallenge;
    }
    const done=await answer(page,current,responseFor(q,true));
@@ -118,7 +190,7 @@ try{
    byViewport[mode].push(q.type);session=done.session;
    const next=await checkFeedback("Correct");await activate(next);
    if(i<9){
-    await page.locator("#challenge-title").waitFor({state:"visible"});assert.equal(await page.locator("#challenge-title").evaluate(e=>document.activeElement===e),true);
+    await page.locator("#challenge-title").waitFor({state:"visible"});await page.waitForFunction(()=>document.activeElement===document.getElementById("challenge-title"));
     if(i===3){
      const restore=page.waitForResponse(r=>r.url().includes("/gameplay/sessions/"+session.id)&&r.request().method()==="GET");
      await page.reload();const rv=await restore;assert.equal(rv.status(),200);const restored=await rv.json();
@@ -127,14 +199,16 @@ try{
    }
   }
   assert.equal(session.state,"completed");assert.equal(session.awardedPoints,100);
-  const finish=page.getByRole("heading",{name:"You finished this practice level."});await finish.waitFor({state:"visible"});assert.equal(await finish.evaluate(e=>document.activeElement===e),true);
+  const finish=page.getByRole("heading",{name:"You finished this practice level."});await finish.waitFor({state:"visible"});await page.waitForFunction(()=>document.activeElement?.textContent==="You finished this practice level.");
   assert.ok(await page.getByText("100 out of 100 points",{exact:true}).isVisible());await noOverflow(page);
   if(audit)await checkAxe(page,"completion",mode);
-  complete++;visitedSkills.add(level.sourceSkill);await context.close();
+  complete++;visitedSkills.add(level.sourceSkill);await context.close();if(full&&complete%10===0)console.log(JSON.stringify({viewport:selectedViewport,shard,completed:complete,expected:cases.length}));
  }
- assert.equal(complete,12);assert.equal(questions,120);assert.equal(formats.size,7);assert.equal(visitedSkills.size,10);
- for(const types of Object.values(byViewport))assert.equal(new Set(types).size,7);
- const report={status:"PASS",digest,actualQuestionInteractions:questions,correct,wrong,completedLevels:complete,skills:visitedSkills.size,formatCoverage:formats.size,viewports:Object.fromEntries(Object.entries(byViewport).map(([v,t])=>[v,new Set(t).size])),feedbackFocus,keyboardControls,resumes,axeChecks,layoutChecks,guestRedirect:true,limitations:["Automated Chromium keyboard and WCAG rule checks, not manual assistive technology certification.","Sampled all ten skills, three viewports; complete 258-level coverage is HTTP, not 258 browser journeys."]};
+ assert.equal(complete,cases.length);assert.equal(questions,10*cases.length);assert.equal(formats.size,7);assert.equal(visitedSkills.size,10);
+ if(full){assert.equal(cases.length,86);assert.equal(wrong,cases.length);assert.equal(axeChecks,13*cases.length);assert.equal(resumes,cases.length);assert.equal(new Set(byViewport[selectedViewport]).size,7);}
+ else for(const types of Object.values(byViewport))assert.equal(new Set(types).size,7);
+ const recovery=full?null:await crossDeviceRecovery();
+ const report={status:"PASS",digest,recovery,mode:full?"complete-shard":"sample",shard:full?shard:null,viewport:full?selectedViewport:null,assignedLevelIndexes:full?cases.map(c=>c.index):undefined,actualQuestionInteractions:questions,correct,wrong,completedLevels:complete,skills:visitedSkills.size,formatCoverage:formats.size,viewports:Object.fromEntries(Object.entries(byViewport).map(([v,t])=>[v,new Set(t).size])),feedbackFocus,keyboardControls,resumes,axeChecks,layoutChecks,guestRedirect:true,limitations:["Automated Chromium keyboard and WCAG rule checks, not manual assistive technology certification.",full?"All assigned levels completed and audited at this viewport; aggregate all nine shards for 258×3 coverage.":"Sampled all ten skills, three viewports."]};
  writeFileSync(process.env.QA_BROWSER_REPORT,JSON.stringify(report));console.log(JSON.stringify(report));
-}catch(error){console.error("Browser rehearsal failed",stage,error?.name??"unknown",error?.message?.startsWith("Accessibility")?error.message:"control or assertion failure");process.exitCode=1;}
+}catch(error){console.error("Browser rehearsal failed",stage,error?.name??"unknown",error?.message?.startsWith("Accessibility")?error.message:"control or assertion failure",error?.stack?.match(/actual-level-practice-browser\.mjs:\d+:\d+/g)?.slice(0,2));process.exitCode=1;}
 finally{await browser.close();}
