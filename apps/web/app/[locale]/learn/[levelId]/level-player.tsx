@@ -153,6 +153,9 @@ function feedbackTitle(result: ChallengeResult): string {
 export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
   const storageKey = `skillup:level-session:${levelId}`;
   const feedbackRef = useRef<HTMLDivElement>(null);
+  const questionHeadingRef = useRef<HTMLHeadingElement>(null);
+  const completionHeadingRef = useRef<HTMLHeadingElement>(null);
+  const focusAfterFeedback = useRef(false);
   const [session, setSession] = useState<GameplaySession | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -242,7 +245,11 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
 
   useEffect(() => {
     if (feedback) feedbackRef.current?.focus();
-  }, [feedback]);
+    else if (focusAfterFeedback.current) {
+      focusAfterFeedback.current = false;
+      (session?.state === "completed" ? completionHeadingRef : questionHeadingRef).current?.focus();
+    }
+  }, [feedback, session?.state]);
 
   useEffect(() => {
     if (session?.state === "completed" && feedback === null) {
@@ -370,6 +377,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
   }
 
   function continueAfterFeedback() {
+    focusAfterFeedback.current = true;
     setFeedback(null);
     setSystemMessage(null);
   }
@@ -418,7 +426,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
       <section className={styles["player"]}>
         <div className={styles["completion"]}>
           <p>Level complete</p>
-          <h1>You finished this practice level.</h1>
+          <h1 ref={completionHeadingRef} tabIndex={-1}>You finished this practice level.</h1>
           <div className={styles["score"]}>
             {session.awardedPoints} out of {session.maxPoints} points
           </div>
@@ -459,10 +467,14 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
   }
 
   return (
-    <section className={styles["player"]} aria-labelledby="challenge-title">
+    <section
+      className={styles["player"]}
+      aria-labelledby={feedback ? undefined : "challenge-title"}
+      aria-label={feedback ? "Challenge feedback" : undefined}
+    >
       <div className={styles["statusBar"]}>
         <span className={styles["statusLabel"]}>
-          Challenge {session.currentChallengeOrdinal + 1}
+          Challenge {Math.max(1, session.currentChallengeOrdinal + (feedback && !feedback.retryAllowed ? 0 : 1))}
         </span>
         <span
           className={styles["progressTrack"]}
@@ -475,7 +487,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
           <span className={styles["progressValue"]} style={{ width: `${scoreProgress}%` }} />
         </span>
         <span className={styles["points"]}>
-          {session.awardedPoints} out of {session.maxPoints} points points
+          {session.awardedPoints} out of {session.maxPoints} points
         </span>
       </div>
 
@@ -497,7 +509,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
                 {session.maxAttempts}
               </span>
             </div>
-            <h1 className={styles["prompt"]} id="challenge-title">
+            <h1 className={styles["prompt"]} id="challenge-title" ref={questionHeadingRef} tabIndex={-1}>
               {challenge.prompt}
             </h1>
             {challenge.instruction ? (
