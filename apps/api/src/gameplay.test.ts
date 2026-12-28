@@ -309,7 +309,9 @@ describe("published version-pinned teaching material", () => {
   function fixture(published: boolean, hint: unknown, mixedPractice = false, start = false) {
     const query = vi.fn(async (sql: string, args?: unknown[]) => {
       if (sql.includes("select lv.level_id, lv.id as level_version_id")) {
-        return { rows: [{ level_id: levelId, level_version_id: "99999999-9999-4999-8999-999999999999" }] };
+        return {
+          rows: [{ level_id: levelId, level_version_id: "99999999-9999-4999-8999-999999999999" }],
+        };
       }
       if (sql.includes("from level_play_sessions")) {
         if (start) {
@@ -389,11 +391,13 @@ describe("published version-pinned teaching material", () => {
           rows: [
             { option_key: "a", label: "A checked example", accessible_label: null },
             { option_key: "b", label: "An unsupported claim", accessible_label: null },
-            ...(mixedPractice ? ["c", "d", "e"].map((option_key) => ({
-              option_key,
-              label: `Synthetic option ${option_key}`,
-              accessible_label: null,
-            })) : []),
+            ...(mixedPractice
+              ? ["c", "d", "e"].map((option_key) => ({
+                  option_key,
+                  label: `Synthetic option ${option_key}`,
+                  accessible_label: null,
+                }))
+              : []),
           ],
         };
       }
@@ -433,7 +437,13 @@ describe("published version-pinned teaching material", () => {
     const b = await service.getSession(learner.id, gameplaySessionId);
     expect(a.currentChallenge).toEqual(b.currentChallenge);
     if (a.currentChallenge?.type !== "multiple_choice") throw new Error("missing fixture");
-    expect(a.currentChallenge.options.map((option) => option.key).sort()).toEqual(["a", "b", "c", "d", "e"]);
+    expect(a.currentChallenge.options.map((option) => option.key).sort()).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+    ]);
     expect(JSON.stringify(a)).not.toContain("correctOptionKeys");
     expect(JSON.stringify(a)).not.toContain("not-returned");
     expect(JSON.stringify(a)).not.toContain("level_practice_v1");

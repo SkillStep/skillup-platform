@@ -71,13 +71,18 @@ describe("versioned instant level practice (synthetic fixtures only)", () => {
   it("scores true/false and rejects a nonexistent option", () => {
     const fields = {
       type: "true_false",
-      options: [{ key: "true", label: "True" }, { key: "false", label: "False" }],
+      options: [
+        { key: "true", label: "True" },
+        { key: "false", label: "False" },
+      ],
     };
     const answers = { correctOptionKey: "false" };
-    expect(evaluate(fields, answers, { type: "true_false", selectedOptionKey: "false" }).status)
-      .toBe("correct");
-    expect(evaluate(fields, answers, { type: "true_false", selectedOptionKey: "true" }).status)
-      .toBe("incorrect");
+    expect(
+      evaluate(fields, answers, { type: "true_false", selectedOptionKey: "false" }).status,
+    ).toBe("correct");
+    expect(
+      evaluate(fields, answers, { type: "true_false", selectedOptionKey: "true" }).status,
+    ).toBe("incorrect");
     expect(() =>
       evaluate(fields, answers, { type: "true_false", selectedOptionKey: "missing" }),
     ).toThrow(GameplayRuleError);
@@ -100,31 +105,58 @@ describe("versioned instant level practice (synthetic fixtures only)", () => {
   it("matches complete distinct pairs, independently of presentation order", () => {
     const fields = {
       type: "matching",
-      left: [{ key: "l1", label: "Left one" }, { key: "l2", label: "Left two" }],
-      right: [{ key: "r1", label: "Right one" }, { key: "r2", label: "Right two" }],
+      left: [
+        { key: "l1", label: "Left one" },
+        { key: "l2", label: "Left two" },
+      ],
+      right: [
+        { key: "r1", label: "Right one" },
+        { key: "r2", label: "Right two" },
+      ],
     };
-    const pairs = [{ leftKey: "l1", rightKey: "r2" }, { leftKey: "l2", rightKey: "r1" }];
+    const pairs = [
+      { leftKey: "l1", rightKey: "r2" },
+      { leftKey: "l2", rightKey: "r1" },
+    ];
     const answers = { correctPairs: pairs };
     expect(
       evaluate(fields, answers, { type: "matching", matches: [...pairs].reverse() }).status,
     ).toBe("correct");
-    expect(evaluate(fields, answers, {
-      type: "matching",
-      matches: [{ leftKey: "l1", rightKey: "r1" }, { leftKey: "l2", rightKey: "r2" }],
-    }).status).toBe("incorrect");
-    expect(() => evaluate(fields, answers, {
-      type: "matching",
-      matches: [{ leftKey: "l1", rightKey: "r1" }, { leftKey: "l2", rightKey: "r1" }],
-    })).toThrow(GameplayRuleError);
+    expect(
+      evaluate(fields, answers, {
+        type: "matching",
+        matches: [
+          { leftKey: "l1", rightKey: "r1" },
+          { leftKey: "l2", rightKey: "r2" },
+        ],
+      }).status,
+    ).toBe("incorrect");
+    expect(() =>
+      evaluate(fields, answers, {
+        type: "matching",
+        matches: [
+          { leftKey: "l1", rightKey: "r1" },
+          { leftKey: "l2", rightKey: "r1" },
+        ],
+      }),
+    ).toThrow(GameplayRuleError);
   });
 
   it("scores numeric tolerance without accepting arbitrary text", () => {
     const fields = { type: "fill_blank", placeholder: "Enter a number", maxLength: 100 };
     const answers = { numeric: { value: 12.5, tolerance: 0.05 } };
-    expect(evaluate(fields, answers, { type: "fill_blank", value: "12.54" }).status).toBe("correct");
-    expect(evaluate(fields, answers, { type: "fill_blank", value: "12.56" }).status).toBe("incorrect");
-    expect(evaluate(fields, answers, { type: "fill_blank", value: "12.5 and more" }).status).toBe("incorrect");
-    expect(() => evaluate(fields, answers, { type: "fill_blank", value: " " })).toThrow(GameplayRuleError);
+    expect(evaluate(fields, answers, { type: "fill_blank", value: "12.54" }).status).toBe(
+      "correct",
+    );
+    expect(evaluate(fields, answers, { type: "fill_blank", value: "12.56" }).status).toBe(
+      "incorrect",
+    );
+    expect(evaluate(fields, answers, { type: "fill_blank", value: "12.5 and more" }).status).toBe(
+      "incorrect",
+    );
+    expect(() => evaluate(fields, answers, { type: "fill_blank", value: " " })).toThrow(
+      GameplayRuleError,
+    );
   });
 
   it("grades bounded written variants instantly, not keyword stuffing or an AI prompt", () => {
@@ -142,7 +174,11 @@ describe("versioned instant level practice (synthetic fixtures only)", () => {
       expect(evaluate(fields, answers, { type: "short_response", value }).status).toBe("incorrect");
     }
     expect(() =>
-      evaluate(fields, { acceptedAnswers: [] }, { type: "short_response", value: "fixture response" }),
+      evaluate(
+        fields,
+        { acceptedAnswers: [] },
+        { type: "short_response", value: "fixture response" },
+      ),
     ).toThrow("temporarily unavailable");
     expect(() => evaluate(fields, answers, { type: "short_response", value: " " })).toThrow(
       GameplayRuleError,
@@ -150,7 +186,12 @@ describe("versioned instant level practice (synthetic fixtures only)", () => {
   });
 
   it("shuffles choices reproducibly within a session and changes across sessions", () => {
-    const challenge = PublicChallengeSchema.parse({ ...base, type: "multiple_choice", options, selectionLimit: 1 });
+    const challenge = PublicChallengeSchema.parse({
+      ...base,
+      type: "multiple_choice",
+      options,
+      selectionLimit: 1,
+    });
     const seen = new Set<string>();
     for (let i = 0; i < 30; i += 1) {
       const session = `fixture-session-${i}`;
@@ -159,10 +200,16 @@ describe("versioned instant level practice (synthetic fixtures only)", () => {
       if (shuffled.type !== "multiple_choice") throw new Error("unexpected type");
       expect(shuffled.options.map((o) => o.key).sort()).toEqual(options.map((o) => o.key));
       seen.add(shuffled.options.map((o) => o.key).join(","));
-      expect(evaluate({ ...shuffled }, { correctOptionKeys: ["c"] }, {
-        type: "multiple_choice",
-        selectedOptionKeys: ["c"],
-      }).status).toBe("correct");
+      expect(
+        evaluate(
+          { ...shuffled },
+          { correctOptionKeys: ["c"] },
+          {
+            type: "multiple_choice",
+            selectedOptionKeys: ["c"],
+          },
+        ).status,
+      ).toBe("correct");
     }
     expect(seen.size).toBeGreaterThan(8);
   });
