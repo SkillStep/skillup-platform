@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 
-// XP is deliberately capped to the oldest published assessment's point budget.
+// XP is deliberately capped to the lowest historical published assessment point budget.
 // The raw session score remains untouched. Historical awards are not rewritten,
 // including pre-existing over-awards or administrative negative corrections.
 export function improvementXp(
@@ -36,15 +36,16 @@ export async function awardStableLevelXp(
     budget: number;
     previously_credited: number;
   }>(
-    `with original as (
-         select v.id from level_versions v
+    `with version_budgets as (
+         select v.id, sum(cv.points)::int as amount
+           from level_versions v join challenge_versions cv on cv.level_version_id = v.id
           where v.level_id = $2 and v.published_at is not null
             and v.state in ('published','superseded','archived')
-          order by v.published_at, v.version, v.id limit 1
+            and cv.published_at is not null and cv.state in ('published','superseded','archived')
+          group by v.id
+         having sum(cv.points) > 0
        ), budget as (
-         select coalesce(sum(cv.points),0)::int as amount
-           from challenge_versions cv join original o on o.id = cv.level_version_id
-          where cv.published_at is not null and cv.state in ('published','superseded','archived')
+         select coalesce(min(amount),0)::int as amount from version_budgets
        ), credited as (
          select coalesce(sum(pl.points_delta),0)::int as amount
            from points_ledger pl join level_play_sessions historical on historical.id = pl.source_id
@@ -73,7 +74,7 @@ export async function awardStableLevelXp(
      returning id`,
     [
       input.userId, `level-completion:${input.sessionId}`, input.sessionId, pointsDelta,
-      `Awarded ${pointsDelta} verified XP toward the stable level's original point budget; prior version credits deducted.`,
+      `Awarded ${pointsDelta} verified XP toward the stable level's historical point budget; prior version credits deducted.`,
       input.completedAt,
     ],
   );
