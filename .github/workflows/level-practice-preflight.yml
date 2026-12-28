@@ -1,0 +1,47 @@
+name: Level Practice - Isolated Preflight
+on:
+  push:
+    branches: [qa/v2-level-practice-preflight-20261228]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql://lp_fixture:fixture_only@127.0.0.1:5432/lp_fixture
+      POSTGRES_DB: lp_fixture
+      POSTGRES_USER: lp_fixture
+      POSTGRES_PASSWORD: fixture_only
+      FEATURE_AI_GENERATION_ENABLED: "false"
+      AI_PROVIDER: disabled
+      AI_FALLBACK_PROVIDER: disabled
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - run: |
+          corepack enable
+          corepack prepare pnpm@11.17.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm shared:build
+      - name: Disposable fixture migration and rollback-only rehearsal
+        run: |
+          set -euo pipefail
+          trap 'docker compose -f infra/compose.yaml down -v' EXIT
+          docker compose -f infra/compose.yaml up -d postgres
+          pnpm db:wait
+          pnpm db:migrate
+          pnpm db:seed
+          pnpm --filter @skillup/database exec node src/cli/level-practice-rehearsal.mjs
+      - name: Regression and static accessibility/security checks
+        run: |
+          pnpm --filter @skillup/gameplay-engine test
+          pnpm --filter @skillup/api exec vitest run src/gameplay.test.ts src/progress.test.ts src/certificates.test.ts
+          pnpm --filter @skillup/web exec vitest run level-player-source.test.ts
+          pnpm --filter @skillup/api typecheck
+          pnpm --filter @skillup/web typecheck

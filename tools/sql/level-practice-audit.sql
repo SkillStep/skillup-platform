@@ -47,19 +47,38 @@ with published as (
   select p.level_version_id, count(cv.id)::int as challenge_count,
     coalesce(sum(cv.points), 0)::int as max_points,
     count(distinct cv.type)::int as format_count
-  from published p left join challenge_versions cv
-    on cv.level_version_id = p.level_version_id and cv.locale = p.locale and cv.state = 'published'
+  from published p left join lateral (
+    select distinct on (cv.challenge_id) cv.id, cv.points, cv.type
+    from challenge_versions cv join challenges c on c.id = cv.challenge_id
+    join challenge_evaluations e on e.challenge_version_id = cv.id
+    where c.level_id = p.level_id and cv.level_version_id = p.level_version_id
+      and cv.locale = p.locale and cv.state = 'published'
+    order by cv.challenge_id, cv.version desc
+  ) cv on true
   group by p.level_version_id
 )
 select p.*, cc.challenge_count, cc.max_points, cc.format_count,
+  (select count(*)::int - count(distinct cv.challenge_id)::int from challenge_versions cv
+    join challenges c on c.id=cv.challenge_id where c.level_id=p.level_id
+    and cv.level_version_id=p.level_version_id and cv.locale=p.locale and cv.state='published') as duplicate_published_versions,
+  (select max(v.version)::int from level_versions v where v.level_id = p.level_id and v.locale = p.locale) as max_version,
+  coalesce((select max(c.sort_order)::int from challenges c where c.level_id = p.level_id), -1) as max_challenge_sort_order,
+  (select count(*)::int from skill_completion_requirement_sets r
+    where r.status = 'active' and p.level_version_id = any(r.level_version_ids)) as active_requirement_count,
+  (select count(*)::int from learner_level_progress pr where pr.level_id = p.level_id) as progress_count,
   coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'code', o.code, 'statement', o.statement)
     order by o.code, o.id)
     from learning_objectives o where o.level_version_id = p.level_version_id and o.assessable
   ), '[]'::jsonb) as objectives,
   coalesce((select jsonb_object_agg(x.type, x.item_count) from (
-    select cv.type, count(*)::int as item_count from challenge_versions cv
-    where cv.level_version_id = p.level_version_id and cv.locale = p.locale and cv.state = 'published'
-    group by cv.type
+    select latest.type, count(*)::int as item_count from (
+      select distinct on (cv.challenge_id) cv.type, cv.challenge_id
+      from challenge_versions cv join challenges c on c.id = cv.challenge_id
+      join challenge_evaluations e on e.challenge_version_id = cv.id
+      where c.level_id = p.level_id and cv.level_version_id = p.level_version_id
+        and cv.locale = p.locale and cv.state = 'published'
+      order by cv.challenge_id, cv.version desc
+    ) latest group by latest.type
   ) x), '{}'::jsonb) as formats,
   10 as practice_target
 from published p join challenge_counts cc using (level_version_id)
