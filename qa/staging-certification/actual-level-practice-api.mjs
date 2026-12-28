@@ -10,6 +10,10 @@ try{
  assert.equal(courses.reduce((n,c)=>n+c.levelCount,0),258);assertNoKeys(cat);
  for(const c of courses)assert.equal(new Set(c.challengeTypes).size,7);
  const first=map.levels[0];await request("/v1/gameplay/levels/"+first.levelId+"/sessions",{token:null,body:{locale:"en"},expected:401});
+ stage="free entitlement limit";
+ for(const l of map.levels.slice(0,3))await request("/v1/gameplay/levels/"+l.levelId+"/sessions",{token:map.users.other.token,body:{locale:"en"},expected:201});
+ await request("/v1/gameplay/levels/"+map.levels[3].levelId+"/sessions",{token:map.users.other.token,body:{locale:"en"},expected:402});
+ stage="initial certificate eligibility";
  for(const skill of new Set(map.levels.map(l=>l.skill))){
   const e=await request("/v1/me/certificate-eligibility/"+skill);
   assert.equal(e.eligibility.status,"incomplete");
@@ -51,6 +55,6 @@ try{
  }
  const summary=await request("/v1/progress/summary");assertNoKeys(summary);
  assert.equal(correct,2580);assert.equal(incorrect,2580);assert.equal(levelCount,258);assert.equal(certs,10);
- const report={status:"PASS",digest,actualLevels:levelCount,correct,incorrect,resumed,replays,invalid,formats,skillCertificates:certs,authenticatedIsolation:258,realCatalogue:{skills:10,courses:60,levels:258},publicKeyLeakChecks:"PASS",progressSummary:"PASS",productionTouched:false};
+ const report={status:"PASS",digest,actualLevels:levelCount,correct,incorrect,resumed,replays,invalid,formats,skillCertificates:certs,authenticatedIsolation:258,freeQuotaBoundary:"PASS",fixturePremiumEntitlements:"PASS",realCatalogue:{skills:10,courses:60,levels:258},publicKeyLeakChecks:"PASS",progressSummary:"PASS",productionTouched:false};
  writeFileSync(process.env.QA_API_REPORT,JSON.stringify(report));console.log(JSON.stringify(report));
 }catch(error){console.error("Actual-bank HTTP rehearsal failed",stage,error?.name,error?.message?.startsWith("Unexpected HTTP response")?error.message:"assertion or runtime failure");process.exitCode=1;}

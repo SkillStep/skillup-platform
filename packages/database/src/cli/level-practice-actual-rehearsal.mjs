@@ -129,6 +129,14 @@ async function createFixtureUser(name) {
  await q("insert into learner_profiles(user_id,display_name,onboarding_status) values($1,$2,'completed')",[user,"QA "+name]);
  const email="qa-"+name+"@example.invalid";
  await q("insert into user_email_identities(user_id,email_normalized,email_display,verified_at) values($1,$2,$2,now())",[user,email]);
+ // Preserve the real free-mission trigger. Premium is granted only in this guarded temporary DB.
+ if(name!=="other"){
+  const plan=await one("select v.id from commercial_plan_versions v join commercial_plans p on p.id=v.plan_id where p.code='premium-monthly' and v.status='active'");
+  assert.ok(plan?.id);
+  const entitlement=await one("insert into entitlements(user_id,plan_version_id,status,starts_at,ends_at) values($1,$2,'active',now()-interval '1 minute',now()+interval '1 day') returning id",[user,plan.id]);
+  await q("insert into entitlement_events(entitlement_id,action,actor_type,reason,next_status) values($1,'activate','system','Disposable local QA only','active')",[entitlement.id]);
+  assert.equal((await one("select skillup_has_active_premium($1,now()) as premium",[user])).premium,true);
+ }
  const hash=createHmac("sha256",process.env.SESSION_SECRET).update("session:"+token).digest("hex");
  await q("insert into auth_sessions(user_id,token_digest,expires_at,idle_expires_at) values($1,$2,now()+interval '8 hours',now()+interval '8 hours')",[user,hash]);
  return {user,token};
