@@ -160,6 +160,8 @@ try {
     group by lv.id having count(*)=10 and count(distinct cv.type)=7 and sum(cv.points)=100
     ) x`,[draftIds]);
   assert.equal(published.levels,258);
+  const { rehearseCohorts } = await import("../../../../apps/api/src/level-practice-cohort-rehearsal.mjs");
+  await rehearseCohorts(db,bindings[0],plan.plans[0],levels[0].skill);
   await query("rollback to savepoint fixture_publication");
   assert.deepEqual(await snapshot(),after);
   await query("rollback");

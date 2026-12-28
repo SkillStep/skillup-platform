@@ -18,6 +18,8 @@ import { z } from "zod";
 
 import type { AuthService, AuthenticatedLearner } from "./auth.js";
 import type { ApiConfig } from "./config.js";
+import { cohortLevelVersion } from "./certificate-cohort.js";
+import { recordLevelCompletion, recordLevelStarted } from "./progress.js";
 
 const LocaleSchema = z.enum(["en", "ur"]);
 const SessionStateSchema = z.enum(["active", "completed", "abandoned", "expired"]);
@@ -436,6 +438,12 @@ export function createGameplayService(
   return {
     startLevel: async (userId, levelId, input) =>
       transaction(options.pool, async (database) => {
+        await database.query("select id from users where id = $1 for update", [userId]);
+        const pinned = await cohortLevelVersion(database,userId,levelId);
+        if (pinned?.locale === input.locale && input.levelVersionId && input.levelVersionId !== pinned.id) {
+          throw new GameplayServiceError(409, "This level is pinned to your approved certificate cohort and locale.");
+        }
+        const requestedVersion = pinned?.locale === input.locale ? pinned.id : input.levelVersionId ?? null;
         const version = await database.query<{
           level_id: string;
           level_version_id: string;
@@ -448,14 +456,13 @@ export function createGameplayService(
               and ($3::uuid is null or lv.id = $3)
             order by lv.version desc
             limit 1`,
-          [levelId, input.locale, input.levelVersionId ?? null],
+          [levelId, input.locale, requestedVersion],
         );
         const selected = version.rows[0];
         if (!selected)
           throw new GameplayServiceError(404, "The published level version was not found.");
 
         const requestedAt = now();
-        await database.query("select id from users where id = $1 for update", [userId]);
         const activeSession = await database.query<SessionRow>(
           `select id, user_id, level_id, level_version_id, state,
                   current_challenge_ordinal, awarded_points, max_points, started_at, expires_at
@@ -468,7 +475,7 @@ export function createGameplayService(
             order by started_at desc
             limit 1
             for update`,
-          [userId, selected.level_id, input.locale, input.levelVersionId ?? null],
+          [userId, selected.level_id, input.locale, requestedVersion],
         );
         const existingSession = activeSession.rows[0];
         if (existingSession) {
@@ -532,6 +539,7 @@ export function createGameplayService(
           );
         }
 
+        await recordLevelStarted(database,{userId,levelId:session.level_id,sessionId:session.id,startedAt});
         return sessionView(database, session, startedAt);
       }),
 
@@ -545,6 +553,7 @@ export function createGameplayService(
       transaction(options.pool, async (database) => {
         const submission = ChallengeSubmissionSchema.parse(submissionInput);
         const evaluatedAt = now();
+        await database.query("select id from users where id = $1 for update", [userId]);
         let session = await loadSessionRow(database, userId, submission.sessionId, true);
 
         const existingResult = await database.query<AttemptRow>(
@@ -712,6 +721,11 @@ export function createGameplayService(
               evaluatedAt,
             ],
           );
+          await recordLevelCompletion(database,{
+            userId,sessionId:updatedSession.id,levelId:updatedSession.level_id,
+            levelVersionId:updatedSession.level_version_id,awardedPoints:updatedSession.awarded_points,
+            maxPoints:updatedSession.max_points,completedAt:evaluatedAt,
+          });
         }
 
         return GameplaySubmissionViewSchema.parse({

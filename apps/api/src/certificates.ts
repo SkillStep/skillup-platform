@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import type { AuthenticatedLearner, AuthService } from "./auth.js";
 import { renderSkillCertificatePdf } from "./certificate-pdf.js";
+import { completionPolicy, type CompletionRequirements as Requirements } from "./certificate-cohort.js";
 import type { ApiConfig } from "./config.js";
 import { requireAuthenticatedLearner, requireTrustedRequestOrigin } from "./request-auth.js";
 
@@ -19,21 +20,6 @@ export class CertificateError extends Error {
     this.name = "CertificateError";
   }
 }
-
-type Requirements = Readonly<{
-  id: string;
-  skill_id: string;
-  skill_version_id: string;
-  skill_slug: string;
-  requirement_version: number;
-  level_version_ids: string[];
-  challenge_version_ids: string[];
-  content_digest: string;
-  minimum_pass_percent: number;
-  required_capstone: boolean;
-  retries_allowed: boolean;
-  skill_title: string;
-}>;
 
 export type CertificateSummary = Readonly<{
   id: string;
@@ -69,26 +55,6 @@ const slug = z
 
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
-async function policy(
-  db: Pick<PoolClient, "query">,
-  skillSlug: string,
-): Promise<Requirements | null> {
-  const result = await db.query<Requirements>(
-    `select r.*, s.slug as skill_slug, sv.title as skill_title
-       from skill_completion_requirement_sets r
-       join skills s on s.id = r.skill_id and s.status = 'published'
-       join skill_versions sv on sv.id = r.skill_version_id
-         and sv.skill_id = r.skill_id and sv.status = 'published'
-         and sv.reviewed_at is not null and sv.published_at is not null
-      where s.slug = $1 and r.status = 'active' and r.approved_by is not null
-        and r.approved_at is not null and r.minimum_pass_percent is not null
-        and r.retries_allowed is not null
-      limit 1`,
-    [skillSlug],
-  );
-  return result.rows[0] ?? null;
 }
 
 async function verifiedEvidence(
@@ -296,7 +262,7 @@ export function createCertificateService(
     eligibility: async (userId, skillSlug) => {
       uuid.parse(userId);
       slug.parse(skillSlug);
-      const r = await policy(options.pool, skillSlug);
+      const r = await completionPolicy(options.pool, userId, skillSlug);
       if (!r) {
         return {
           status: "unavailable",
@@ -411,7 +377,7 @@ export function createCertificateService(
           [learner.id],
         );
         if (!locked.rowCount) throw new CertificateError(403, "Learner account is not active.");
-        const r = await policy(db, skillSlug);
+        const r = await completionPolicy(db, learner.id, skillSlug);
         if (!r)
           throw new CertificateError(
             409,

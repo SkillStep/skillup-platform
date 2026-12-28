@@ -1,3 +1,4 @@
+import { awardStableLevelXp } from "./stable-level-xp.js";
 import { createHash } from "node:crypto";
 
 import type { DatabaseClient } from "@skillup/database";
@@ -361,7 +362,6 @@ export async function recordLevelCompletion(
     levelVersionId: string;
     awardedPoints: number;
     maxPoints: number;
-    previousBestAwardedPoints: number;
     completedAt: Date;
   }>,
 ): Promise<void> {
@@ -382,24 +382,7 @@ export async function recordLevelCompletion(
     [input.userId, input.levelId, input.sessionId, input.completedAt],
   );
 
-  const pointsDelta = Math.max(0, input.awardedPoints - input.previousBestAwardedPoints);
-  if (pointsDelta > 0) {
-    await database.query(
-      `insert into points_ledger
-        (user_id, event_key, source_type, source_id, points_delta, reason_code,
-         explanation, correction_of_id, occurred_at)
-       values ($1, $2, 'level_completion', $3, $4, 'verified_score_improvement', $5, null, $6)
-       on conflict (event_key) do nothing`,
-      [
-        input.userId,
-        `level-completion:${input.sessionId}`,
-        input.sessionId,
-        pointsDelta,
-        `Awarded ${pointsDelta} verified point${pointsDelta === 1 ? "" : "s"} for improving the saved best score on this published level version.`,
-        input.completedAt,
-      ],
-    );
-  }
+  await awardStableLevelXp(database, input);
 
   const existingStreak = await loadStreak(database, input.userId, true);
   const localDate = localDateFor(input.completedAt, settings.timezone);
