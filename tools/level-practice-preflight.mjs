@@ -41,7 +41,7 @@ export function planDrafts({levels, bindings, bankSetSha256}) {
     if (!b) { missing.push(level.levelId); continue; }
     check(b.skill_slug === level.skill && b.module_id === level.moduleId && b.level_title === level.levelTitle && b.locale === "en", "Protected ancestry/title/locale mismatch");
     check(idRx.test(b.level_version_id) && idRx.test(b.lesson_version_id), "Missing protected version IDs");
-    check(Number.isInteger(b.max_version) && b.max_version >= b.level_content_version && Number.isInteger(b.max_challenge_sort_order) && b.max_challenge_sort_order >= -1, "Missing version/order counters");
+    check(Number.isInteger(b.level_content_version) && b.level_content_version > 0 && Number.isInteger(b.max_version) && b.max_version >= b.level_content_version && Number.isInteger(b.max_challenge_sort_order) && b.max_challenge_sort_order >= -1, "Missing version/order counters");
     check(b.duplicate_published_versions === 0, "Duplicate playable published challenge versions");
     check(Number.isInteger(b.challenge_count) && b.challenge_count >= 1 && Number.isInteger(b.max_points) && b.max_points > 0, "Missing playable baseline");
     check(Array.isArray(b.objectives) && b.objectives.length > 0 && b.objectives.every(o=>idRx.test(o.id) && o.code && o.statement) && new Set(b.objectives.map(o=>o.id)).size === b.objectives.length, "Missing assessable objective IDs");

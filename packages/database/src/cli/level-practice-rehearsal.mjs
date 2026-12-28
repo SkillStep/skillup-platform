@@ -16,6 +16,9 @@ const snapshot = async () => (await one(`select
   (select md5(coalesce(string_agg(to_jsonb(v)::text,'' order by id),'')) from challenge_versions v where state='published') as challenges,
   (select md5(coalesce(string_agg(to_jsonb(v)::text,'' order by id),'')) from level_play_sessions v) as sessions,
   (select md5(coalesce(string_agg(to_jsonb(v)::text,'' order by id),'')) from challenge_attempts v) as attempts,
+  (select md5(coalesce(string_agg(to_jsonb(v)::text,'' order by id),'')) from level_session_challenges v) as session_challenges,
+  (select md5(coalesce(string_agg(to_jsonb(v)::text,'' order by id),'')) from points_ledger v) as points_ledger,
+  (select md5(coalesce(string_agg(to_jsonb(v)::text,'' order by id),'')) from learner_enrollments v) as enrollments,
   (select md5(coalesce(string_agg(to_jsonb(v)::text,'' order by id),'')) from learner_level_progress v) as progress,
   (select md5(coalesce(string_agg(to_jsonb(v)::text,'' order by id),'')) from skill_completion_requirement_sets v) as requirements,
   (select md5(coalesce(string_agg(to_jsonb(v)::text,'' order by id),'')) from skill_certificate_awards v) as awards,
@@ -95,6 +98,8 @@ try {
   const oldQ=stableId(first.level_id,"old-q");
   await query(`insert into level_session_challenges(session_id,ordinal,challenge_id,challenge_version_id,max_attempts,max_points)
     values($1,0,$2,$3,2,10)`,[sessionId,oldQ,stableId(oldQ,"old-version")]);
+  await query(`insert into challenge_attempts(session_id,user_id,challenge_id,challenge_version_id,attempt_number,idempotency_key,request_hash,response_payload,status,awarded_points,max_points,explanation,retry_allowed)
+    values($1,$2,$3,$4,1,$5,$6,$7,'correct',10,10,'Existing synthetic attempt feedback.',false)`,[sessionId,userId,oldQ,stableId(oldQ,"old-version"),stableId("fixture-attempt"),"b".repeat(64),JSON.stringify({type:"true_false",selectedOptionKey:"true"})]);
   await query(`insert into learner_level_progress(user_id,level_id,level_version_id,best_awarded_points,max_points,completion_count,first_completed_at,last_completed_at)
     values($1,$2,$3,10,10,1,now(),now())`,[userId,first.level_id,first.level_version_id]);
   await query("set constraints all immediate");
@@ -139,9 +144,27 @@ try {
   assert.deepEqual({...after,version_count:before.version_count,challenge_count:before.challenge_count},before);
   assert.equal(after.version_count-before.version_count,258);
   assert.equal(after.challenge_count-before.challenge_count,2580);
+  // Exercise real deferred publication guards for all seven formats on synthetic
+  // data only, then roll back this savepoint before the outer rollback.
+  await query("savepoint fixture_publication");
+  await query("update level_versions set state='in_review' where id=any($1::uuid[])",[draftIds]);
+  await query("update challenge_versions set state='in_review' where level_version_id=any($1::uuid[])",[draftIds]);
+  await query("update level_versions set state='approved',reviewed_at=now() where id=any($1::uuid[])",[draftIds]);
+  await query("update challenge_versions set state='approved',reviewed_at=now() where level_version_id=any($1::uuid[])",[draftIds]);
+  await query("update level_versions set state='published',published_at=now() where id=any($1::uuid[])",[draftIds]);
+  await query("update challenge_versions set state='published',published_at=now() where level_version_id=any($1::uuid[])",[draftIds]);
+  await query("set constraints all immediate");
+  const published=await one(`select count(*)::int as levels from (
+    select lv.id from level_versions lv join challenge_versions cv on cv.level_version_id=lv.id
+    where lv.id=any($1::uuid[]) and lv.state='published' and cv.state='published'
+    group by lv.id having count(*)=10 and count(distinct cv.type)=7 and sum(cv.points)=100
+    ) x`,[draftIds]);
+  assert.equal(published.levels,258);
+  await query("rollback to savepoint fixture_publication");
+  assert.deepEqual(await snapshot(),after);
   await query("rollback");
   assert.deepEqual(await snapshot(),original);
-  console.log(JSON.stringify({result:"PASS",syntheticLevels:258,syntheticQuestions:2580,formats:7,protectedEvaluations:2580,plannerNegativeCases:3,oldPublishedAndLearnerHistoryUnchanged:true,rollbackRestoredDatabase:true,publicationPerformed:false,actualBankImported:false}));
+  console.log(JSON.stringify({result:"PASS",syntheticLevels:258,syntheticQuestions:2580,formats:7,protectedEvaluations:2580,plannerNegativeCases:3,oldPublishedAndLearnerHistoryUnchanged:true,rollbackRestoredDatabase:true,syntheticPublicationConstraintsPass:true,actualPublicationPerformed:false,actualBankImported:false}));
 } finally {
   await query("rollback").catch(()=>{});
   db.release(); await pool.end();
