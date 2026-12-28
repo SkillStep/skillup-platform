@@ -52,7 +52,7 @@ async function seedParents() {
    skillIds.set(l.skill,s);
    await q("insert into skills(id,slug,status) values($1,$2,'published')",[s.id,s.slug]);
    await q("insert into skill_versions(id,skill_id,version,locale,title,summary,status,reviewed_at,published_at) values($1,$2,1,'en',$3,$4,'published',now(),now())",[s.version,s.id,l.skill.replaceAll("-"," "),summary]);
-   await q("insert into learning_paths(id,skill_id,slug,status) values($1,$2,'qa-actual-path','published')",[s.path,s.id]);
+   await q("insert into learning_paths(id,skill_id,slug,status) values($1,$2,$3,'published')",[s.path,s.id,s.slug+'-path']);
    await q("insert into learning_path_versions(id,learning_path_id,version,locale,title,summary,estimated_minutes,status,reviewed_at,published_at) values($1,$2,1,'en',$3,$4,120,'published',now(),now())",[s.pathv,s.path,l.skill.replaceAll("-"," "),summary]);
   }
   let m=moduleIds.get(l.moduleId);
