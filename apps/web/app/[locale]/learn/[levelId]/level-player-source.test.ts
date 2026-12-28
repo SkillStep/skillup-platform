@@ -19,6 +19,15 @@ describe("playable level source boundary", () => {
     expect(source).not.toContain("dangerouslySetInnerHTML");
   });
 
+  it("preserves an ambiguous submission for a same-key retry and labels five-way options", () => {
+    expect(source).toContain("response.status >= 500 ? payload : null");
+    expect(source).toContain("sendSubmission(pendingSubmission)");
+    expect(source).toContain("String.fromCharCode(65 + index)");
+    expect(source).toContain('aria-label="Answer order"');
+    expect(source).toContain('aria-label="Your response"');
+    expect(source).toContain('role="status"');
+  });
+
   it("does not reference protected evaluator fields", () => {
     expect(source).not.toContain("privateEvaluation");
     expect(source).not.toContain("correctOptionKeys");

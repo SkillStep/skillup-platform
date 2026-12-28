@@ -7,6 +7,8 @@ import {
   ChallengeSubmissionSchema,
   evaluateChallenge,
   guardSubmission,
+  LEVEL_PRACTICE_POLICY,
+  shuffleLevelPractice,
   type ChallengeEvaluationResult,
   type ChallengeSubmission,
 } from "@skillup/gameplay-engine";
@@ -271,6 +273,11 @@ async function loadChallenge(
       order by sort_order`,
     [challengeVersionId],
   );
+  const declaredPractice = row.public_payload["practicePolicy"] === LEVEL_PRACTICE_POLICY;
+  const evaluatedPractice = row.private_evaluation["policy"] === LEVEL_PRACTICE_POLICY;
+  if (declaredPractice !== evaluatedPractice) {
+    throw new GameplayServiceError(503, "This practice question is temporarily unavailable.");
+  }
   return { row, publicChallenge: buildPublicChallenge(row, options.rows) };
 }
 
@@ -388,7 +395,10 @@ async function sessionView(
     maxAttempts: sequence.max_attempts,
     startedAt: session.started_at.toISOString(),
     expiresAt: session.expires_at.toISOString(),
-    currentChallenge: challenge.publicChallenge,
+    currentChallenge:
+      challenge.row.public_payload["practicePolicy"] === LEVEL_PRACTICE_POLICY
+        ? shuffleLevelPractice(challenge.publicChallenge, session.id)
+        : challenge.publicChallenge,
     lessonMaterial,
     practiceHint,
   });
@@ -450,11 +460,15 @@ export function createGameplayService(
           `select id, user_id, level_id, level_version_id, state,
                   current_challenge_ordinal, awarded_points, max_points, started_at, expires_at
              from level_play_sessions
-            where user_id = $1 and level_version_id = $2 and state = 'active'
+            where user_id = $1 and level_id = $2 and state = 'active'
+              and exists (select 1 from level_versions lv
+                where lv.id = level_play_sessions.level_version_id and lv.locale = $3
+                  and lv.state = 'published')
+              and ($4::uuid is null or level_version_id = $4)
             order by started_at desc
             limit 1
             for update`,
-          [userId, selected.level_version_id],
+          [userId, selected.level_id, input.locale, input.levelVersionId ?? null],
         );
         const existingSession = activeSession.rows[0];
         if (existingSession) {

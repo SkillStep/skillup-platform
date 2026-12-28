@@ -253,7 +253,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
   const selectedRightKeys = useMemo(() => new Set(Object.values(matches)), [matches]);
 
   const canSubmit = useMemo(() => {
-    if (!challenge || busy || feedback !== null) return false;
+    if (!challenge || busy || feedback !== null || pendingSubmission !== null) return false;
     switch (challenge.type) {
       case "multiple_choice":
       case "scenario":
@@ -268,7 +268,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
       case "short_response":
         return textValue.trim().length > 0;
     }
-  }, [busy, challenge, feedback, matches, orderedKeys, selectedKeys, textValue]);
+  }, [busy, challenge, feedback, matches, orderedKeys, pendingSubmission, selectedKeys, textValue]);
 
   function buildResponse(current: PublicChallenge): ChallengeResponse {
     switch (current.type) {
@@ -312,7 +312,9 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
         return;
       }
       if (!response.ok) {
-        setPendingSubmission(null);
+        // A timeout or server-side evaluation failure may be ambiguous. Keep the
+        // original payload and idempotency key so retry cannot spend an extra attempt.
+        setPendingSubmission(response.status >= 500 ? payload : null);
         setSystemMessage(await readApiMessage(response));
         return;
       }
@@ -486,7 +488,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
         </details>
       ) : null}
       <div className={styles["card"]}>
-        {challenge ? (
+        {challenge && !feedback ? (
           <>
             <div className={styles["challengeMeta"]}>
               <span className={styles["typeBadge"]}>{challengeTypeLabel(challenge.type)}</span>
@@ -546,7 +548,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
               challenge.type === "scenario") && (
               <fieldset className={styles["fieldset"]}>
                 <legend className={styles["visuallyHidden"]}>Choose your answer</legend>
-                {challenge.options.map((option) => {
+                {challenge.options.map((option, index) => {
                   const limit = challenge.type === "multiple_choice" ? challenge.selectionLimit : 1;
                   const inputType = limit === 1 ? "radio" : "checkbox";
                   return (
@@ -559,6 +561,9 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
                         onChange={(event) => toggleOption(option.key, event.target.checked, limit)}
                       />
                       <span className={styles["optionText"]}>
+                        {challenge.type !== "true_false" && challenge.options.length === 5
+                          ? `${String.fromCharCode(65 + index)}. `
+                          : ""}
                         {option.accessibleLabel ?? option.label}
                       </span>
                     </label>

@@ -1,0 +1,46 @@
+name: Level Practice Candidate - Offline CI
+on:
+  push:
+    branches: [qa/v2-level-practice-pilot-20261228]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      APP_ENV: test
+      FEATURE_AI_GENERATION_ENABLED: "false"
+      AI_PROVIDER: disabled
+      AI_FALLBACK_PROVIDER: disabled
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Install pinned dependencies
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.17.0 --activate
+          pnpm install --frozen-lockfile
+      - name: Format candidate and emit any repair diff
+        run: |
+          pnpm exec biome format --write packages/gameplay-engine/src/level-practice.ts packages/gameplay-engine/src/level-practice.test.ts packages/gameplay-engine/src/index.ts apps/api/src/gameplay.ts apps/api/src/gameplay.test.ts 'apps/web/app/[locale]/learn/[levelId]/level-player.tsx' 'apps/web/app/[locale]/learn/[levelId]/level-player-source.test.ts'
+          git diff -- .
+      - name: Build shared packages and typecheck changed packages
+        run: |
+          pnpm shared:build
+          pnpm --filter @skillup/gameplay-engine typecheck
+          pnpm --filter @skillup/api typecheck
+          pnpm --filter @skillup/web typecheck
+      - name: Engine and API regression tests
+        run: |
+          pnpm --filter @skillup/gameplay-engine test
+          pnpm --filter @skillup/api exec vitest run src/gameplay.test.ts
+          pnpm --filter @skillup/web exec vitest run level-player-source.test.ts
+      - name: Candidate formatting and targeted lint
+        run: |
+          git diff --exit-code
+          pnpm exec biome lint packages/gameplay-engine/src/level-practice.ts packages/gameplay-engine/src/level-practice.test.ts packages/gameplay-engine/src/index.ts apps/api/src/gameplay.ts apps/api/src/gameplay.test.ts 'apps/web/app/[locale]/learn/[levelId]/level-player.tsx' 'apps/web/app/[locale]/learn/[levelId]/level-player-source.test.ts'

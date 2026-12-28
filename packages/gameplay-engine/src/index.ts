@@ -8,6 +8,13 @@ import {
   evaluateShortResponseRubric,
 } from "./short-response-rubric.js";
 
+import {
+  evaluateLevelPractice,
+  LevelPracticeError,
+  LEVEL_PRACTICE_POLICY,
+} from "./level-practice.js";
+export { LEVEL_PRACTICE_POLICY, shuffleLevelPractice } from "./level-practice.js";
+
 const OptionKeySchema = z.string().regex(/^[a-z0-9_]{1,40}$/);
 const IdempotencyKeySchema = z.string().uuid();
 
@@ -339,6 +346,32 @@ export function evaluateChallenge(
       "response_type_mismatch",
       "The response type does not match the challenge.",
     );
+  }
+
+  if (input.privateEvaluation["policy"] === LEVEL_PRACTICE_POLICY) {
+    try {
+      const score = evaluateLevelPractice(challenge, input.privateEvaluation, response);
+      const explanation = `Expected answer: ${score.expectedAnswer}. ${input.explanation}`;
+      if (explanation.length > 1000) throw new LevelPracticeError("configuration");
+      return ChallengeEvaluationResultSchema.parse({
+        challengeId: challenge.id,
+        challengeVersionId: challenge.versionId,
+        status: score.correct ? "correct" : "incorrect",
+        awardedPoints: score.correct ? challenge.points : 0,
+        maxPoints: challenge.points,
+        explanation,
+        retryAllowed: !score.correct && attemptNumber < maxAttempts,
+        attemptNumber,
+        evaluatedAt,
+      });
+    } catch (error) {
+      if (!(error instanceof LevelPracticeError)) throw error;
+      throw new GameplayRuleError(
+        error.kind === "response" ? 400 : 503,
+        error.kind === "response" ? "invalid_response" : "practice_unavailable",
+        error.message,
+      );
+    }
   }
 
   let status: "correct" | "incorrect" | "needs_review";
