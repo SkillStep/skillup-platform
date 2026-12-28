@@ -4,7 +4,6 @@ import { stableId } from "../../../tools/level-practice-preflight.mjs";
 import { completionPolicy, cohortLevelVersion } from "./certificate-cohort.ts";
 import { createCertificateService } from "./certificates.ts";
 import { createGameplayService } from "./gameplay.ts";
-import { awardStableLevelXp, improvementXp } from "./stable-level-xp.ts";
 
 export async function rehearseCohorts(db, first, draft, skillSlug) {
   assert.deepEqual((await db.query("select current_database() as db,current_user as role")).rows[0],{db:"lp_fixture",role:"lp_fixture"});
@@ -60,9 +59,10 @@ export async function rehearseCohorts(db, first, draft, skillSlug) {
   const oldAward=await certificate.issue(learner(oldUser),skillSlug);
   assert.equal((await certificate.eligibility(oldUser,skillSlug)).status,"earned");
   assert.equal((await certificate.issue(learner(oldUser),skillSlug)).id,oldAward.id);
-  await query("select id from users where id=$1 for update",[oldUser]);
-  assert.equal(await awardStableLevelXp(db,{userId:oldUser,levelId:first.level_id,sessionId:oldSession,completedAt:now}),10);
-  assert.equal(await awardStableLevelXp(db,{userId:oldUser,levelId:first.level_id,sessionId:oldSession,completedAt:now}),0);
+  const legacyBalance=()=>one("select coalesce(sum(points_delta),0)::int as total,count(*)::int as events from points_ledger where user_id=$1 and source_type='level_completion'",[oldUser]);
+  assert.deepEqual(await legacyBalance(),{total:10,events:1});
+  await query("update level_play_sessions set last_activity_at=now() where id=$1",[oldSession]);
+  assert.deepEqual(await legacyBalance(),{total:10,events:1});
   const gameplay=createGameplayService({pool,now:()=>now});
   await assert.rejects(gameplay.startLevel(newUser,first.level_id,{locale:"en",levelVersionId:first.level_version_id}),e=>e.statusCode===409);
   const oldResume=await gameplay.startLevel(oldUser,first.level_id,{locale:"en"});
@@ -96,10 +96,17 @@ export async function rehearseCohorts(db, first, draft, skillSlug) {
   const later=stableId("cohort-later-session");
   await query(`insert into level_play_sessions(id,user_id,level_id,level_version_id,state,current_challenge_ordinal,awarded_points,max_points,completed_at,expires_at)
    values($1,$2,$3,$4,'completed',10,100,100,now(),now()+interval '1 hour')`,[later,oldUser,first.level_id,draft.draftVersionId]);
-  assert.equal(await awardStableLevelXp(db,{userId:oldUser,levelId:first.level_id,sessionId:later,completedAt:now}),0);
-  assert.equal(improvementXp(80,100,30,18),6);
-  assert.equal(improvementXp(100,100,30,40),0);
-  assert.equal(improvementXp(99,100,30,29),0);
+  assert.deepEqual(await legacyBalance(),{total:10,events:1});
+  // Old-version partial achievement, then higher normalized result on expanded version.
+  const improvementUser=stableId("cohort-improvement-user");
+  await query("insert into users(id,status) values($1,'active')",[improvementUser]);
+  const complete=async(id,version,score,max)=>query(`insert into level_play_sessions(id,user_id,level_id,level_version_id,state,current_challenge_ordinal,awarded_points,max_points,completed_at,expires_at)
+    values($1,$2,$3,$4,'completed',1,$5,$6,now(),now()+interval '1 hour')`,[id,improvementUser,first.level_id,version,score,max]);
+  await complete(stableId("improve-old"),first.level_version_id,4,10);
+  await complete(stableId("improve-new"),draft.draftVersionId,80,100);
+  assert.deepEqual(await one("select sum(points_delta)::int as total,count(*)::int as events from points_ledger where user_id=$1 and source_type='level_completion'",[improvementUser]),{total:8,events:2});
+  await complete(stableId("improve-worse"),draft.draftVersionId,70,100);
+  assert.deepEqual(await one("select sum(points_delta)::int as total,count(*)::int as events from points_ledger where user_id=$1 and source_type='level_completion'",[improvementUser]),{total:8,events:2});
   await query("update skill_certificate_awards set revoked_at=now(),revoked_by=$2,revocation_reason='Synthetic revocation test only' where id=$1",[oldAward.id,newUser]);
   await assert.rejects(certificate.issue(learner(oldUser),skillSlug),e=>e.statusCode===409);
   console.log(JSON.stringify({cohortCompatibility:"PASS",legacyAwardPreserved:true,retiredEligibility:true,newPolicyEligibility:true,postCutoverLegacySessionRejected:true,sevenFormatsRealGameplay:10,rawScore:100,stableXp:10,replayNoDuplicate:true,crossVersionNoDuplicate:true,revokedNoReissue:true}));

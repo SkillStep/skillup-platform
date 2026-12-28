@@ -19,7 +19,6 @@ import { z } from "zod";
 import type { AuthService, AuthenticatedLearner } from "./auth.js";
 import type { ApiConfig } from "./config.js";
 import { cohortLevelVersion } from "./certificate-cohort.js";
-import { recordLevelCompletion, recordLevelStarted } from "./progress.js";
 
 const LocaleSchema = z.enum(["en", "ur"]);
 const SessionStateSchema = z.enum(["active", "completed", "abandoned", "expired"]);
@@ -539,7 +538,6 @@ export function createGameplayService(
           );
         }
 
-        await recordLevelStarted(database,{userId,levelId:session.level_id,sessionId:session.id,startedAt});
         return sessionView(database, session, startedAt);
       }),
 
@@ -721,11 +719,7 @@ export function createGameplayService(
               evaluatedAt,
             ],
           );
-          await recordLevelCompletion(database,{
-            userId,sessionId:updatedSession.id,levelId:updatedSession.level_id,
-            levelVersionId:updatedSession.level_version_id,awardedPoints:updatedSession.awarded_points,
-            maxPoints:updatedSession.max_points,completedAt:evaluatedAt,
-          });
+
         }
 
         return GameplaySubmissionViewSchema.parse({

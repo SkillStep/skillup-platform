@@ -295,6 +295,13 @@
       "when": 1800000000001,
       "tag": "0041_v2_lesson_material_length",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1800000000002,
+      "tag": "0042_stable_level_xp",
+      "breakpoints": true
     }
   ]
 }

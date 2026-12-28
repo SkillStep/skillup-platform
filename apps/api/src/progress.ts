@@ -1,4 +1,3 @@
-import { awardStableLevelXp } from "./stable-level-xp.js";
 import { createHash } from "node:crypto";
 
 import type { DatabaseClient } from "@skillup/database";
@@ -362,6 +361,7 @@ export async function recordLevelCompletion(
     levelVersionId: string;
     awardedPoints: number;
     maxPoints: number;
+    previousBestAwardedPoints: number; // Legacy caller compatibility; not used for XP.
     completedAt: Date;
   }>,
 ): Promise<void> {
@@ -382,7 +382,8 @@ export async function recordLevelCompletion(
     [input.userId, input.levelId, input.sessionId, input.completedAt],
   );
 
-  await awardStableLevelXp(database, input);
+  // The versioned PostgreSQL level-session trigger is the sole XP authority.
+  // Never create a separate application XP event, including zero-credit retries.
 
   const existingStreak = await loadStreak(database, input.userId, true);
   const localDate = localDateFor(input.completedAt, settings.timezone);
