@@ -2,7 +2,7 @@ name: Phase 2 Codistan public regression
 on:
   push:
     branches: [qa/phase2-guest-staging-20261229]
-    paths: ['.github/workflows/phase2-guest-checks.yml','qa/staging-certification/*320*']
+    paths: ['.github/workflows/phase2-guest-checks.yml','qa/staging-certification/*320*','qa/staging-certification/tests/public.spec.mjs']
 permissions:
   contents: read
 jobs:
