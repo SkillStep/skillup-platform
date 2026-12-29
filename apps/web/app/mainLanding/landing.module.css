@@ -229,6 +229,11 @@
   border: 2px solid #cfcadf;
 }
 
+.terms input:focus-visible + .check {
+  outline: 2px solid var(--purple);
+  outline-offset: 3px;
+}
+
 .terms a,
 .terms :global(a) {
   color: var(--purple);

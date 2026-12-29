@@ -15,6 +15,7 @@ import {
   LANDING5_CAMPAIGN,
   LANDING6_CAMPAIGN,
   LANDING7_CAMPAIGN,
+  landingOfferNotice,
   normalizeLanding2Campaign,
   normalizeLanding3Campaign,
   normalizeLanding4Campaign,
@@ -27,6 +28,17 @@ import {
 } from "./landing-campaign";
 
 describe("landing-campaign", () => {
+  it("shows the billed interval for yearly packages and preserves monthly campaign rules", () => {
+    for (const pack of ["yearly", "2"]) {
+      const yearly = planCodeForLanding(pack, "mainLanding");
+      expect(landingOfferNotice(yearly, "PKR 990/month")).toContain("PKR 4,999/year");
+      expect(landingOfferNotice(yearly)).not.toContain("990/month");
+      const monthly = planCodeForLanding(pack, "landing2");
+      expect(landingOfferNotice(monthly)).toContain("PKR 990/month");
+      expect(landingOfferNotice(monthly, "Monthly offer")).toBe("Monthly offer");
+    }
+  });
+
   it("builds the client-approved mainLanding UTM URL", () => {
     expect(buildLandingPath(DEFAULT_LANDING_CAMPAIGN)).toBe(
       "/mainLanding?utm=D&package=default&parameter=default&payment=jazzcash",

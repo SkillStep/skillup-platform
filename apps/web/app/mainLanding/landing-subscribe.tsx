@@ -20,6 +20,7 @@ import {
 import {
   buildLandingPath,
   type LandingCampaign,
+  landingOfferNotice,
   planCodeForLanding,
 } from "../../lib/landing-campaign";
 import { postPremiumFunnelEvent } from "../../lib/premium-funnel";
@@ -29,13 +30,10 @@ import { Icon } from "./landing-icons";
 
 type CheckoutMode = "jazzcash_wallet_link" | "jazzcash_v11" | "premium_bypass" | null;
 
-const DEFAULT_OFFER_NOTICE =
-  "Subscribe Now click kertay he aaj k din free trial milti hai. Us k bad PKR 990/month inclusive of tax lago hun gay.";
-
 export function LandingSubscribeCard({
   campaign,
   checkoutMode,
-  offerNotice = DEFAULT_OFFER_NOTICE,
+  offerNotice,
   returnPath,
   landing = "mainLanding",
 }: Readonly<{
@@ -47,7 +45,7 @@ export function LandingSubscribeCard({
   landing?: string;
 }>): ReactElement {
   const [msisdn, setMsisdn] = useState("");
-  const [agree, setAgree] = useState(true);
+  const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const planCode = planCodeForLanding(campaign.package, landing);
@@ -221,7 +219,8 @@ export function LandingSubscribeCard({
             ✓
           </span>
           <span>
-            I agree to Skillup <Link href="/en/legal/terms">Terms and Conditions</Link>
+            I agree to the <Link href="/en/legal/terms">Terms and Conditions</Link> and authorize
+            recurring JazzCash payments.
           </span>
         </label>
 
@@ -245,7 +244,7 @@ export function LandingSubscribeCard({
           <div className={styles["noticeIcon"]} aria-hidden="true">
             <Icon name="megaphone" />
           </div>
-          <p>{offerNotice}</p>
+          <p>{landingOfferNotice(planCode, offerNotice)}</p>
           <span className={styles["noticeStripes"]} aria-hidden="true" />
         </div>
       )}

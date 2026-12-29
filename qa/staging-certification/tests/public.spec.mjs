@@ -6,6 +6,11 @@ const skills = [
   ["ai-tools-study-work", "AI Tools for Study and Work"],
   ["freelancing-foundations", "Freelancing Foundations"],
   ["digital-marketing-foundations", "Digital Marketing Foundations"],
+  ["prompt-engineering-generative-ai", "Prompt Engineering & Generative AI"],
+  ["cybersecurity-digital-safety", "Cybersecurity & Digital Safety"],
+  ["data-analytics-dashboards", "Data Analytics & Decision Making"],
+  ["applied-ai-workflows", "AI Automation & No-Code Tools"],
+  ["sales-client-negotiation", "Sales, Negotiation & Client Management"],
 ];
 
 test("public discovery renders the reviewed launch catalog", async ({ page }) => {
@@ -22,8 +27,20 @@ for (const [slug, title] of skills) {
     const response = await page.goto(`/en/paths/${slug}`);
     expect(response?.ok()).toBeTruthy();
     await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Start reviewed practice" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Start learning", exact: true })).toBeVisible();
+    const levels = page.locator('ol ol a[href^="/en/learn/"]');
+    await expect(levels.first()).toBeVisible();
+    await expect(levels.first()).toHaveAccessibleName(/\S/);
+    const destination = await levels.first().getAttribute("href");
+    expect(destination).toMatch(/^\/en\/learn\/[0-9a-f-]{36}$/);
     expect(await page.locator('script[type="application/ld+json"]').count()).toBeGreaterThan(0);
+    const session = page.waitForResponse(
+      (res) => res.url().endsWith("/api/v1/auth/session") && res.status() === 401,
+    );
+    await levels.first().click();
+    await session;
+    await page.waitForURL(/\/en\/sign-in(?:\?|$)/, { waitUntil: "domcontentloaded" });
+    expect(new URL(page.url()).searchParams.get("returnTo")).toBe(destination);
   });
 }
 

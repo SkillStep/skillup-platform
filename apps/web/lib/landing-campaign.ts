@@ -197,6 +197,19 @@ export function planCodeForLanding(
   return planCodeForPackage(packageId);
 }
 
+export function landingOfferNotice(
+  planCode: ReturnType<typeof planCodeForLanding>,
+  monthlyNotice?: string,
+): string {
+  if (planCode === "premium-yearly") {
+    return "Your trial is free today. After that, JazzCash auto-pay renews at PKR 4,999/year.";
+  }
+  return (
+    monthlyNotice ??
+    "Subscribe Now click kertay he aaj k din free trial milti hai. Us k bad PKR 990/month inclusive of tax lago hun gay."
+  );
+}
+
 export function buildLandingQuery(campaign: LandingCampaign): string {
   const params = new URLSearchParams({
     utm: campaign.utm,

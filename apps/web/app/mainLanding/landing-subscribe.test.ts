@@ -5,6 +5,14 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(new URL("./landing-subscribe.tsx", import.meta.url), "utf8");
 
 describe("landing Subscribe Now pay-first flow", () => {
+  it("requires explicit consent before a wallet request and displays the submitted plan", () => {
+    expect(source).toContain("const [agree, setAgree] = useState(false)");
+    expect(source).toContain("landingOfferNotice(planCode, offerNotice)");
+    const guard = source.indexOf("if (!agree)");
+    expect(guard).toBeGreaterThan(0);
+    expect(guard).toBeLessThan(source.indexOf('fetch("/api/v1/premium/billing/jazzcash-v11/link'));
+  });
+
   it("starts JazzCash wallet-link without forcing sign-in first", () => {
     expect(source).toContain("/api/v1/premium/billing/jazzcash-v11/link/start");
     expect(source).toContain("Pay-first");
