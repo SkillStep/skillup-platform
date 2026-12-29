@@ -43,7 +43,8 @@ try {
     await readFile(new URL("../../drizzle/meta/_journal.json", import.meta.url), "utf8"),
   );
   if (
-    journal.entries.at(-1)?.tag !== "0041_v2_lesson_material_length" ||
+    journal.entries.at(-1)?.tag !== "0042_stable_level_xp" ||
+    journal.entries.at(-2)?.tag !== "0041_v2_lesson_material_length" ||
     !journal.entries.some((entry: { tag: string }) => entry.tag === "0040_v2_expansion") ||
     !journal.entries.some((entry: { tag: string }) => entry.tag === "0039_v2_assessment_pilot")
   ) {
