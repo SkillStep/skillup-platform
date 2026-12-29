@@ -1,0 +1,107 @@
+name: Measure staging billing and release state before unsubscribe
+on:
+  push:
+    branches: [qa/staging-preaudit-unsub-321-20261229]
+    paths: ['.github/workflows/qa-unsubpre-320.yml']
+permissions:
+  contents: read
+concurrency:
+  group: unsub-321-audit
+  cancel-in-progress: false
+jobs:
+  verify-staging:
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/staging-preaudit-unsub-321-20261229'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: codistan-staging
+    steps:
+      - name: Measure staging billing and release state before unsubscribe
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 5m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            EXPECTED_RELEASE=f992148514818fd0c10457e4cded3974bca870d0
+            export EXPECTED_RELEASE
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl --fail --silent --show-error --max-time 10 "$endpoint" |
+                python3 -c 'import json,os,sys; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"]'
+            done
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            test -n "$api_id" && test -n "$web_id"
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED_RELEASE"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED_RELEASE"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+
+            for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl --fail --silent --show-error --max-time 10 "$endpoint" |
+                python3 -c 'import json,os,sys,re; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"];assert re.fullmatch("sha256:[a-f0-9]{64}",j["imageDigest"]);print("ARTIFACT_GATE",j["service"],j["imageDigest"])'
+            done
+            test "$(docker inspect -f '{{.State.Running}}' "$api_id")" = true
+            test "$(docker inspect -f '{{.State.Running}}' "$web_id")" = true
+            docker exec -i --user node -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" "$api_id" node --input-type=module - <<'NODE'
+            import {readFileSync} from "node:fs";
+            import {createHash} from "node:crypto";
+            import {createDatabaseClient} from "/app/node_modules/@skillup/database/dist/index.js";
+            import assert from "node:assert/strict";
+            const e=process.env;
+            let db,cn,step="identity";
+            try{
+             assert.equal(e.APP_ENV,"staging");assert.equal(e.RELEASE_SHA,e.EXPECTED_RELEASE);
+             assert.equal(e.PUBLIC_APP_URL,"https://skillupshop.codistan.org");
+             const flags={};
+             for(const key of ["FEATURE_PREMIUM_ENABLED","FEATURE_PAYMENT_SERVICE_ENABLED","PREMIUM_CHECKOUT_BYPASS","FEATURE_PAYMENT_FAILURE_ACCESS_RESTRICTION","FEATURE_V2_ASSESSMENT_PILOT","FEATURE_V2_PILOT_ADMIN","FEATURE_V2_EXPANSION","FEATURE_AI_GENERATION_ENABLED"]){
+               flags[key]=e[key]==="true"?"on":e[key]==="false"?"off":"unset";
+             }
+             console.log("STAGING_FLAGS "+JSON.stringify(flags));
+             assert.notEqual(flags.PREMIUM_CHECKOUT_BYPASS,"on");assert.equal(flags.FEATURE_PAYMENT_SERVICE_ENABLED,"on");
+             assert.equal(new URL(e.DATABASE_URL).pathname,"/skillup_staging");
+             db=createDatabaseClient({connectionString:e.DATABASE_URL,maxConnections:1});cn=await db.pool.connect();
+             await cn.query("begin isolation level repeatable read read only");
+             await cn.query("set local statement_timeout='12s'");
+             const state=(await cn.query("select current_database()='skillup_staging' and current_user='skillup_staging' and current_setting('transaction_read_only')='on' as safe")).rows[0];
+             assert.equal(state.safe,true);
+             step="expansion assessment releases";
+             const banks=(await cn.query(`select
+               (select count(*)::int from v2_assessment_pilot_releases where withdrawn_at is null) pilot_live,
+               (select count(*)::int from v2x_banks) banks,
+               (select count(*)::int from v2x_banks where state='frozen') frozen,
+               (select count(*)::int from v2x_releases where withdrawn_at is null) released,
+               (select count(*)::int from v2x_variants where variant_no=0) primaries,
+               (select count(*)::int from v2x_variants where variant_no>0) alternatives,
+               (select count(*)::int from v2x_approvals a join v2x_banks b on a.bank_id=b.id and a.content_digest=b.content_digest) digest_approvals,
+               (select count(distinct b.module_version_id)::int from v2x_banks b join v2x_releases r on r.bank_id=b.id and r.withdrawn_at is null and r.content_digest=b.content_digest
+                 join v2x_approvals s on s.bank_id=b.id and s.content_digest=b.content_digest and s.review_kind='subject'
+                 join v2x_approvals a on a.bank_id=b.id and a.content_digest=b.content_digest and a.review_kind='accessibility'
+                 where b.state='frozen' and s.reviewer_id<>a.reviewer_id and r.publisher_id not in (a.reviewer_id,s.reviewer_id)) approved_released_modules,
+               (select count(*)::int from v2_written_grade_jobs) pilot_written_jobs,
+               (select count(*)::int from v2x_attempts where points is null) unscored_expansion_attempts`)).rows[0];
+             console.log("BANK_AUDIT "+JSON.stringify(banks));
+             step="staging payment consistency";
+             const pay=(await cn.query(`select
+               (select count(*)::int from payment_service_subscription_state s join entitlements e on e.id=s.entitlement_id and e.user_id=s.user_id where s.subscription_status in ('canceled','expired') and e.status in ('active','grace')) as terminal_with_access,
+               (select count(*)::int from payment_service_webhook_events where processing_status='failed') as failed_webhooks,
+               (select count(*)::int from payment_service_webhook_events where processing_status='received' and received_at<now()-interval '15 minutes') as unprocessed_over_15min,
+               (select count(*)::int from v2x_attempts where points is null and created_at<now()-interval '24 hours') as pending_over_24h,
+               (select count(distinct bank_id)::int from v2x_grants where expires_at>now() and revoked_at is null) as banks_with_live_grants`)).rows[0];
+             console.log("CONSISTENCY_AUDIT "+JSON.stringify(pay));
+             step="migration journal";
+             const path="/app/node_modules/@skillup/database/drizzle/";
+             const journal=JSON.parse(readFileSync(path+"meta/_journal.json","utf8")).entries;
+             const applied=(await cn.query("select created_at::text as ts,hash from drizzle.__drizzle_migrations order by id")).rows;
+             const matched=journal.filter((row,i)=>applied[i]?.ts===String(row.when)&&applied[i].hash===createHash("sha256").update(readFileSync(path+row.tag+".sql")).digest("hex"));
+             console.log("MIGRATION_CHECK "+JSON.stringify({journal:journal.length,applied:applied.length,exact:matched.length,latest:journal.at(-1).tag}));
+             assert.equal(applied.length,43);assert.equal(matched.length,43);
+            }catch(err){console.error("GATE_CHECK_FAILED "+step+" "+err.code);process.exitCode=1}
+            finally{if(cn){await cn.query("rollback").catch(()=>{});cn.release()}if(db)await db.close()}
+
+            NODE
