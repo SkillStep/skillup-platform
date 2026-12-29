@@ -29,7 +29,7 @@ try {
         [user],
       )
     ).rows[0];
-  const n = process.env.QA_PHASE_ONE === "1" ? 138 : n,
+  const n = process.env.QA_PHASE_ONE === "1" ? 138 : 258;
   const skills = n === 138 ? 6 : 10;
   assert.equal(fixture.levels.length, n);
   const full = process.env.QA_FULL_BROWSER === "1";
