@@ -1,0 +1,30 @@
+name: Phase 1 formatting verification
+on:
+  push:
+    branches: [qa/phase1-format-20261229]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: 79c262a91165d972485d4202d9d6b175e67fe3ec
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Reproduce repository formatter and show the public source diff
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@11.17.0 --activate
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec biome format --write .
+          git diff --check
+          echo BEGIN_FORMATTED_SOURCE
+          git diff --no-color --no-ext-diff --full-index --unified=2
+          echo END_FORMATTED_SOURCE
+          pnpm lint
