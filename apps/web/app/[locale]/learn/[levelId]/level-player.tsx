@@ -338,11 +338,15 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
           focusAfterFeedback.current = true;
           setSession(current);
           setFeedback(null);
-          setSystemMessage("Your saved progress has been refreshed. Continue with the current challenge.");
+          setSystemMessage(
+            "Your saved progress has been refreshed. Continue with the current challenge.",
+          );
           return;
         }
         setPendingSubmission(null);
-        setSystemMessage("Your progress may have changed on another device. Reload this level to continue safely.");
+        setSystemMessage(
+          "Your progress may have changed on another device. Reload this level to continue safely.",
+        );
         return;
       }
       if (!response.ok) {
@@ -450,7 +454,9 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
       <section className={styles["player"]}>
         <div className={styles["completion"]}>
           <p>Level complete</p>
-          <h1 ref={completionHeadingRef} tabIndex={-1}>You finished this practice level.</h1>
+          <h1 ref={completionHeadingRef} tabIndex={-1}>
+            You finished this practice level.
+          </h1>
           <div className={styles["score"]}>
             {session.awardedPoints} out of {session.maxPoints} points
           </div>
@@ -497,9 +503,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
       aria-label={feedback ? "Challenge feedback" : undefined}
     >
       <div className={styles["statusBar"]}>
-        <span className={styles["statusLabel"]}>
-          {progress.label}
-        </span>
+        <span className={styles["statusLabel"]}>{progress.label}</span>
         <span
           className={styles["progressTrack"]}
           role="progressbar"
@@ -533,7 +537,12 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
                 {session.maxAttempts}
               </span>
             </div>
-            <h1 className={styles["prompt"]} id="challenge-title" ref={questionHeadingRef} tabIndex={-1}>
+            <h1
+              className={styles["prompt"]}
+              id="challenge-title"
+              ref={questionHeadingRef}
+              tabIndex={-1}
+            >
               {challenge.prompt}
             </h1>
             {challenge.instruction ? (

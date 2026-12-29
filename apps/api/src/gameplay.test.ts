@@ -343,9 +343,17 @@ describe("published version-pinned teaching material", () => {
         expect(sql).toContain("lv.state = 'published'");
         expect(sql).toContain("lsv.state = 'published'");
         expect(sql).toContain("mv.state = 'published'");
-        return { rows: published
-          ? [{ ...sessionView.lessonMaterial, skill_slug: "ai-tools-study-work", challenge_count: 1 }]
-          : [] };
+        return {
+          rows: published
+            ? [
+                {
+                  ...sessionView.lessonMaterial,
+                  skill_slug: "ai-tools-study-work",
+                  challenge_count: 1,
+                },
+              ]
+            : [],
+        };
       }
       if (sql.includes("from level_session_challenges")) {
         return {

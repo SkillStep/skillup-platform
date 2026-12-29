@@ -454,11 +454,19 @@ export function createGameplayService(
     startLevel: async (userId, levelId, input) =>
       transaction(options.pool, async (database) => {
         await database.query("select id from users where id = $1 for update", [userId]);
-        const pinned = await cohortLevelVersion(database,userId,levelId);
-        if (pinned?.locale === input.locale && input.levelVersionId && input.levelVersionId !== pinned.id) {
-          throw new GameplayServiceError(409, "This level is pinned to your approved certificate cohort and locale.");
+        const pinned = await cohortLevelVersion(database, userId, levelId);
+        if (
+          pinned?.locale === input.locale &&
+          input.levelVersionId &&
+          input.levelVersionId !== pinned.id
+        ) {
+          throw new GameplayServiceError(
+            409,
+            "This level is pinned to your approved certificate cohort and locale.",
+          );
         }
-        const requestedVersion = pinned?.locale === input.locale ? pinned.id : input.levelVersionId ?? null;
+        const requestedVersion =
+          pinned?.locale === input.locale ? pinned.id : (input.levelVersionId ?? null);
         const version = await database.query<{
           level_id: string;
           level_version_id: string;
@@ -735,7 +743,6 @@ export function createGameplayService(
               evaluatedAt,
             ],
           );
-
         }
 
         return GameplaySubmissionViewSchema.parse({

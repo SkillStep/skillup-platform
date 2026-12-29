@@ -7,7 +7,7 @@ import { planDrafts } from "./level-practice-preflight.mjs";
 
 const original = "e87aaaa8d846362579d9923b76776688c2eed9a1cbc1fa3c55b7dbdf34a9dee7";
 const subset = "4e281d795a0a851ca672d02322a70fd162f5591467b428062f58484e2cc911bc";
-const sha = x => createHash("sha256").update(x).digest("hex");
+const sha = (x) => createHash("sha256").update(x).digest("hex");
 const scope = new Map([
   ["ai-tools-study-work", 21],
   ["digital-marketing-foundations", 21],
@@ -22,11 +22,11 @@ export function loadBank(root, phaseOne) {
   assert.equal(manifest.publicationAllowed, false);
   assert.equal(manifest.independentReviewCompleted, false);
   assert.equal(manifest.bankSetSha256, original);
-  assert.equal(sha(manifest.skillBanks.map(b => b.sha256).join("\n")), original);
-  const banks = manifest.skillBanks.filter(b => !phaseOne || scope.has(b.skill));
+  assert.equal(sha(manifest.skillBanks.map((b) => b.sha256).join("\n")), original);
+  const banks = manifest.skillBanks.filter((b) => !phaseOne || scope.has(b.skill));
   const digest = phaseOne ? subset : original;
-  assert.equal(sha(banks.map(b => b.sha256).join("\n")), digest);
-  const levels = banks.flatMap(b => {
+  assert.equal(sha(banks.map((b) => b.sha256).join("\n")), digest);
+  const levels = banks.flatMap((b) => {
     assert.match(b.skill, /^[a-z0-9-]+$/);
     assert.equal(b.path, "banks/" + b.skill + ".json");
     const bytes = readFileSync(resolve(root, b.path));
@@ -35,19 +35,20 @@ export function loadBank(root, phaseOne) {
     assert.equal(bank.levels.length, b.levels);
     if (phaseOne) {
       assert.equal(bank.levels.length, scope.get(b.skill));
-      assert.equal(new Set(bank.levels.map(l => l.moduleId)).size, 6);
+      assert.equal(new Set(bank.levels.map((l) => l.moduleId)).size, 6);
     }
-    assert.ok(bank.levels.every(l => l.skill === b.skill));
+    assert.ok(bank.levels.every((l) => l.skill === b.skill));
     return bank.levels;
   });
   const n = phaseOne ? 138 : 258;
   assert.equal(levels.length, n);
-  assert.equal(new Set(levels.map(l => l.skill)).size, phaseOne ? 6 : 10);
-  assert.equal(new Set(levels.map(l => l.moduleId)).size, phaseOne ? 36 : 60);
+  assert.equal(new Set(levels.map((l) => l.skill)).size, phaseOne ? 6 : 10);
+  assert.equal(new Set(levels.map((l) => l.moduleId)).size, phaseOne ? 36 : 60);
   const checked = planDrafts({ levels, bindings: [], bankSetSha256: digest });
   assert.equal(checked.questionCount, n * 10);
-  const prompts = levels.flatMap(l => l.challenges.map(q =>
-    q.prompt.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " ")));
+  const prompts = levels.flatMap((l) =>
+    l.challenges.map((q) => q.prompt.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " ")),
+  );
   assert.equal(new Set(prompts).size, n * 10);
   return { levels, digest, original };
 }
@@ -57,15 +58,15 @@ export function loadBank(root, phaseOne) {
 export function phaseOnePlan(root, rows) {
   const { levels, digest } = loadBank(root, true);
   assert.ok(Array.isArray(rows) && [138, 258].includes(rows.length));
-  assert.equal(new Set(rows.map(r => r.level_id)).size, rows.length);
-  const ids = new Set(levels.map(l => l.levelId));
-  const bindings = rows.filter(r => scope.has(r.skill_slug) || ids.has(r.level_id));
+  assert.equal(new Set(rows.map((r) => r.level_id)).size, rows.length);
+  const ids = new Set(levels.map((l) => l.levelId));
+  const bindings = rows.filter((r) => scope.has(r.skill_slug) || ids.has(r.level_id));
   assert.equal(bindings.length, 138);
-  assert.equal(new Set(bindings.map(b => b.level_version_id)).size, 138);
-  assert.ok(bindings.every(b => b.active_requirement_count === 1));
+  assert.equal(new Set(bindings.map((b) => b.level_version_id)).size, 138);
+  assert.ok(bindings.every((b) => b.active_requirement_count === 1));
   const plan = planDrafts({ levels, bindings, bankSetSha256: digest });
   assert.equal(plan.matched, 138);
   assert.equal(plan.missing.length, 0);
-  assert.ok(plan.plans.every(p => p.certificateCutoverBlocked && p.questions.length === 10));
+  assert.ok(plan.plans.every((p) => p.certificateCutoverBlocked && p.questions.length === 10));
   return plan;
 }

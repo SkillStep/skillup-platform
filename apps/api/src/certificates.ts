@@ -7,7 +7,10 @@ import { z } from "zod";
 
 import type { AuthenticatedLearner, AuthService } from "./auth.js";
 import { renderSkillCertificatePdf } from "./certificate-pdf.js";
-import { completionPolicy, type CompletionRequirements as Requirements } from "./certificate-cohort.js";
+import {
+  completionPolicy,
+  type CompletionRequirements as Requirements,
+} from "./certificate-cohort.js";
 import type { ApiConfig } from "./config.js";
 import { requireAuthenticatedLearner, requireTrustedRequestOrigin } from "./request-auth.js";
 
