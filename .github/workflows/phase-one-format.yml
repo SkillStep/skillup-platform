@@ -24,7 +24,4 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm exec biome format --write .
           git diff --check
-          echo BEGIN_FORMATTED_SOURCE
-          git diff --no-color --no-ext-diff --full-index --unified=2
-          echo END_FORMATTED_SOURCE
-          pnpm lint
+          pnpm exec biome lint . --diagnostic-level=error
