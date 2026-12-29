@@ -101,7 +101,7 @@ export function isCampaignLandingPath(pathname: string): boolean {
 
 export function campaignLandingSlugFromPath(pathname: string): string | null {
   const path = pathname.split("?")[0] ?? "";
-  if (path === "/landing") return "mainLanding";
+  if (path === "/landing") return "landing";
   const slug = path.startsWith("/") ? path.slice(1) : path;
   return isCampaignLandingSlug(slug) ? slug : null;
 }
@@ -193,7 +193,14 @@ export function planCodeForLanding(
   packageId: string,
   landing?: string,
 ): "premium-monthly" | "premium-yearly" {
-  if (landing && /^landing\d+$/.test(landing)) return "premium-monthly";
+  if (
+    landing === "landing" ||
+    landing === "mainLanding" ||
+    landing === "mainLanding2" ||
+    (landing !== undefined && /^landing\d+$/.test(landing))
+  ) {
+    return "premium-monthly";
+  }
   return planCodeForPackage(packageId);
 }
 
@@ -219,6 +226,12 @@ export function buildLandingQuery(campaign: LandingCampaign): string {
 
 export function buildLandingPath(campaign: LandingCampaign = DEFAULT_LANDING_CAMPAIGN): string {
   return `/mainLanding?${buildLandingQuery(campaign)}`;
+}
+
+export function buildDynamicLandingPath(
+  campaign: LandingCampaign = DEFAULT_LANDING_CAMPAIGN,
+): string {
+  return `/landing?${buildLandingQuery(campaign)}`;
 }
 
 export function buildLanding2Path(campaign: LandingCampaign = LANDING2_CAMPAIGN): string {

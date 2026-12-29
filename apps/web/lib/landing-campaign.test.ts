@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildDynamicLandingPath,
   buildLanding2Path,
   buildLanding3Path,
   buildLanding4Path,
@@ -28,15 +29,19 @@ import {
 } from "./landing-campaign";
 
 describe("landing-campaign", () => {
-  it("shows the billed interval for yearly packages and preserves monthly campaign rules", () => {
+  it("keeps SkillUp landings on monthly checkout even when package=2", () => {
     for (const pack of ["yearly", "2"]) {
-      const yearly = planCodeForLanding(pack, "mainLanding");
-      expect(landingOfferNotice(yearly, "PKR 990/month")).toContain("PKR 4,999/year");
-      expect(landingOfferNotice(yearly, "PKR 990/month")).not.toContain("990/month");
-      const monthly = planCodeForLanding(pack, "landing2");
+      const monthly = planCodeForLanding(pack, "mainLanding");
       expect(landingOfferNotice(monthly, "PKR 990/month")).toContain("PKR 990/month");
-      expect(landingOfferNotice(monthly, "Monthly offer")).toBe("Monthly offer");
+      expect(planCodeForLanding(pack, "landing")).toBe("premium-monthly");
+      expect(planCodeForLanding(pack, "landing2")).toBe("premium-monthly");
     }
+  });
+
+  it("builds the dynamic /landing campaign URL", () => {
+    expect(buildDynamicLandingPath(DEFAULT_LANDING_CAMPAIGN)).toBe(
+      "/landing?utm=D&package=default&parameter=default&payment=jazzcash",
+    );
   });
 
   it("builds the client-approved mainLanding UTM URL", () => {
@@ -87,7 +92,8 @@ describe("landing-campaign", () => {
     expect(planCodeForPackage("9")).toBe("premium-monthly");
     expect(planCodeForLanding("2", "landing2")).toBe("premium-monthly");
     expect(planCodeForLanding("yearly", "landing2")).toBe("premium-monthly");
-    expect(planCodeForLanding("2", "mainLanding")).toBe("premium-yearly");
+    expect(planCodeForLanding("2", "mainLanding")).toBe("premium-monthly");
+    expect(planCodeForLanding("2", "landing")).toBe("premium-monthly");
     expect(planCodeForLanding("3", "landing3")).toBe("premium-monthly");
     expect(planCodeForLanding("4", "landing4")).toBe("premium-monthly");
     expect(planCodeForLanding("5", "landing5")).toBe("premium-monthly");

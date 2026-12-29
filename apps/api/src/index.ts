@@ -31,6 +31,8 @@ import { createGameplayService } from "./gameplay.js";
 import { resolveJazzCashCpsClient } from "./jazzcash-cps.js";
 import { postJazzCashIpn } from "./jazzcash-ipn-forward.js";
 import { createJazzCashV11BillingService } from "./jazzcash-v11-billing.js";
+import { registerLandingCampaignRoutes } from "./landing-campaign-routes.js";
+import { createLandingCampaignService } from "./landing-campaign-service.js";
 import { createMaintenanceRunner } from "./maintenance.js";
 import {
   createPaymentOperationsService,
@@ -211,6 +213,16 @@ registerAdminCampaignRoutes(app, {
   campaignService: createAdminCampaignService({
     pool: database.pool,
     adminService,
+  }),
+});
+registerLandingCampaignRoutes(app, {
+  config,
+  authService,
+  adminService,
+  landingCampaignService: createLandingCampaignService({
+    pool: database.pool,
+    adminService,
+    publicAppUrl: config.PUBLIC_APP_URL,
   }),
 });
 registerPremiumFunnelEventRoutes(app, {

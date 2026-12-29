@@ -302,6 +302,13 @@
       "when": 1800000000002,
       "tag": "0042_stable_level_xp",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1800000000003,
+      "tag": "0043_landing_campaign_variations",
+      "breakpoints": true
     }
   ]
 }
