@@ -26,7 +26,7 @@ jobs:
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
           STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
           STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
-          EXPECTED: 4d6080a9a7064832f71ddc890e11e7136f6862d6
+          EXPECTED: 2c031cc3551c4102a01de7aca628bf3deb0cbd6e
         run: bash ops320/release.sh init
   package:
     needs: recipient
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           repository: SkillStep/aifs-private-assessment-bank
-          ref: a8f18fee4d3cc343c0127947f0120a3df1c2d689
+          ref: b0204b4015d3ec09e9373e905c99b78b0b6ea573
           token: ${{ secrets.AIFS_PRIVATE_BANK_TOKEN }}
           persist-credentials: false
           sparse-checkout: |
@@ -85,7 +85,7 @@ jobs:
           STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
           STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
           STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
-          EXPECTED: 4d6080a9a7064832f71ddc890e11e7136f6862d6
+          EXPECTED: 2c031cc3551c4102a01de7aca628bf3deb0cbd6e
         run: bash ops320/release.sh rehearse
   cleanup:
     if: always() && needs.recipient.result == 'success'

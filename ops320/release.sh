@@ -3,7 +3,7 @@ source ops320/ssh.sh
 tag="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 [[ "$tag" =~ ^[0-9]+-[0-9]+$ ]]
 tmp="/dev/shm/skillup-320-$tag"
-test "$EXPECTED" = '4d6080a9a7064832f71ddc890e11e7136f6862d6'
+test "$EXPECTED" = '2c031cc3551c4102a01de7aca628bf3deb0cbd6e'
 base=https://skillupshop.codistan.org
 for uri in /api/health /api/v1/health; do
   curl -fsS --max-time 15 "$base$uri" | jq -e --arg sha "$EXPECTED" '.status=="ok" and .releaseSha==$sha' >/dev/null

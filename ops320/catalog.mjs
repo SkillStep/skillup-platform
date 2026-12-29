@@ -8,7 +8,7 @@ import {planDrafts,stableId} from "./level-practice-preflight.mjs";
 import {loadBank} from "./level-practice-scope.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex");
 const hash=x=>sha(JSON.stringify(x));
-const release="4d6080a9a7064832f71ddc890e11e7136f6862d6";
+const release="2c031cc3551c4102a01de7aca628bf3deb0cbd6e";
 const digest="e327786f475d563526b82f06449b38354dd1c77647717ccf87b5bb8b6d3a15cb";
 const firstDigest="4e281d795a0a851ca672d02322a70fd162f5591467b428062f58484e2cc911bc";
 const target=new Set(["applied-ai-workflows","cybersecurity-digital-safety","data-analytics-dashboards","sales-client-negotiation"]);

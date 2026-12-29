@@ -8,8 +8,8 @@ const client = createDatabaseClient({
 });
 
 try {
-  // Source provenance separates the retained historical pilot from the reviewed full-launch curriculum.
-  // The pilot remains valid history but does not alter the three-challenge launch-content contract.
+  // A logical level can have both a three-question launch version and a ten-question
+  // practice successor. Only count questions published for the version being checked.
   const skills = await client.pool.query<{
     slug: string;
     skill_status: string;
@@ -39,7 +39,9 @@ try {
        left join levels l on l.lesson_id = le.id
        left join level_versions lv on lv.level_id = l.id and lv.state = 'published'
        left join content_source_references csr on csr.level_version_id = lv.id
-       left join challenges c on c.level_id = l.id
+       left join challenge_versions cv
+         on cv.level_version_id = lv.id and cv.state = 'published'
+       left join challenges c on c.id = cv.challenge_id and c.level_id = l.id
       where s.slug = any($1::text[])
       group by s.slug, s.status, lp.status
       order by s.slug`,

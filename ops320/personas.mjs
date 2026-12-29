@@ -10,7 +10,7 @@ let db,cn,stage="guard";
 const q=(s,v=[])=>cn.query(s,v);
 const one=async(s,v)=>{const {rows}=await q(s,v);assert.equal(rows.length,1);return rows[0]};
 try{
- assert.equal(process.env.RELEASE_SHA,"4d6080a9a7064832f71ddc890e11e7136f6862d6");
+ assert.equal(process.env.RELEASE_SHA,"2c031cc3551c4102a01de7aca628bf3deb0cbd6e");
  assert.equal(process.env.APP_ENV,"staging");assert.equal(process.env.PUBLIC_APP_URL,"https://skillupshop.codistan.org");
  const addr=new URL(process.env.DATABASE_URL);
  assert.equal(addr.pathname,"/skillup_staging");assert.equal(addr.username,"skillup_staging");
