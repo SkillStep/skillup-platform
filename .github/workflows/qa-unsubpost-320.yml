@@ -1,0 +1,179 @@
+name: Verify deployment digests and review queue on the final staging release
+on:
+  push:
+    branches: [qa/staging-unsubscribe-release-audit-321-20261229]
+    paths: ['.github/workflows/qa-unsubpost-320.yml']
+permissions:
+  contents: read
+concurrency:
+  group: unsub-321-audit
+  cancel-in-progress: false
+jobs:
+  verify-staging:
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/staging-unsubscribe-release-audit-321-20261229'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: codistan-staging
+    steps:
+      - name: Verify deployment digests and review queue on the final staging release
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 5m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            EXPECTED_RELEASE=f773db123bc21abe631169510cc81597222155e2
+            export EXPECTED_RELEASE
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl --fail --silent --show-error --max-time 10 "$endpoint" |
+                python3 -c 'import json,os,sys; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"]'
+            done
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            test -n "$api_id" && test -n "$web_id"
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED_RELEASE"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED_RELEASE"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+
+            for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl --fail --silent --show-error --max-time 10 "$endpoint" |
+                python3 -c 'import json,os,sys,re; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"];assert re.fullmatch("sha256:[a-f0-9]{64}",j["imageDigest"]);print("ARTIFACT_GATE",j["service"],j["imageDigest"])'
+            done
+            test "$(docker inspect -f '{{.State.Running}}' "$api_id")" = true
+            test "$(docker inspect -f '{{.State.Running}}' "$web_id")" = true
+            docker exec -i --user node -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" "$api_id" node --input-type=module - <<'NODE'
+            import {readFileSync} from "node:fs";
+            import {createHash} from "node:crypto";
+            import {createDatabaseClient} from "/app/node_modules/@skillup/database/dist/index.js";
+            import assert from "node:assert/strict";
+            const e=process.env;
+            let db,cn,step="identity";
+            try{
+             assert.equal(e.APP_ENV,"staging");assert.equal(e.RELEASE_SHA,e.EXPECTED_RELEASE);
+             assert.equal(e.PUBLIC_APP_URL,"https://skillupshop.codistan.org");
+             const h=createHash("sha256");
+             for(const f of ["commercial","external-billing","external-payment-client","premium-cancellation"])h.update(readFileSync("dist/"+f+".js","utf8"));
+             assert.equal(h.digest("hex"),"d291030ab31b496d9d8b7b3f3e2e772a34c87adfa927e69c03ffa1e639b22b1b");
+             console.log("DEPLOYED_CANCELLATION_MODULES_MATCH");
+             const flags={};
+             for(const key of ["FEATURE_PREMIUM_ENABLED","FEATURE_PAYMENT_SERVICE_ENABLED","PREMIUM_CHECKOUT_BYPASS","FEATURE_PAYMENT_FAILURE_ACCESS_RESTRICTION","FEATURE_V2_ASSESSMENT_PILOT","FEATURE_V2_PILOT_ADMIN","FEATURE_V2_EXPANSION","FEATURE_AI_GENERATION_ENABLED"]){
+               flags[key]=e[key]==="true"?"on":e[key]==="false"?"off":"unset";
+             }
+             console.log("STAGING_FLAGS "+JSON.stringify(flags));
+             assert.notEqual(flags.PREMIUM_CHECKOUT_BYPASS,"on");assert.equal(flags.FEATURE_PAYMENT_SERVICE_ENABLED,"on");
+             assert.equal(new URL(e.DATABASE_URL).pathname,"/skillup_staging");
+             db=createDatabaseClient({connectionString:e.DATABASE_URL,maxConnections:1});cn=await db.pool.connect();
+             await cn.query("begin isolation level repeatable read read only");
+             await cn.query("set local statement_timeout='12s'");
+             const state=(await cn.query("select current_database()='skillup_staging' and current_user='skillup_staging' and current_setting('transaction_read_only')='on' as safe")).rows[0];
+             assert.equal(state.safe,true);
+             step="expansion assessment releases";
+             const banks=(await cn.query(`select
+               (select count(*)::int from v2_assessment_pilot_releases where withdrawn_at is null) pilot_live,
+               (select count(*)::int from v2x_banks) banks,
+               (select count(*)::int from v2x_banks where state='frozen') frozen,
+               (select count(*)::int from v2x_releases where withdrawn_at is null) released,
+               (select count(*)::int from v2x_variants where variant_no=0) primaries,
+               (select count(*)::int from v2x_variants where variant_no>0) alternatives,
+               (select count(*)::int from v2x_approvals a join v2x_banks b on a.bank_id=b.id and a.content_digest=b.content_digest) digest_approvals,
+               (select count(distinct b.module_version_id)::int from v2x_banks b join v2x_releases r on r.bank_id=b.id and r.withdrawn_at is null and r.content_digest=b.content_digest
+                 join v2x_approvals s on s.bank_id=b.id and s.content_digest=b.content_digest and s.review_kind='subject'
+                 join v2x_approvals a on a.bank_id=b.id and a.content_digest=b.content_digest and a.review_kind='accessibility'
+                 where b.state='frozen' and s.reviewer_id<>a.reviewer_id and r.publisher_id not in (a.reviewer_id,s.reviewer_id)) approved_released_modules,
+               (select count(*)::int from v2_written_grade_jobs) pilot_written_jobs,
+               (select count(*)::int from v2x_attempts where points is null) unscored_expansion_attempts`)).rows[0];
+             console.log("BANK_AUDIT "+JSON.stringify(banks));
+             step="bank coverage";
+             const coverage=(await cn.query(`with sets as (
+                select s.bank_id,s.slot_id,count(*) filter(where v.variant_no=0) as primary_count,
+                  count(*) filter(where v.variant_no>0) as alternatives,
+                  count(*) filter(where ev.variant_id is null) as gaps
+                from v2x_slots s join v2x_releases rel on rel.bank_id=s.bank_id and rel.withdrawn_at is null
+                left join v2x_variants v on v.bank_id=s.bank_id and v.slot_id=s.slot_id
+                left join v2x_evaluators ev on ev.bank_id=v.bank_id and ev.slot_id=v.slot_id and ev.variant_id=v.variant_id
+                group by s.bank_id,s.slot_id
+               ) select count(*)::int slots,count(*) filter(where primary_count=1)::int primary_coverage,
+                 count(*) filter(where alternatives>=1)::int alternate_coverage,sum(gaps)::int missing_evaluators,
+                 (select count(distinct content_digest)::int from v2x_banks) bank_digests,
+                 (select count(*)::int from v2x_releases rel where rel.withdrawn_at is null and exists(select 1 from v2x_reviewer_grants g
+                   where g.bank_id=rel.bank_id and rel.publisher_id=g.granted_by and g.revoked_at is null and g.expires_at>now()
+                   and v2_has_editorial_role(g.reviewer_id,'content_reviewer') and v2_has_editorial_role(rel.publisher_id,'publisher'))) as banks_with_current_reviewer
+                from sets`)).rows[0];
+             console.log("BANK_COVERAGE "+JSON.stringify(coverage));
+             step="staging payment consistency";
+             const pay=(await cn.query(`select
+               (select count(*)::int from payment_service_subscription_state s join entitlements e on e.id=s.entitlement_id and e.user_id=s.user_id where s.subscription_status in ('canceled','expired') and e.status in ('active','grace')) as terminal_with_access,
+               (select count(*)::int from payment_service_webhook_events where processing_status='failed') as failed_webhooks,
+               (select count(*)::int from payment_service_webhook_events where processing_status='received' and received_at<now()-interval '15 minutes') as unprocessed_over_15min,
+               (select count(*)::int from v2x_attempts where points is null and created_at<now()-interval '24 hours') as pending_over_24h,
+               (select count(distinct bank_id)::int from v2x_grants where expires_at>now() and revoked_at is null) as banks_with_live_grants`)).rows[0];
+             console.log("CONSISTENCY_AUDIT "+JSON.stringify(pay));
+             step="migration journal";
+             const path="/app/node_modules/@skillup/database/drizzle/";
+             const journal=JSON.parse(readFileSync(path+"meta/_journal.json","utf8")).entries;
+             const applied=(await cn.query("select created_at::text as ts,hash from drizzle.__drizzle_migrations order by id")).rows;
+             const matched=journal.filter((row,i)=>applied[i]?.ts===String(row.when)&&applied[i].hash===createHash("sha256").update(readFileSync(path+row.tag+".sql")).digest("hex"));
+             console.log("MIGRATION_CHECK "+JSON.stringify({journal:journal.length,applied:applied.length,exact:matched.length,latest:journal.at(-1).tag}));
+             const expected=journal.map(row=>({ts:String(row.when),hash:createHash("sha256").update(readFileSync(path+row.tag+".sql")).digest("hex"),tag:row.tag}));
+             const same=(a,b)=>a.ts===b.ts&&a.hash===b.hash;
+             const diff=expected.filter(r=>!applied.some(a=>same(r,a)));
+             const extras=applied.filter((a,i)=>!expected.some(r=>same(r,a))||applied.findIndex(v=>same(a,v))<i);
+             console.log("JOURNAL_COMPARISON "+JSON.stringify({missing:diff.map(x=>x.tag),unmatched:extras.map(row=>({ts:row.ts,hash:row.hash.slice(0,12),file:expected.find(r=>r.hash===row.hash)?.tag??null,at:expected.find(r=>r.ts===row.ts)?.tag??null})),sameTimeDifferent:diff.filter(r=>applied.some(a=>r.ts===a.ts)).map(r=>r.tag),allAppliedInOrder:expected.every((r,i)=>i===0||applied.findIndex(a=>same(r,a))>applied.findIndex(a=>same(expected[i-1],a)))}));
+             assert.equal(diff.length,0);assert.equal(extras.length,1);
+             assert.equal(extras[0].ts,"1790604000000");
+             assert.equal(extras[0].hash.slice(0,12),"87b929322e5a");
+             assert.equal(expected.length,43);
+             assert.ok(expected.every((r,i)=>i===0||applied.findIndex(a=>same(r,a))>applied.findIndex(a=>same(expected[i-1],a))));
+             step="review queue";
+             const pending=(await cn.query(`with outstanding as (
+               select a.created_at,rel.withdrawn_at is null and b.state='frozen' and rel.content_digest=b.content_digest as current_release,
+               exists(select 1 from v2x_reviewer_grants g where g.bank_id=b.id and g.reviewer_id<>r.user_id and g.granted_by=rel.publisher_id and
+                g.revoked_at is null and g.expires_at>now() and v2_has_editorial_role(g.reviewer_id,'content_reviewer') and v2_has_editorial_role(rel.publisher_id,'publisher')) as covered
+               from v2x_attempts a join v2x_runs r on a.run_id=r.id join v2x_banks b on a.bank_id=b.id
+               join v2x_slots s on s.bank_id=a.bank_id and s.slot_id=a.slot_id
+               left join v2x_releases rel on rel.bank_id=b.id
+               where s.response_type='written' and a.points is null and not exists(select 1 from v2x_manual_reviews mr where mr.attempt_id=a.id)
+             ) select count(*)::int pending,
+             count(*) filter(where current_release)::int current_pending,
+             count(*) filter(where current_release and not covered)::int no_reviewer,
+             count(*) filter(where current_release and created_at<now()-interval '24 hours')::int past_24h,
+             count(*) filter(where current_release and created_at<now()-interval '48 hours')::int past_48h,
+             (select count(*)::int from v2x_manual_reviews)::int settled,
+             (select count(*)::int from v2_written_grade_jobs where state='queued') pilot_queued,
+             (select count(*)::int from v2_written_grade_jobs where state='leased') pilot_leased,
+             (select count(*)::int from v2_written_grade_jobs where state in ('review','exhausted')) pilot_manual
+             from outstanding`)).rows[0];
+             console.log("REVIEW_AUDIT "+JSON.stringify(pending));
+            }catch(err){console.error("GATE_CHECK_FAILED "+step+" "+err.code);process.exitCode=1}
+            finally{if(cn){await cn.query("rollback").catch(()=>{});cn.release()}if(db)await db.close()}
+
+            NODE
+            docker exec -i --user node -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" "$api_id" node --input-type=module - <<'NODE'
+            import assert from 'node:assert/strict';
+            const e=process.env;
+            try{
+            assert.equal(e.APP_ENV,"staging");assert.equal(e.RELEASE_SHA,e.EXPECTED_RELEASE);
+            assert.equal(e.PUBLIC_APP_URL,"https://skillupshop.codistan.org");
+            assert.equal(e.FEATURE_PAYMENT_SERVICE_ENABLED,"true");
+            assert.equal(new URL(e.PAYMENT_SERVICE_APP_RETURN_URL).origin,e.PUBLIC_APP_URL);
+            assert.equal(new URL(e.PAYMENT_SERVICE_BASE_URL).origin,"https://payments.staging.codistan.org");
+            const sandbox="https://onlinepayments.jazzcash.com.pk/payment-orchestrator/";
+            console.log("SANDBOX_GATES "+JSON.stringify({provider:e.JAZZCASH_V11_LINK_URL?.startsWith(sandbox),merchant:e.JAZZCASH_V11_MERCHANT_ID?.startsWith("MC"),returnToStaging:new URL(e.JAZZCASH_V11_RETURN_URL).origin===e.PUBLIC_APP_URL,configuredClassic:["MERCHANT_ID","PASSWORD","INTEGRITY_SALT"].every(k=>!!e["JAZZCASH_"+k]),testWallet:!!e.TEST_MSISDN,checkoutBypass:e.PREMIUM_CHECKOUT_BYPASS==="true"}));
+            for(const [key,path] of [["health","https://payments.staging.codistan.org/v1/health"],["billing","http://127.0.0.1:3001/v1/billing/plans"],["commercial","http://127.0.0.1:3001/v1/commercial/plans"],["v11","http://127.0.0.1:3001/v1/premium/billing/jazzcash-v11/status"]]){
+             try{
+             const r=await fetch(path,{redirect:"error",signal:AbortSignal.timeout(20000)});
+             const body=await r.json().catch(()=>({}));
+             const arr=Array.isArray(body)?body:Array.isArray(body.plans)?body.plans:[];
+             console.log("PAYMENT_CHECK "+JSON.stringify({key,status:r.status,ok:r.ok,enabled:body.enabled===true,mode:body.checkoutMode==="jazzcash_wallet_link",plans:arr.filter(p=>/^(premium-)?(monthly|yearly)$/.test(p.code)).map(p=>({code:p.code,available:p.checkoutAvailable,amount:p.amountMinor??p.fullAmountMinor,trial:p.trialHours}))}));
+             }catch{console.log("PAYMENT_CHECK request failed "+key)}
+            }
+            }catch{console.error("Staging scope mismatch");process.exitCode=1}
+
+            NODE
