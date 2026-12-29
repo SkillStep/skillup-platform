@@ -29,18 +29,26 @@ function validate(mode,link){
 async function portal(browser,api,mode){
  const ctx=await browser.newContext({viewport:mode==="monthly"?{width:360,height:800}:{width:1440,height:900},storageState:await api.storageState(),serviceWorkers:"block"});
  const stats={mode,planMatched:false,formVerified:false,startHTTP:0,providerHTTP:0,returned:false,redirectBlocked:false,mpinEntered:false,otp:false};
+ const external=new Set();
+ const allowedVocabulary=new Set(("merchant credentials information not sufficient insufficent insufficient incomplete details provided are provided your password incorrect correct response success successful successfully failed failure gateway service error wrong unavailable unexpected technical issue please try again later retry payment jazz cash jazzcash online wallet linking linked link mobile number msisdn request transaction invalid token valid enter provide submit details mpin otp one time confirm continue proceed cancel accept decline authorize authorise activate approve pay now payment test secure account simulator sandbox select yes no ok done send reset redirect back next home shop return unable system process at this time redirecting wait page going to the you will be redirected automatically click here if browser javascript phone digits pin code required sent sms verification hash or expiry expired has been already processing message information blocked contact customer support helpline session cannot be completed information misssing missing access denied timeout timed out press app notification notification sent approve from device log in registered mobile application kindly response status check network server gateway pending ussd popup for push within seconds minutes enter email address enabled accept terms conditions name cnic last your data authenticated authentication enrolled enrolled not activated transaction id provider unique validation error unable identify resolve country forbidden limit reached enabled rejected no record found bank wallet account exist bad format amount reason initiate ready initiate generated at moment operation completed redirect login retry resend validate verify continue").split(" "));
+ const words=value=>value.toLowerCase().match(/[a-z]+/g)?.filter(word=>allowedVocabulary.has(word)).slice(0,90)??[];
+ const providerResponses=[];
  await ctx.route("**/*",r=>{
    const dest=new URL(r.request().url());
    if(dest.origin===sandbox&&!stats.formVerified)return r.abort();
    if(dest.origin===billing&&!stats.formVerified)return r.abort();
    if(originOK(r.request().url()))return r.continue();
+   if(stats.formVerified)external.add(["cdn.jsdelivr.net","ajax.googleapis.com","code.jquery.com","cdnjs.cloudflare.com","stackpath.bootstrapcdn.com","www.google.com","fonts.googleapis.com"].includes(dest.hostname)?dest.hostname:"other-"+r.request().resourceType());
    if(r.request().isNavigationRequest())stats.redirectBlocked=true;
    return r.abort();
  });
  const p=await ctx.newPage();
+ p.on("pageerror",()=>{if(stats.formVerified)stats.jsErrors=(stats.jsErrors||0)+1});
+ p.on("dialog",async d=>{stats.notice=words(d.message());await d.dismiss()});
  p.setDefaultTimeout(15000);
  p.on("response",res=>{
    const url=new URL(res.url());
+   if(url.origin===sandbox&&providerResponses.length<24)providerResponses.push([res.request().resourceType(),res.status()]);
    if(res.request().isNavigationRequest()){
     if(url.origin===sandbox)stats.providerHTTP=res.status();
     if([billing,web].includes(url.origin)&&stats.providerHTTP)stats.returned=true;
@@ -84,6 +92,10 @@ async function portal(browser,api,mode){
      if(stats.redirectBlocked||stats.returned)break;
      if(!p.url().startsWith(sandbox+"/"))continue;
      const body=(await p.locator("body").innerText({timeout:4000})).toLowerCase();
+     stats.wordHints=words(body);stats.visibleChars=body.length;
+     stats.iframeCount=await p.locator("iframe").count();
+     stats.actions=(await p.locator('button:visible,a:visible,input[type=submit]:visible').evaluateAll(els=>els.map(x=>x.textContent||x.getAttribute('aria-label')||x.value||"").slice(0,12))).map(words);
+     stats.hasMpin=/m[- ]?pin/.test(body);
      stats.merchantError=/insufficient merchant|invalid merchant|merchant.{1,45}(?:invalid|missing|incorrect|not found)/.test(body);
      stats.authError=/invalid hash|invalid password|authentication fail/.test(body);
      stats.walletError=/invalid mobile|invalid msisdn|invalid wallet|already linked/.test(body);
@@ -106,7 +118,7 @@ async function portal(browser,api,mode){
    }
    return stats;
  }catch(e){stats.line=e.stack?.match(/sandbox.mjs:(\d+)/)?.[1];stats.transportError=e.message?.match(/net::[A-Z_]+/)?.[0]??e.name;return stats}
- finally{log("SANDBOX_VISIT",stats);await ctx.close()}
+ finally{log("SANDBOX_VISIT",stats);log("HOSTED_ASSETS",{mode,blocked:[...external],providerResponses});await ctx.close()}
 }
 async function test(browser,f){
  const mode=f.mode,planCode="premium-"+mode,minor=mode==="monthly"?99000:499900;
