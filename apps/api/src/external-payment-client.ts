@@ -121,7 +121,7 @@ export const ExternalPaymentStatusSchema = z
         last_success_at: z.string().datetime().nullable().optional(),
       })
       .passthrough(),
-    subscriptions: z.array(ExternalSubscriptionSchema).default([]),
+    subscriptions: z.array(ExternalSubscriptionSchema),
   })
   .passthrough();
 

@@ -26,3 +26,10 @@ describe("Premium unsubscribe profile lock", () => {
     expect(source).not.toContain("/api/v1/billing/payments");
   });
 });
+
+it("delegates cancellation to the server once, including billing-only subscriptions", () => {
+  expect(source).not.toContain("/api/v1/billing/subscriptions/");
+  expect(source).toContain("/api/v1/commercial/premium/unsubscribe");
+  expect(source).toContain("premiumActive || subscription");
+  expect(source).not.toContain("billing?.subscriptions[0]");
+});

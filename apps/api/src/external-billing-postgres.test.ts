@@ -3,6 +3,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { createDatabaseClient } from "@skillup/database";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { createCommercialService } from "./commercial.js";
 import { readApiConfig } from "./config.js";
 import { createExternalBillingService } from "./external-billing.js";
 import type {
@@ -10,6 +11,7 @@ import type {
   ExternalPaymentPlan,
   ExternalPaymentStatus,
 } from "./external-payment-client.js";
+import { ExternalPaymentRequestError } from "./external-payment-client.js";
 
 const databaseUrl = process.env["DATABASE_URL"];
 const describeWithPostgres = databaseUrl ? describe : describe.skip;
@@ -369,5 +371,217 @@ describeWithPostgres("external payment-service webhook entitlement lifecycle", (
       },
     });
     expect(order.rows[0]?.attribution["omitFromCampaignReport"]).toBeUndefined();
+  });
+});
+
+async function cancellationFixture() {
+  if (!database || !databaseUrl) throw new Error("Missing disposable database");
+  const config = readApiConfig({
+    APP_ENV: "test",
+    PUBLIC_APP_URL: "https://skillup.example",
+    DATABASE_URL: databaseUrl,
+    SESSION_SECRET: "external-billing-test-secret-at-least-32-bytes",
+    FEATURE_PREMIUM_ENABLED: "true",
+    FEATURE_PAYMENT_SERVICE_ENABLED: "true",
+    PAYMENT_SERVICE_BASE_URL: "https://payments.example",
+    PAYMENT_SERVICE_API_KEY: "external-billing-api-key",
+    PAYMENT_SERVICE_WEBHOOK_SECRET: webhookSecret,
+  });
+
+  const pool = database.pool;
+  const userId = randomUUID();
+  const number =
+    "0399" + String(Number.parseInt(userId.slice(0, 7), 16) % 10000000).padStart(7, "0");
+  await pool.query("insert into users (id,status) values ($1,'active')", [userId]);
+  await pool.query(
+    "insert into user_phone_identities (user_id,phone_normalized,phone_display,verified_at,created_at,updated_at) values ($1,$2,$3,now(),now(),now())",
+    [userId, "+92" + number.slice(1), number],
+  );
+  const id = "test-" + randomUUID();
+  const calls: string[] = [];
+  const provider = {
+    state: statusFor("active", "completed", id),
+    cancel: async (target: string) => {
+      provider.state = statusFor("canceled", "completed", target);
+    },
+  };
+  const client: ExternalPaymentClient = {
+    ...fakeClient(() => provider.state),
+    cancelSubscription: async (target) => {
+      calls.push(target);
+      await provider.cancel(target);
+      return {};
+    },
+  };
+  const billing = createExternalBillingService({ pool, config, client, now: () => fixedNow });
+  const premium = (enabled: boolean) =>
+    createCommercialService({
+      pool,
+      config: { ...config, FEATURE_PAYMENT_SERVICE_ENABLED: enabled },
+      paymentClient: client,
+      now: () => new Date(fixedNow.valueOf() + 60000),
+    });
+  const active = async () =>
+    (
+      await pool.query(
+        "select 1 from entitlements where user_id=$1 and status in ('active','grace')",
+        [userId],
+      )
+    ).rows.length;
+  const confirmations = async () =>
+    (
+      await pool.query(
+        "select 1 from commercial_events where user_id=$1 and event_name='premium_unsubscribed'",
+        [userId],
+      )
+    ).rows.length;
+  return {
+    pool,
+    userId,
+    number,
+    id,
+    provider,
+    calls,
+    billing,
+    service: premium(true),
+    local: premium(false),
+    active,
+    confirmations,
+  };
+}
+
+describeWithPostgres("learner unsubscribe reconciliation", () => {
+  it("checks ownership and stops delayed status and activation from undoing cancellation", async () => {
+    const { userId, number, id, provider, calls, billing, service, active, confirmations } =
+      await cancellationFixture();
+    await billing.getStatus(userId);
+    expect(await active()).toBe(1);
+    const other = randomUUID();
+    expect((await service.lookupPremiumByMsisdn(number, other)).subscribed).toBe(false);
+    expect((await service.unsubscribePremiumByMsisdn(number, other)).cancelled).toBe(false);
+    expect(calls).toEqual([]);
+    expect(await service.lookupPremiumByMsisdn(number, userId)).toMatchObject({
+      subscribed: true,
+      planCode: "premium-monthly",
+    });
+    expect((await service.unsubscribePremiumByMsisdn(number, userId)).cancelled).toBe(true);
+    await billing.getStatus(userId);
+    expect((await service.unsubscribePremium(userId)).cancelled).toBe(false);
+    expect(calls).toEqual([id]);
+    expect(await confirmations()).toBe(1);
+    expect(await active()).toBe(0);
+    provider.state = statusFor("active", "completed", id);
+    await expect(billing.getStatus(userId)).rejects.toMatchObject({ statusCode: 503 });
+    await billing.handleWebhook(
+      signedEvent(userId, randomUUID(), "subscription.activated", fixedNow.toISOString()),
+    );
+    expect(await active()).toBe(0);
+    provider.state = statusFor("active");
+    await billing.getStatus(userId);
+    expect(await active()).toBe(1);
+  });
+
+  it.each([
+    "timeout",
+    "unchanged",
+    "missing",
+    "partial",
+    "unknown",
+    "wrong-plan",
+    "readback-outage",
+  ] as const)("never claims success during %s", async (mode) => {
+    const { userId, provider, id, service, calls, billing, active, confirmations } =
+      await cancellationFixture();
+    await billing.getStatus(userId);
+    if (mode === "unknown") provider.state = { ...provider.state, subscriptions: [] };
+    if (mode === "wrong-plan")
+      provider.state = {
+        ...provider.state,
+        subscriptions: provider.state.subscriptions.map((s) => ({ ...s, plan_code: "other" })),
+      };
+    if (mode === "partial")
+      provider.state = {
+        ...provider.state,
+        subscriptions: [...provider.state.subscriptions, ...statusFor("past_due").subscriptions],
+      };
+    provider.cancel = async (target) => {
+      if (mode === "timeout" || (mode === "partial" && target !== id))
+        throw new Error("provider unavailable");
+      if (mode === "readback-outage")
+        Object.defineProperty(provider, "state", {
+          get() {
+            throw new Error("readback failed");
+          },
+        });
+      if (mode === "missing") provider.state = { ...statusFor("canceled"), subscriptions: [] };
+    };
+    await expect(service.unsubscribePremium(userId)).rejects.toMatchObject({ statusCode: 503 });
+    if (mode === "unknown" || mode === "wrong-plan") expect(calls).toEqual([]);
+    expect(await active()).toBe(1);
+    expect(await confirmations()).toBe(0);
+  });
+
+  it("confirms a concurrent provider 404 only on explicit closure and records one cancellation", async () => {
+    const { userId, provider, id, service, billing, active, confirmations } =
+      await cancellationFixture();
+    await billing.getStatus(userId);
+    provider.cancel = async () => {
+      throw new ExternalPaymentRequestError(404, "missing", "missing");
+    };
+    await expect(service.unsubscribePremium(userId)).rejects.toMatchObject({ statusCode: 503 });
+    provider.cancel = async () => {
+      provider.state = statusFor("canceled", "completed", id);
+      throw new ExternalPaymentRequestError(404, "missing", "missing");
+    };
+    const results = await Promise.all([
+      service.unsubscribePremium(userId),
+      service.unsubscribePremium(userId),
+    ]);
+    expect(results.filter((r) => r.cancelled)).toHaveLength(1);
+    expect(await confirmations()).toBe(1);
+    expect(await active()).toBe(0);
+  });
+
+  it("cancels all renewable plans even without a local entitlement", async () => {
+    const { userId, provider, number, service, calls, confirmations } = await cancellationFixture();
+    const states = ["initiated", "trialing", "paused", "past_due", "payment_failed"] as const;
+    provider.state = {
+      ...provider.state,
+      subscriptions: states.flatMap((status) =>
+        statusFor("active").subscriptions.map((s) => ({
+          ...s,
+          plan_code: "yearly",
+          interval: "yearly" as const,
+          status,
+          amount_minor: 499900,
+        })),
+      ),
+    };
+    const ids = provider.state.subscriptions.map((s) => s.id);
+    provider.cancel = async (target) => {
+      provider.state = {
+        ...statusFor("canceled"),
+        subscriptions: provider.state.subscriptions.map((s) =>
+          s.id === target ? { ...s, status: "canceled" as const } : s,
+        ),
+      };
+    };
+    expect((await service.lookupPremiumByMsisdn(number, userId)).planCode).toBe("premium-yearly");
+    expect((await service.unsubscribePremium(userId)).cancelled).toBe(true);
+    expect(calls).toEqual(ids);
+    expect(await confirmations()).toBe(5);
+  });
+
+  it("keeps legacy local cancellation and refuses to skip known upstream renewals", async () => {
+    const { userId, local, service, pool, calls, billing, active } = await cancellationFixture();
+    expect((await local.unsubscribePremium(userId)).cancelled).toBe(false);
+    await billing.getStatus(userId);
+    await expect(local.unsubscribePremium(userId)).rejects.toMatchObject({ statusCode: 503 });
+    expect(await active()).toBe(1);
+    await pool.query("delete from payment_service_subscription_state where user_id=$1", [userId]);
+    expect((await local.unsubscribePremium(userId)).cancelled).toBe(true);
+    expect(await active()).toBe(0);
+    expect(calls).toEqual([]);
+    expect((await service.unsubscribePremium(userId)).cancelled).toBe(true);
   });
 });

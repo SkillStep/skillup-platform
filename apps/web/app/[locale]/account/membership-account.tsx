@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { clearPremiumUnlockedFlag } from "../../../lib/premium-unlock";
 import { withReturnTo } from "../../../lib/return-to";
 import styles from "./account.module.css";
 
@@ -69,6 +70,7 @@ const OPEN_SUBSCRIPTION_STATUSES: readonly BillingSubscription["status"][] = [
   "active",
   "past_due",
   "paused",
+  "payment_failed",
 ];
 
 function dateLabel(value: string): string {
@@ -251,27 +253,8 @@ export function MembershipAccount() {
     setBusy(true);
     setError(null);
     try {
-      const openSubscription =
-        billing?.subscriptions.find(
-          (candidate) =>
-            OPEN_SUBSCRIPTION_STATUSES.includes(candidate.status) &&
-            candidate.status !== "initiated",
-        ) ?? null;
-
-      if (openSubscription) {
-        const cancelResponse = await fetch(
-          `/api/v1/billing/subscriptions/${encodeURIComponent(openSubscription.id)}/cancel`,
-          { method: "POST", credentials: "same-origin" },
-        );
-        if (!cancelResponse.ok && cancelResponse.status !== 404) {
-          const body = (await cancelResponse.json().catch(() => ({}))) as Readonly<{
-            message?: string;
-          }>;
-          setError(body.message ?? "The subscription could not be cancelled.");
-          return;
-        }
-      }
-
+      // The server owns cancellation and confirmation. A separate browser cancellation
+      // can race reconciliation and make a successful unsubscribe look unsuccessful.
       const entitlementResponse = await fetch("/api/v1/commercial/premium/unsubscribe", {
         method: "POST",
         credentials: "same-origin",
@@ -283,18 +266,20 @@ export function MembershipAccount() {
 
       // 409 previously redirected as "success" while Premium stayed Active on profile.
       if (!entitlementResponse.ok) {
-        setError(
-          entitlementBody.message ??
-            (entitlementResponse.status === 409
-              ? "No active Premium subscription was found to unsubscribe. Refresh status and try again."
-              : "Premium could not be unsubscribed."),
-        );
         await loadAccount();
+        setError(
+          entitlementResponse.status === 503
+            ? "Cancellation could not be confirmed. Refresh your status and try again."
+            : (entitlementBody.message ??
+                (entitlementResponse.status === 409
+                  ? "No active Premium subscription was found to unsubscribe. Refresh status and try again."
+                  : "Premium could not be unsubscribed.")),
+        );
         return;
       }
       if (entitlementBody.cancelled !== true) {
-        setError("Premium was not cancelled. Refresh status and try again.");
         await loadAccount();
+        setError("Premium was not cancelled. Refresh status and try again.");
         return;
       }
 
@@ -305,6 +290,7 @@ export function MembershipAccount() {
         }).catch(() => undefined);
       }
 
+      clearPremiumUnlockedFlag();
       window.location.assign("/en/pricing?unsubscribed=1");
     } catch {
       setError("Unsubscribe could not be completed. Check your connection and try again.");
@@ -321,9 +307,7 @@ export function MembershipAccount() {
   const subscription =
     billing?.subscriptions.find((candidate) =>
       OPEN_SUBSCRIPTION_STATUSES.includes(candidate.status),
-    ) ??
-    billing?.subscriptions[0] ??
-    null;
+    ) ?? null;
   // SkillUp Premium access is entitlement-authoritative. Do not keep the profile
   // "Active" from a stale external billing subscription after Unsubscribe.
   const premiumActive = Boolean(entitlement && ["active", "grace"].includes(entitlement.status));
@@ -363,10 +347,10 @@ export function MembershipAccount() {
         ) : null}
 
         <div className={styles["actions"]}>
-          {premiumActive ? (
+          {premiumActive || subscription ? (
             <>
               <span className={`${styles["button"]} ${styles["secondary"]}`} aria-current="true">
-                Subscribed
+                {premiumActive ? "Subscribed" : "Billing subscription open"}
               </span>
               <button
                 className={`${styles["button"]} ${styles["dangerButton"]}`}

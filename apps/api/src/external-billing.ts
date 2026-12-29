@@ -30,6 +30,7 @@ import {
   premiumAttributionJson,
   sanitizePremiumAttribution,
 } from "./premium-attribution.js";
+import { cancelledBefore } from "./premium-cancellation.js";
 import { requireAuthenticatedLearner, requireTrustedRequestOrigin } from "./request-auth.js";
 
 const LocalPlanCodeSchema = z.enum(["premium-monthly", "premium-yearly"]);
@@ -597,6 +598,24 @@ export function createExternalBillingService(
       ) {
         await connection.query("commit");
         return { stale: true };
+      }
+
+      // A status poll or webhook may have read its snapshot before unsubscribe committed.
+      // Reject that snapshot under the same user lock, without blocking a new subscription.
+      if (
+        subscription &&
+        OPEN_BILLING_STATUSES.has(subscription.status) &&
+        (await cancelledBefore(connection, userId, subscription.id))
+      ) {
+        if (input.eventCreatedAt) {
+          await connection.query("commit");
+          return { stale: true };
+        }
+        throw new BillingRequestError(
+          503,
+          "stale_subscription",
+          "Refresh the subscription status.",
+        );
       }
 
       let entitlementId = state.entitlement_id;

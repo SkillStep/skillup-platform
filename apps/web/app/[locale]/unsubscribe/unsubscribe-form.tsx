@@ -5,6 +5,7 @@ import { type ReactElement, useId, useState } from "react";
 
 import { isValidJazzCashMsisdn } from "../../../lib/jazzcash-checkout";
 import { clearPremiumUnlockedFlag } from "../../../lib/premium-unlock";
+import { withReturnTo } from "../../../lib/return-to";
 import styles from "../account-flow.module.css";
 
 type LookupSuccess = Readonly<{
@@ -60,6 +61,14 @@ export function UnsubscribeForm(): ReactElement {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ msisdn: normalized }),
       });
+      if (response.status === 401) {
+        window.location.assign(withReturnTo("/en/sign-in", "/en/unsubscribe"));
+        return;
+      }
+      if (response.status === 503) {
+        setError("We could not confirm your subscription status. Please try again.");
+        return;
+      }
       const body = (await response.json().catch(() => ({}))) as LookupSuccess | ApiErrorBody;
 
       if (response.status === 404 || body.subscribed === false) {
@@ -104,6 +113,14 @@ export function UnsubscribeForm(): ReactElement {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ msisdn: normalized, confirm: true }),
       });
+      if (response.status === 401) {
+        window.location.assign(withReturnTo("/en/sign-in", "/en/unsubscribe"));
+        return;
+      }
+      if (response.status === 503) {
+        setError("We could not confirm your subscription status. Please try again.");
+        return;
+      }
       const body = (await response.json().catch(() => ({}))) as Readonly<{
         cancelled?: boolean;
         message?: string;
@@ -138,7 +155,7 @@ export function UnsubscribeForm(): ReactElement {
       <p className={styles["cardLead"]}>
         {step === "confirm"
           ? `Are you sure you want to cancel your ${planLabel(planCode)} subscription? Premium features will be locked immediately.`
-          : "Enter the JazzCash mobile number used for SkillUp Premium. No sign-in is required."}
+          : "Enter the mobile number linked to your Premium account. Sign in to verify ownership."}
       </p>
 
       {error ? (
