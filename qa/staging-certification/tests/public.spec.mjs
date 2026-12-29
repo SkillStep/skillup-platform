@@ -34,8 +34,12 @@ for (const [slug, title] of skills) {
     const destination = await levels.first().getAttribute("href");
     expect(destination).toMatch(/^\/en\/learn\/[0-9a-f-]{36}$/);
     expect(await page.locator('script[type="application/ld+json"]').count()).toBeGreaterThan(0);
+    const session = page.waitForResponse(
+      (res) => res.url().endsWith("/api/v1/auth/session") && res.status() === 401,
+    );
     await levels.first().click();
-    await page.waitForURL(/\/en\/sign-in(?:\?|$)/);
+    await session;
+    await page.waitForURL(/\/en\/sign-in(?:\?|$)/, { waitUntil: "domcontentloaded" });
     expect(new URL(page.url()).searchParams.get("returnTo")).toBe(destination);
   });
 }
