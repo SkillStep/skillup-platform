@@ -1,0 +1,31 @@
+name: Phase 2 Codistan public regression
+on:
+  push:
+    branches: [qa/phase2-guest-staging-20261229]
+    paths: ['.github/workflows/phase2-guest-checks.yml','qa/staging-certification/*320*']
+permissions:
+  contents: read
+jobs:
+  public-staging:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/phase2-guest-staging-20261229'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: qa/staging-certification
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Verify both public release pins and install Chromium
+        run: |
+          for path in /api/health /api/v1/health; do
+            curl --max-time 15 -fsS "https://skillupshop.codistan.org$path" | jq -e '.status=="ok" and .releaseSha=="2c031cc3551c4102a01de7aca628bf3deb0cbd6e"'
+          done
+          npm install --no-audit --no-fund --ignore-scripts --workspaces=false
+          node_modules/.bin/playwright install chromium
+      - name: Desktop and emulated touch phone public regression
+        run: node_modules/.bin/playwright test --config=public320.config.mjs
