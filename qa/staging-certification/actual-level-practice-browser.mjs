@@ -480,9 +480,7 @@ try {
           (expected === "Correct" ? "10" : "0") + " of 10 points awarded.",
         );
         const controls = (await feedback.textContent()).replace(content, "");
-        assert.ok(
-          !/manual review|saved for review|points points|awaiting review/i.test(controls),
-        );
+        assert.ok(!/manual review|saved for review|points points|awaiting review/i.test(controls));
         assert.equal(
           await page
             .getByRole("progressbar", { name: "Challenges completed in this level" })
