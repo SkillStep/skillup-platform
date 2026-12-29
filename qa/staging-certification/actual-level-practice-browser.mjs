@@ -208,9 +208,14 @@ try{
     const feedback=page.locator('div[role="status"][tabindex="-1"]');await feedback.waitFor({state:"visible"});
     assert.ok(await feedback.getByText(expected,{exact:true}).isVisible());await page.waitForFunction(()=>document.activeElement===document.querySelector('div[role="status"][tabindex="-1"]'));feedbackFocus++;
     if(phaseOne){
-     const text=await feedback.textContent();
-     assert.ok(text.includes("Expected answer: ")&&text.includes(q.explanation));
-     assert.ok(!/manual review|saved for review|points points/i.test(text));
+     // Some AI workflow lessons explicitly teach manual review. Check the
+     // grading status and award separately from the authored answer text.
+     const explanation=feedback.locator("p").nth(1);
+     const content=await explanation.textContent();
+     assert.ok(content.startsWith("Expected answer: ")&&content.endsWith(q.explanation));
+     assert.equal(await feedback.locator("p").nth(2).textContent(),(expected==="Correct"?"10":"0")+" of 10 points awarded.");
+     const controls=(await feedback.textContent()).replace(content,"");
+     assert.ok(!/manual review|saved for review|points points|awaiting review/i.test(controls));
      assert.equal(await page.getByRole("progressbar",{name:"Challenges completed in this level"}).getAttribute("aria-valuenow"),String(i+Number(expected==="Correct")));
     }
     assert.ok((await feedback.textContent()).length>30);await noOverflow(page);
