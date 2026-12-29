@@ -18,4 +18,3 @@ test -s "$STAGING_SSH_KNOWN_HOSTS_FILE" || { echo 'Unverified staging host'; exi
 remote() {
   ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$STAGING_SSH_KNOWN_HOSTS_FILE" -o GlobalKnownHostsFile=/dev/null -i "$STAGING_SSH_KEY_FILE" -o ConnectTimeout=15 "$STAGING_SSH_USER@$STAGING_HOST" "$@"
 }
-export STAGING_SSH_BRIDGE_HOST="$STAGING_HOST" STAGING_SSH_BRIDGE_USER="$STAGING_SSH_USER"
