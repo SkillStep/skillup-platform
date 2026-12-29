@@ -1,0 +1,145 @@
+name: Verify original unsubscribe on the exact running staging image ID offline
+on:
+  push:
+    branches: [qa/check-staging-before-unsub-320-20261229]
+    paths: ['.github/workflows/qa-unsubbefore-320.yml']
+permissions:
+  contents: read
+concurrency:
+  group: unsub-321-audit
+  cancel-in-progress: false
+jobs:
+  verify-staging:
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/check-staging-before-unsub-320-20261229'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: codistan-staging
+    steps:
+      - name: Verify original unsubscribe on the exact running staging image ID offline
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 5m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            EXPECTED_RELEASE=f992148514818fd0c10457e4cded3974bca870d0
+            export EXPECTED_RELEASE
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl --fail --silent --show-error --max-time 10 "$endpoint" |
+                python3 -c 'import json,os,sys; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"]'
+            done
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            test -n "$api_id" && test -n "$web_id"
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED_RELEASE"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED_RELEASE"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+
+            pg=skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            docker exec "$pg" sh -ec 'test "$POSTGRES_DB" = skillup_staging && test "$POSTGRES_USER" = skillup_staging'
+            image="$(docker inspect -f '{{.Image}}' "$pg")"
+            artifact="$(docker inspect -f '{{.Image}}' "$api_id")"
+            test "$artifact" = "$(docker image inspect -f '{{.Id}}' "ghcr.io/skillstep/skillup-platform-api:$EXPECTED_RELEASE")"
+            test "$(docker exec --user node "$api_id" node -p "process.env.RELEASE_SHA")" = "$EXPECTED_RELEASE"
+            revision="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$artifact")"
+            if [ "$revision" = "$EXPECTED_RELEASE" ]; then echo 'Embedded revision matches'
+            elif [ "$revision" = unknown ] || [ -z "$revision" ]; then echo 'No embedded revision. Verified running container ID, release tag, API and web identity.'
+            else echo 'Inconsistent embedded revision'; exit 1; fi
+            echo "TEST_IMAGE_ID $artifact"
+            export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+            clone="$(docker run -d --network none --memory 512m --cpus 1 --tmpfs /qa-data:rw,noexec,nosuid,size=384m -e PGDATA=/qa-data/data -e POSTGRES_PASSWORD -e POSTGRES_DB=qa_cancel -e POSTGRES_USER=qa_cancel "$image")"
+            trap 'docker rm -fv "$clone" >/dev/null' EXIT
+            for attempt in $(seq 1 50); do
+              if docker exec "$clone" pg_isready -h 127.0.0.1 -U qa_cancel -d qa_cancel >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            case "$clone" in ""|"$pg") exit 2 ;; esac
+            dump() { docker exec "$pg" pg_dump --no-owner --no-acl -U skillup_staging -d skillup_staging "$@"; }
+            restore() { docker exec -i "$clone" psql -X -q -v ON_ERROR_STOP=1 -U qa_cancel -d qa_cancel >/dev/null; }
+            dump --schema-only --section=pre-data | restore
+            dump --data-only -t public.commercial_plans -t public.commercial_plan_versions | restore
+            dump --schema-only --section=post-data | restore
+            export DATABASE_URL="postgresql://qa_cancel:$POSTGRES_PASSWORD@127.0.0.1:5432/qa_cancel"
+            unset POSTGRES_PASSWORD
+            echo "Isolated schema and two plan tables restored. Network disabled."
+            prior="ghcr.io/skillstep/skillup-platform-api:f992148514818fd0c10457e4cded3974bca870d0"
+            export PRIOR_USERS=0
+            exercise(){
+             docker run --rm -i --read-only --no-healthcheck --memory 256m --network "container:$clone" --user node -e DATABASE_URL -e PRIOR_USERS -e CONTROL_IMAGE="$2" -w /app "$1" node --input-type=module - <<'NODE'
+            import {createDatabaseClient} from "@skillup/database";
+            import {createCommercialService} from "./dist/commercial.js";
+            import {createExternalBillingService} from "./dist/external-billing.js";
+            import {createExternalPaymentClient} from "./dist/external-payment-client.js";
+            import {readApiConfig} from "./dist/config.js";
+            import {randomUUID,randomBytes} from "node:crypto";
+            import assert from "node:assert/strict";
+            const summary=console.log;
+            console.log=()=>{};
+            let db,stage="isolated database";
+            try{
+             const url=process.env.DATABASE_URL;
+             assert.equal(new URL(url).hostname,"127.0.0.1");assert.equal(new URL(url).pathname,"/qa_cancel");
+             db=createDatabaseClient({connectionString:url,maxConnections:3});
+             const pool=db.pool;
+             const original=process.env.CONTROL_IMAGE==="yes";
+             assert.equal((await pool.query("select count(*)::int n from users")).rows[0].n,Number(process.env.PRIOR_USERS));
+             const config=readApiConfig({APP_ENV:"test",PUBLIC_APP_URL:"https://skillup.example",DATABASE_URL:url,SESSION_SECRET:randomBytes(36).toString("hex"),FEATURE_PREMIUM_ENABLED:"true",FEATURE_PAYMENT_SERVICE_ENABLED:"true",PAYMENT_SERVICE_BASE_URL:"https://payments.example",PAYMENT_SERVICE_API_KEY:randomBytes(36).toString("hex"),PAYMENT_SERVICE_WEBHOOK_SECRET:randomBytes(36).toString("hex")});
+             for(const plan of ["monthly","yearly"]){
+               stage="synthetic learner and payment fixture";
+               const id=randomUUID(),first=randomUUID();
+               await pool.query("insert into users(id,status) values($1,'active')",[id]);
+               const amount=plan==="monthly"?99000:499900;
+               const end=new Date(Date.now()+14*86400000).toISOString();
+               let sub=first,state="active",op="missing",cancels=0,reads=0;
+               const client=createExternalPaymentClient(config,async(url,options)=>{
+                 assert.equal(new URL(url).origin,"https://payments.example");
+                 const path=new URL(url).pathname;
+                 if(options.method==="GET" && path==="/v1/users/"+id+"/status"){
+                   reads++;
+                   const item={id:sub,plan_code:plan,amount_minor:amount,step_amount_minor:amount,charge_tier:"full",currency:"PKR",interval:plan,status:state,next_due_at:state==="active"?end:null,current_period_end:end,trial_ends_at:null};
+                   return Response.json({wallet:{status:"linked"},alreadySubscribed:state==="active",status:{wallet_linked:true,subscription_status:state,current_period_paid:true,last_payment_status:"completed"},...(op==="missing"?{}:{subscriptions:[item]})});
+                 }
+                 assert.equal(options.method,"POST");
+                 assert.equal(path,"/v1/subscriptions/"+sub+"/cancel");
+                 cancels++;
+                 if(op==="down")return Response.json({error:"unavailable",message:"unavailable"},{status:503});
+                 if(op==="cancel")state="canceled";
+                 return Response.json({status:"canceled"});
+               });
+               const billing=createExternalBillingService({pool,config,client});
+               const service=createCommercialService({pool,config,paymentClient:client});
+               const count=async()=> (await pool.query("select count(*)::int n from entitlements where user_id=$1 and status in ('active','grace')",[id])).rows[0].n;
+               if(original){
+                 op="cancel";stage="old build baseline";
+                 await billing.getStatus(id);assert.equal(await count(),1);
+                 assert.equal((await service.unsubscribePremium(id)).cancelled,true);assert.equal(await count(),0);
+                 await billing.getStatus(id);assert.equal(await count(),1);assert.equal(cancels,0);
+                 summary("CONTROL_REPRODUCED "+plan+" access returned after refresh, provider cancellation calls 0");
+                 continue;
+               }
+               stage="missing provider list";await assert.rejects(service.unsubscribePremium(id),{statusCode:503});assert.equal(cancels,0);
+               op="down";stage="activate";await billing.getStatus(id);assert.equal(await count(),1);
+               stage="upstream outage";await assert.rejects(service.unsubscribePremium(id),{statusCode:503});assert.equal(await count(),1);
+               op="false";stage="upstream false acknowledgement";await assert.rejects(service.unsubscribePremium(id),{statusCode:503});assert.equal(await count(),1);
+               op="cancel";stage="cancellation readback";const before=reads;
+               assert.equal((await service.unsubscribePremium(id)).cancelled,true);assert.equal(reads-before,2);assert.equal(await count(),0);
+               stage="replay";await billing.getStatus(id);assert.equal((await service.unsubscribePremium(id)).cancelled,false);assert.equal(cancels,3);
+               stage="delayed active";state="active";await assert.rejects(billing.getStatus(id),{statusCode:503});assert.equal(await count(),0);
+               stage="new subscription";sub=randomUUID();await billing.getStatus(id);assert.equal(await count(),1);
+               summary("ISOLATED_BILLING_PASS "+plan+" missing-list outage false-ack confirmed-stop refresh duplicate late-active new-purchase");
+             }
+            }catch(e){console.error("Isolated test halted at "+stage+" "+(e.name||"unknown")+" "+(e.code||"unknown")+" "+(e.stack?.match(/eval1:(\d+)/)?.[1]??"unknown"));process.exitCode=1}
+            finally{if(db)await db.close()}
+
+            NODE
+            }
+            exercise "$artifact" yes
