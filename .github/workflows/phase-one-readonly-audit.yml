@@ -1,4 +1,4 @@
-name: Phase 1 Codistan read-only level inventory
+name: Phase 1 Codistan published practice verification
 on:
   push:
     branches: [qa/phase1-staging-readonly-20261229]
@@ -28,7 +28,7 @@ jobs:
             set -euo pipefail
             umask 077
             cd /opt/skillup
-            EXPECTED_RELEASE=6831437e7e5051b3c0204e701e5270be5a8284f0
+            EXPECTED_RELEASE=bf62f0ca432ac7e1139bb86fe434296129911979
             export EXPECTED_RELEASE
             compose() { docker compose -f docker-compose.staging.yml "$@"; }
             for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
@@ -166,10 +166,39 @@ jobs:
                 console.log("LEVEL_SUMMARY "+JSON.stringify({name,levels:levels.length,distribution,tenByTen:scores,practiceLevels,activePolicy}));
               }
               console.log("AUDIT_SUMMARY "+JSON.stringify({catalog:catalog.length,questions:items.length,practiceQuestions:items.filter(i=>i.practice).length,tenQuestionPracticeLevels:good,exactSet:matches,readOnly:true}));
+              step="independent practice reconciliation";
+              const runs=["52532611596-1"];
+              const reports=[];
+              for(const mode of ["desktop","mobile"]){
+               const names=runs.map(run=>"QA 320 "+mode+" "+run);
+               const flags=(await cn.query(`with testers as (
+                select distinct p.user_id from learner_profiles p
+                join privileged_audit_events e on e.target_id::text=p.user_id::text and e.reason=p.display_name
+                where p.display_name=any($1::text[]) and e.action='staging_qa.premium_ready'
+               ), verified as (
+                select l.level_id,l.id,l.user_id from level_play_sessions l
+                join testers t on t.user_id=l.user_id
+                join learner_level_progress g on g.user_id=l.user_id and g.level_version_id=l.level_version_id and g.best_awarded_points=100
+                join level_session_challenges sc on sc.session_id=l.id
+                join challenge_versions cv on cv.level_version_id=l.level_version_id and cv.id=sc.challenge_version_id and cv.state='published'
+                join challenge_attempts a on a.session_id=l.id and a.user_id=l.user_id and a.challenge_version_id=cv.id
+                where l.state='completed' and l.max_points=100 and l.awarded_points=100 and l.current_challenge_ordinal=10
+                and l.level_version_id=any($2::uuid[]) and a.status='correct' and a.awarded_points=10 and length(a.explanation)>0
+                group by l.level_id,l.id,l.user_id having count(distinct cv.id)=10 and count(distinct cv.type)=7
+               ) select (select count(*)::int from testers) testers, count(distinct level_id)::int complete,
+                (select count(*)::int from auth_sessions a join testers t using(user_id) where a.revoked_at is null) active_logins,
+                (select count(*)::int from learner_password_credentials a join testers t using(user_id)) credentials,
+                (select count(*)::int from entitlements a join testers t using(user_id) where a.status='active') test_grants,
+                (select count(*)::int from user_phone_identities a join testers t using(user_id)) temporary_numbers
+                from verified`,[names,rows.map(x=>x.level_version_id)])).rows[0];
+                console.log("VIEWPORT_RECONCILIATION "+JSON.stringify({mode,...flags}));
+                reports.push(flags);
+              }
               if(!matches || good!==138)process.exitCode=2;
             } catch { console.error("Staging audit halted at "+step);process.exitCode=1; }
             finally {
              if(cn){await cn.query("rollback").catch(()=>{});cn.release();}
              if(db)await db.close();
             }
+            
             NODE
