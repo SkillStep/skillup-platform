@@ -30,10 +30,13 @@ import { Icon } from "./landing-icons";
 
 type CheckoutMode = "jazzcash_wallet_link" | "jazzcash_v11" | "premium_bypass" | null;
 
+const DEFAULT_OFFER_NOTICE =
+  "Subscribe Now click kertay he aaj k din free trial milti hai. Us k bad PKR 990/month inclusive of tax lago hun gay.";
+
 export function LandingSubscribeCard({
   campaign,
   checkoutMode,
-  offerNotice,
+  offerNotice = DEFAULT_OFFER_NOTICE,
   returnPath,
   landing = "mainLanding",
 }: Readonly<{

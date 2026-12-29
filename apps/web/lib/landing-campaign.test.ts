@@ -32,9 +32,9 @@ describe("landing-campaign", () => {
     for (const pack of ["yearly", "2"]) {
       const yearly = planCodeForLanding(pack, "mainLanding");
       expect(landingOfferNotice(yearly, "PKR 990/month")).toContain("PKR 4,999/year");
-      expect(landingOfferNotice(yearly)).not.toContain("990/month");
+      expect(landingOfferNotice(yearly, "PKR 990/month")).not.toContain("990/month");
       const monthly = planCodeForLanding(pack, "landing2");
-      expect(landingOfferNotice(monthly)).toContain("PKR 990/month");
+      expect(landingOfferNotice(monthly, "PKR 990/month")).toContain("PKR 990/month");
       expect(landingOfferNotice(monthly, "Monthly offer")).toBe("Monthly offer");
     }
   });
