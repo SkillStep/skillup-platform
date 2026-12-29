@@ -1,0 +1,79 @@
+name: Compare exact staging packages to the deployed image identities
+on:
+  push:
+    branches: [qa/unsub-image-check-320-20261229]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  digest-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fetch exact image digests and create checksum-protected offline bundle
+        id: bundle
+        shell: bash
+        env:
+          IMAGE_BASE: ghcr.io/skillstep/skillup-platform
+          IMAGE_TAG: f773db123bc21abe631169510cc81597222155e2
+          WEB_DIGEST: sha256:ead6a100fc5dda17565ef1d330d716aebec610fe5f782cdb37b9dadfe55ee8fd
+          API_DIGEST: sha256:e08adfe167ef8aecd3e4008e557541c1b6e0606447aca2afa3f78f984e1c44d7
+          AI_DIGEST: sha256:18ca41aee06c651e61793ac1116aab9c1d17dc3640081ab0804c2aad47bec5a0
+        run: |
+          set -euo pipefail
+          mkdir -p offline
+          : > offline/image-ids.tsv
+
+          fetch_exact_image() {
+            local service="$1"
+            local digest="$2"
+            local tag="${IMAGE_BASE}-${service}:${IMAGE_TAG}"
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+              echo "::error::Invalid manifest digest for $service" >&2
+              exit 1
+            }
+            # Pull using the verified manifest digest, not a mutable staging tag.
+            docker pull "${IMAGE_BASE}-${service}@${digest}"
+            docker tag "${IMAGE_BASE}-${service}@${digest}" "$tag"
+            local image_id
+            image_id="$(docker image inspect --format '{{.Id}}' "$tag")"
+            [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+            printf '%s %s\n' "$tag" "$image_id" >> offline/image-ids.tsv
+          }
+
+          fetch_exact_image web "$WEB_DIGEST"
+          fetch_exact_image api "$API_DIGEST"
+          fetch_exact_image ai-worker "$AI_DIGEST"
+          test "$(wc -l < offline/image-ids.tsv)" -eq 3
+
+          # Save shared layers together; gzip avoids requiring zstd on EC2.
+          docker save \
+            "${IMAGE_BASE}-web:${IMAGE_TAG}" \
+            "${IMAGE_BASE}-api:${IMAGE_TAG}" \
+            "${IMAGE_BASE}-ai-worker:${IMAGE_TAG}" | gzip -1 > offline/images.tar.gz
+          test -s offline/images.tar.gz
+          echo "archive_sha=$(sha256sum offline/images.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "manifest_sha=$(sha256sum offline/image-ids.tsv | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "Verified three pinned images and packed an integrity-checked SSH transfer."
+
+
+          cat offline/image-ids.tsv
+          echo "OFFLINE_BUNDLE_BYTES $(stat -c%s offline/images.tar.gz)"
+          docker run --rm --read-only --network none --no-healthcheck --user node "$IMAGE_BASE-api:$IMAGE_TAG" node --input-type=module -e '
+            import {readFileSync} from "node:fs";
+            import {createHash} from "node:crypto";
+            const h=createHash("sha256");
+            for(const f of ["commercial","external-billing","external-payment-client","premium-cancellation"]){
+              const src=readFileSync("dist/"+f+".js","utf8");
+              if(f==="premium-cancellation"&&!src.includes("cancelAtProvider"))throw Error("Missing cancellation code");
+              h.update(src);
+            }
+            console.log("VERIFIED_API_COMPONENTS",h.digest("hex"));
+          '
+
