@@ -1,0 +1,111 @@
+name: Phase 2 Codistan staging rehearse
+on:
+  push:
+    branches: [qa/phase2-staging-release-20261229]
+    paths: ['.github/workflows/codistan-320.yml', 'ops320/**']
+permissions:
+  contents: read
+concurrency:
+  group: staging-deploy-codistan
+  cancel-in-progress: false
+jobs:
+  recipient:
+    outputs:
+      certificate: ${{ steps.create.outputs.recipient }}
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/phase2-staging-release-20261229'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: codistan-staging
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - id: create
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          EXPECTED: 4d6080a9a7064832f71ddc890e11e7136f6862d6
+        run: bash ops320/release.sh init
+  package:
+    needs: recipient
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    environment: staging
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: SkillStep/aifs-private-assessment-bank
+          ref: a8f18fee4d3cc343c0127947f0120a3df1c2d689
+          token: ${{ secrets.AIFS_PRIVATE_BANK_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: |
+            v2/phase2-20261229
+            v2/level-practice-quality-closure-20261228
+      - name: Authenticate the original files and seal the ten-skill comparison set
+        env:
+          RECIPIENT: ${{ needs.recipient.outputs.certificate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 v2/phase2-20261229/prepare.py >/dev/null
+          base64 -d <<<"$RECIPIENT" > "$RUNNER_TEMP/recipient.pem"
+          test "$(openssl x509 -in "$RUNNER_TEMP/recipient.pem" -subject -noout -nameopt RFC2253)" = "subject=CN=skillup-stage-transfer-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cd v2/phase2-20261229/bundle
+          tar czf - bank-manifest.json banks/*.json |
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/sealed.cms" "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sealed-320
+          path: ${{ runner.temp }}/sealed.cms
+          retention-days: 1
+          if-no-files-found: error
+  rehearse:
+    needs: package
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/phase2-staging-release-20261229'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    environment: codistan-staging
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@v4
+        with:
+          name: sealed-320
+          path: ${{ runner.temp }}
+      - id: first
+        name: Protected Codistan rehearse
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          EXPECTED: 4d6080a9a7064832f71ddc890e11e7136f6862d6
+        run: bash ops320/release.sh rehearse
+  cleanup:
+    if: always() && needs.recipient.result == 'success'
+    needs: [recipient, rehearse]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: codistan-staging
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - name: Remove one-time encryption key
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+        run: |
+          source ops320/ssh.sh
+          tag="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$tag" =~ ^[0-9]+-[0-9]+$ ]]
+          remote "set -eu; cd /dev/shm/skillup-320-$tag; rm -f key cert; rmdir /dev/shm/skillup-320-$tag"
+
