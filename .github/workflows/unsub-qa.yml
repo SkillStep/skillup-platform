@@ -1,0 +1,55 @@
+name: Unsubscribe isolated checks
+on:
+  push:
+    branches: [qa/unsub-diagnostics-320-20261229]
+permissions:
+  contents: read
+env:
+  QA_PHASE_ONE: "0"
+  APP_ENV: test
+  DEPLOYMENT_ENVIRONMENT: test
+  DATABASE_URL: postgresql://lp_fixture:fixture_only@127.0.0.1:5432/lp_fixture
+  POSTGRES_DB: lp_fixture
+  POSTGRES_USER: lp_fixture
+  POSTGRES_PASSWORD: fixture_only
+  FEATURE_AI_GENERATION_ENABLED: "false"
+  AI_PROVIDER: disabled
+  AI_FALLBACK_PROVIDER: disabled
+  EMAIL_PROVIDER: disabled
+  PUBLIC_APP_URL: http://127.0.0.1:3000
+  API_BASE_URL: http://127.0.0.1:3001
+  SESSION_SECRET: only-disposable-qa-session-secret-not-a-real-secret
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Prepare disposable fixtures
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@11.17.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec biome check --write 'apps/api/src/commercial.ts' 'apps/api/src/external-billing.ts' 'apps/api/src/external-billing-postgres.test.ts' 'apps/web/app/[locale]/account/membership-account.tsx' 'apps/web/app/[locale]/unsubscribe/unsubscribe-form.tsx' 'apps/web/app/[locale]/unsubscribe/unsubscribe-form.test.ts' 'apps/web/app/[locale]/account/membership-unsubscribe.test.ts' 'apps/api/src/premium-cancellation.ts' 'apps/web/app/[locale]/unsubscribe/page.tsx' || true
+          printf 'PATCH320='
+          git diff --binary -- apps/api/src apps/web/app | gzip -c |base64 -w0
+          echo
+          docker compose -f infra/compose.yaml up -d postgres
+          pnpm shared:build
+          pnpm db:wait
+          pnpm db:migrate
+          pnpm db:seed
+      - name: Type checks and billing regression
+        run: |
+          failure=0
+          pnpm --filter @skillup/api typecheck || failure=1
+          pnpm --filter @skillup/api exec vitest run src/external-billing-postgres.test.ts src/commercial.test.ts || failure=1
+          pnpm --filter @skillup/web typecheck || failure=1
+          pnpm --filter @skillup/web exec vitest run membership-unsubscribe unsubscribe-form || failure=1
+          exit "$failure"

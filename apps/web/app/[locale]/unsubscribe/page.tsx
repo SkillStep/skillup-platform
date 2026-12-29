@@ -45,7 +45,7 @@ export default async function UnsubscribePage({ params }: PageProps) {
               subscription, you will confirm before Premium is cancelled.
             </p>
             <ul className={styles["commitments"]} aria-label="Unsubscribe commitments">
-              <li>Works for guest pay-first checkouts (no sign-in required)</li>
+              <li>Sign in with your SkillUp account to verify ownership</li>
               <li>Confirmation required before cancellation</li>
               <li>Premium features lock immediately after a successful unsubscribe</li>
             </ul>

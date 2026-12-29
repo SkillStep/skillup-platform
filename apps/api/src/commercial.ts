@@ -10,6 +10,8 @@ import {
   isJazzCashV11CheckoutEnabled,
   isPremiumCheckoutBypassEnabled,
 } from "./config.js";
+import { createExternalPaymentClient, type ExternalPaymentClient } from "./external-payment-client.js";
+import { cancelAtProvider, recordCancellation, remotePremiumPlan } from "./premium-cancellation.js";
 import type { JazzCashCpsClient } from "./jazzcash-cps.js";
 import { verifyJazzCashV11SecureHash } from "./jazzcash-v11.js";
 import {
@@ -145,17 +147,19 @@ export type CommercialService = Readonly<{
     userId: string,
   ) => Promise<Readonly<{ entitlement: Entitlement | null; cancelled: boolean }>>;
   /**
-   * Guest / pay-first unsubscribe: resolve learner by JazzCash MSISDN and report
+   * Verify ownership for a pay-first learner and report
    * whether an active/grace Premium entitlement exists. Does not mutate state.
    */
   lookupPremiumByMsisdn: (
     msisdn: string,
+    learnerId: string,
   ) => Promise<Readonly<{ subscribed: boolean; planCode: string | null }>>;
   /**
-   * Guest / pay-first unsubscribe confirm: cancel Premium for the JazzCash MSISDN owner.
+   * Confirm cancellation only for the authenticated owner.
    */
   unsubscribePremiumByMsisdn: (
     msisdn: string,
+    learnerId: string,
   ) => Promise<Readonly<{ entitlement: Entitlement | null; cancelled: boolean }>>;
   recordOfferView: (input: {
     userId: string | null;
@@ -221,10 +225,8 @@ async function resolveUserIdByJazzCashMsisdn(
        from jazzcash_wallet_links wl
        join users u on u.id = wl.user_id
       where wl.msisdn in ($1, $2)
-        and u.status = 'active'
-      order by
-        case when wl.status = 'active' then 0 else 1 end,
-        wl.updated_at desc
+        and u.status = 'active' and wl.status = 'active'
+      order by wl.updated_at desc
       limit 1`,
     [variants.digits, variants.phoneDisplay],
   );
@@ -520,10 +522,15 @@ export function createCommercialService(
     pool: DatabaseClient["pool"];
     config: ApiConfig;
     jazzCashCps?: JazzCashCpsClient;
+    paymentClient?: Pick<ExternalPaymentClient, "getStatus" | "cancelSubscription">;
     now?: () => Date;
   }>,
 ): CommercialService {
   const now = options.now ?? (() => new Date());
+
+  const paymentClient = options.config.FEATURE_PAYMENT_SERVICE_ENABLED
+    ? (options.paymentClient ?? createExternalPaymentClient(options.config))
+    : undefined;
 
   const service: CommercialService = {
     listPlans: async () => {
@@ -1248,10 +1255,14 @@ export function createCommercialService(
     },
 
     unsubscribePremium: async (userId) => {
+      const proof = paymentClient
+        ? await cancelAtProvider(options.config, paymentClient, userId)
+        : null;
       const cancelledAt = now();
       const connection = await options.pool.connect();
       try {
         await connection.query("begin");
+        const remoteCancelled = await recordCancellation(connection, userId, proof);
         // Cancel every active/grace entitlement. Leaving any one active keeps Premium
         // visible on User Profile after Unsubscribe.
         const locked = await connection.query<{
@@ -1291,7 +1302,7 @@ export function createCommercialService(
             [userId, cancelledAt],
           );
           await connection.query("commit");
-          return { entitlement: null, cancelled: false };
+          return { entitlement: null, cancelled: remoteCancelled };
         }
 
         for (const row of locked.rows) {
@@ -1366,16 +1377,18 @@ export function createCommercialService(
       }
     },
 
-    lookupPremiumByMsisdn: async (msisdn) => {
+    lookupPremiumByMsisdn: async (msisdn, learnerId) => {
       const userId = await resolveUserIdByJazzCashMsisdn(options.pool, msisdn);
-      if (!userId) return { subscribed: false, planCode: null };
-      const planCode = await activePremiumPlanCode(options.pool, userId);
+      if (!userId || learnerId !== userId) return { subscribed: false, planCode: null };
+      const planCode =
+        (await activePremiumPlanCode(options.pool, userId)) ??
+        (paymentClient ? await remotePremiumPlan(options.config, paymentClient, userId) : null);
       return { subscribed: planCode !== null, planCode };
     },
 
-    unsubscribePremiumByMsisdn: async (msisdn) => {
+    unsubscribePremiumByMsisdn: async (msisdn, learnerId) => {
       const userId = await resolveUserIdByJazzCashMsisdn(options.pool, msisdn);
-      if (!userId) return { entitlement: null, cancelled: false };
+      if (!userId || learnerId !== userId) return { entitlement: null, cancelled: false };
       return service.unsubscribePremium(userId);
     },
 
@@ -1412,7 +1425,7 @@ export function registerCommercialRoutes(
     forwardJazzCashIpn?: (fields: Readonly<Record<string, string>>) => Promise<ForwardedIpn>;
   }>,
 ): void {
-  // Guest unsubscribe by JazzCash MSISDN (pay-first). Bound per requester fingerprint.
+  // The MSISDN identifies a plan. Only an authenticated owner may view or cancel it.
   const unsubscribeByMsisdnLimit = new BoundedRateLimitStore({
     windowMs: 15 * 60_000,
     maxRequests: 20,
@@ -1490,8 +1503,9 @@ export function registerCommercialRoutes(
   app.post("/v1/commercial/premium/unsubscribe/lookup", async (request, reply) => {
     requireTrustedRequestOrigin(request, options.config);
     enforceUnsubscribeMsisdnRateLimit(request);
+    const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
     const body = MsisdnLookupSchema.parse(request.body);
-    const result = await options.commercialService.lookupPremiumByMsisdn(body.msisdn);
+    const result = await options.commercialService.lookupPremiumByMsisdn(body.msisdn, learner.id);
     if (!result.subscribed) {
       return reply.status(404).send({
         error: "not_subscribed",
@@ -1510,8 +1524,9 @@ export function registerCommercialRoutes(
   app.post("/v1/commercial/premium/unsubscribe/confirm", async (request, reply) => {
     requireTrustedRequestOrigin(request, options.config);
     enforceUnsubscribeMsisdnRateLimit(request);
+    const learner = await requireAuthenticatedLearner(request, options.config, options.authService);
     const body = MsisdnUnsubscribeConfirmSchema.parse(request.body);
-    const result = await options.commercialService.unsubscribePremiumByMsisdn(body.msisdn);
+    const result = await options.commercialService.unsubscribePremiumByMsisdn(body.msisdn, learner.id);
     if (!result.cancelled) {
       return reply.status(409).send({
         error: "not_subscribed",

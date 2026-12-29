@@ -30,3 +30,10 @@ describe("public Unsubscribe by JazzCash MSISDN", () => {
     expect(page).toContain("robots: { index: false, follow: false, noarchive: true }");
   });
 });
+
+it("returns guests to Unsubscribe after sign-in, without sending their phone in the URL", () => {
+  expect(form.match(/response.status === 401/g)).toHaveLength(2);
+  expect(form).toContain('withReturnTo("/en/sign-in", "/en/unsubscribe")');
+  expect(page).not.toContain("no sign-in required");
+  expect(form).toContain("response.status === 503");
+});
