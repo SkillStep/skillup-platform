@@ -28,6 +28,7 @@ case "$1" in
     tar xzf "$WORK/authenticated.tgz" --no-same-owner -C "$WORK/bank"
     node tools/phase-one-plan.mjs "$WORK/bank" >/dev/null
     echo "Source integrity passed for 6 skills and 1380 questions"
+    if [ "$operation" != rehearse ]; then source ops320/auth.sh; fi
     if [ "$operation" != check ]; then
       cp tools/level-practice-{scope,preflight}.mjs tools/sql/level-practice-audit.sql ops320/catalog.mjs "$WORK/"
       tar czf - -C "$WORK" bank catalog.mjs level-practice-scope.mjs level-practice-preflight.mjs level-practice-audit.sql |
