@@ -48,7 +48,7 @@ test("Invalid number stays on form with accessible feedback and no request",asyn
  await page.goto('/en/unsubscribe');
  await page.getByLabel("JazzCash mobile number").fill("12345");
  await page.getByRole("button",{name:"Unsubscribe",exact:true}).click();
- await expect(page.getByRole('alert')).toContainText("valid JazzCash");
+ await expect(page.locator('section[aria-labelledby=unsubscribe-card-title]').getByRole('alert')).toContainText("valid JazzCash");
  expect(requests).toBe(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(2);
 });
@@ -64,11 +64,11 @@ test("Controlled form responses prevent false success on provider failure or ina
  await expect(page.getByText(/cancel your Premium Yearly/)).toBeVisible();
  const cancel=page.getByRole('button',{name:/Yes, cancel/});
  await cancel.click();
- await expect(page.getByRole('alert')).toContainText(/try again/i);
+ await expect(page.locator('section[aria-labelledby=unsubscribe-card-title]').getByRole('alert')).toContainText(/try again/i);
  await cancel.click();
- await expect(page.getByRole('alert')).toContainText(/could not be completed/i);
+ await expect(page.locator('section[aria-labelledby=unsubscribe-card-title]').getByRole('alert')).toContainText(/could not be completed/i);
  await cancel.click();
- await expect(page.getByRole('alert')).toContainText(/active subscription/i);
+ await expect(page.locator('section[aria-labelledby=unsubscribe-card-title]').getByRole('alert')).toContainText(/active subscription/i);
  await expect(page.getByLabel("JazzCash mobile number")).toBeVisible();
  expect(new URL(page.url()).pathname).toEqual('/en/unsubscribe');
  expect(confirmations).toBe(3);
