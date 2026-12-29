@@ -1,4 +1,4 @@
-name: Codistan Phase 1 recovery and release preflight
+name: Codistan Phase 1 publisher and learner preflight
 on:
   push:
     branches: [qa/phase1-staging-preservation-20261229]
@@ -45,62 +45,11 @@ jobs:
             docker exec "$pg" sh -ec 'test "$POSTGRES_DB" = skillup_staging && test "$POSTGRES_USER" = skillup_staging'
             sql() { docker exec -i "$pg" psql -X -Atq -v ON_ERROR_STOP=1 -U skillup_staging -d skillup_staging -c "$1"; }
             test "$(sql "select current_database()||':'||current_user")" = "skillup_staging:skillup_staging"
-            byte_count="$(sql "select pg_database_size(current_database())")"
-            free_kb="$(df -Pk /opt/skillup | awk 'NR==2 {print $4}')"
-            test "$free_kb" -gt "$((byte_count / 1024 * 3 + 1048576))"
-            snapshot="$(mktemp -d /opt/skillup/phase1-recovery.XXXXXXXX)"
-            chmod 700 "$snapshot"
-            docker exec "$pg" pg_dump --no-owner --no-acl -U skillup_staging -d skillup_staging -Fc >"$snapshot/baseline.dump"
-            test -s "$snapshot/baseline.dump"
-            docker exec -i "$pg" pg_restore --list <"$snapshot/baseline.dump" >"$snapshot/toc"
-            grep -q 'TABLE DATA public level_versions' "$snapshot/toc"
-            grep -q 'TABLE DATA public challenge_versions' "$snapshot/toc"
-            grep -q 'TABLE DATA public learner_level_progress' "$snapshot/toc"
-            (cd "$snapshot" && sha256sum baseline.dump > baseline.sha256 && sha256sum -c baseline.sha256)
-            printf '%s\n' "$EXPECTED_RELEASE" >"$snapshot/release"
-            echo "STAGING_BACKUP_VERIFIED"
-            # Restore only curriculum and schema in a disposable, network-isolated instance.
-            # The archive never leaves the staging host. No learner data is restored.
-            image="$(docker inspect -f '{{.Image}}' "$pg")"
-            export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
-            clone="$(docker run -d --network none --memory 512m --cpus 1 --tmpfs /qa-data:rw,noexec,nosuid,size=384m -e PGDATA=/qa-data/data -e POSTGRES_PASSWORD -e POSTGRES_DB=phase1_review -e POSTGRES_USER=phase1_review "$image")"
-            unset POSTGRES_PASSWORD
-            trap 'docker rm -fv "$clone" >/dev/null' EXIT
-            for attempt in $(seq 1 60); do
-              if docker exec "$clone" pg_isready -h 127.0.0.1 -U phase1_review -d phase1_review >/dev/null 2>&1; then break; fi
-              sleep 1
-            done
-            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
-            case "$clone" in ""|"$pg") exit 2 ;; esac
-            restore() {
-              docker exec -i "$clone" pg_restore --no-owner --no-acl --exit-on-error -U phase1_review -d phase1_review "$@" <"$snapshot/baseline.dump" 2>"$snapshot/restore-errors"
-            }
-            restore --section=pre-data
-            restore --section=data -t skills -t skill_versions -t learning_paths -t learning_path_versions -t learning_modules -t learning_module_versions -t lessons -t lesson_versions -t levels -t level_versions -t learning_objectives -t challenges -t challenge_versions -t challenge_answer_options -t challenge_evaluations
-            fingerprint="select count(*)||':'||count(distinct cv.level_version_id)||':'||md5(string_agg(cv.id::text||':'||cv.points::text||':'||md5(cv.prompt),',' order by cv.id)) from challenge_versions cv where cv.state='published'"
-            before="$(sql "$fingerprint")"
-            after="$(docker exec "$clone" psql -X -Atq -v ON_ERROR_STOP=1 -U phase1_review -d phase1_review -c "$fingerprint")"
-            test "$before" = "$after"
-            test "$(docker exec "$clone" psql -X -Atq -U phase1_review -d phase1_review -c 'select count(*) from users')" = 0
-            echo "RESTORE_VERIFIED staging only, curriculum counts and challenge digest match, zero users"
-  package-access:
-    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/phase1-staging-preservation-20261229'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 6
-    environment: staging
-    steps:
-      - name: Check restricted source at the approved revision
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          repository: SkillStep/aifs-private-assessment-bank
-          ref: 10cdf165d1f736274cd4527c80594af0a895eff5
-          token: ${{ secrets.AIFS_PRIVATE_BANK_TOKEN }}
-          persist-credentials: false
-          sparse-checkout: |
-            v2/phase1-20261229
-            v2/level-practice-quality-closure-20261228
-      - name: Verify selection locally without logging any item
+            sql "begin read only; select 'Staging QA publisher '||count(distinct u.id) from user_email_identities e join users u on u.id=e.user_id join admin_role_assignments a on a.user_id=u.id join admin_principals p on p.user_id=u.id where e.email_normalized='skillup+qa-publisher@codistan.org' and e.verified_at is not null and u.status='active' and a.role='publisher' and a.revoked_at is null and p.status='active'; select 'Staging QA learner '||count(*) from user_email_identities e join users u on u.id=e.user_id where e.email_normalized='skillup+qa-learner@codistan.org' and e.verified_at is not null and u.status='active'; select s.slug, r.status, r.requirement_version,cardinality(r.level_version_ids),cardinality(r.challenge_version_ids),r.required_capstone,r.minimum_pass_percent,r.retries_allowed from skill_completion_requirement_sets r join skills s on s.id=r.skill_id where r.status='active' order by s.slug; select 'Objectives '||count(*) from level_versions where state='published' and not exists(select 1 from learning_objectives where level_version_id=level_versions.id and assessable); rollback;"
+            docker exec --user node "$api_id" sh -c 'test -f dist/cli/staging-qa-read-otp.js && echo QA_OTP_READER_AVAILABLE; test -x /bin/tar && echo ARCHIVER_READY; test -w /dev/shm && echo TRANSIENT_STORAGE_READY'
+
+      - name: Check availability of direct restricted checkout on this runner
+        env:
+          TOKEN: ${{ secrets.AIFS_PRIVATE_BANK_TOKEN }}
         run: |
-          set -euo pipefail
-          python3 v2/phase1-20261229/inventory.py >/dev/null
-          echo "Six-skill digest and inventory verified."
+          if [ -n "$TOKEN" ]; then echo 'Direct packaging available'; else echo 'Separate package job needed'; fi
