@@ -45,12 +45,24 @@ async function portal(browser,api,mode){
  const p=await ctx.newPage();
  p.on("pageerror",()=>{if(stats.formVerified)stats.jsErrors=(stats.jsErrors||0)+1});
  p.on("dialog",async d=>{stats.notice=words(d.message());await d.dismiss()});
+ p.on("requestfailed",r=>{
+  if(!stats.formVerified||!r.isNavigationRequest())return;
+  stats.failedDocument=r.failure()?.errorText?.match(/net::[A-Z_]+/)?.[0]||"blocked";
+ });
  p.setDefaultTimeout(15000);
  p.on("response",res=>{
    const url=new URL(res.url());
    if(url.origin===sandbox&&providerResponses.length<24)providerResponses.push([res.request().resourceType(),res.status()]);
    if(res.request().isNavigationRequest()){
-    if(url.origin===sandbox)stats.providerHTTP=res.status();
+    if(url.origin===sandbox){
+      stats.providerHTTP=res.status();
+      if(res.headers().location){
+        const loc=new URL(res.headers().location,url);
+        stats.location={secure:loc.protocol==="https:",sandbox:loc.origin===sandbox,billing:loc.origin===billing,web:loc.origin===web,
+         sameDomain:loc.hostname===url.hostname,orchestrator:loc.pathname.startsWith("/payment-orchestrator/"),
+         errorRoute:/error|fail/i.test(loc.pathname),message:words(Array.from(loc.searchParams.values()).join(" "))};
+      }
+    }
     if([billing,web].includes(url.origin)&&stats.providerHTTP)stats.returned=true;
    }
  });
@@ -90,11 +102,19 @@ async function portal(browser,api,mode){
    for(let j=0;j<25;j++){
      await wait(1100);
      if(stats.redirectBlocked||stats.returned)break;
-     if(!p.url().startsWith(sandbox+"/"))continue;
+     if(!p.url().startsWith(sandbox+"/")){
+       stats.stillOnStaging=p.url().startsWith(web+"/");
+       if(stats.failedDocument||stats.startHTTP&&stats.startHTTP!==201)break;
+       continue;
+     }
      const body=(await p.locator("body").innerText({timeout:4000})).toLowerCase();
      stats.wordHints=words(body);stats.visibleChars=body.length;
      stats.iframeCount=await p.locator("iframe").count();
      stats.actions=(await p.locator('button:visible,a:visible,input[type=submit]:visible').evaluateAll(els=>els.map(x=>x.textContent||x.getAttribute('aria-label')||x.value||"").slice(0,12))).map(words);
+     stats.hints=words(await p.title());
+     stats.documentHint=words(await p.locator("body").textContent({timeout:3000}));
+     stats.controls=await p.locator("input").count();
+     stats.scroll=await p.evaluate(()=>document.documentElement.scrollHeight);
      stats.hasMpin=/m[- ]?pin/.test(body);
      stats.merchantError=/insufficient merchant|invalid merchant|merchant.{1,45}(?:invalid|missing|incorrect|not found)/.test(body);
      stats.authError=/invalid hash|invalid password|authentication fail/.test(body);
