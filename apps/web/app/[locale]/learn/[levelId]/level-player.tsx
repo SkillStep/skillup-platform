@@ -211,7 +211,12 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
       try {
         const savedSessionId = window.sessionStorage.getItem(storageKey);
         let loadedSession = savedSessionId ? await restoreSession(savedSessionId) : null;
-        if (!loadedSession) {
+        // Re-resolve a saved legacy session against the current published cohort.
+        // The server keeps the original history and resumes an existing successor.
+        if (
+          !loadedSession ||
+          (isPhaseOneSkill(loadedSession.skillSlug) && loadedSession.challengeCount !== 10)
+        ) {
           window.sessionStorage.removeItem(storageKey);
           loadedSession = await startSession();
         }

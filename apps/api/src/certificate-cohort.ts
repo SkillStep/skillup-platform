@@ -51,6 +51,14 @@ export async function completionPolicy(
         and (r.status = 'active' or a.id is not null
           or (r.status = 'retired' and successor.cutoff is not null
             and successor.cutoff > r.approved_at
+            -- The owner-authorized staging cutover moves new play to a single
+            -- successor. Awards still resolve above, and no evidence is remapped.
+            and not exists (
+              select 1 from skill_completion_requirement_sets live
+               where live.skill_id = r.skill_id and live.status = 'active'
+                 and live.approval_reason like 'Codistan staging | Phase 1 practice #320 | %'
+                 and $4::boolean
+            )
             and exists (
               select 1 from level_play_sessions ls
                where ls.user_id = $1
@@ -62,7 +70,7 @@ export async function completionPolicy(
                     when r.status = 'retired' then 2 else 3 end,
                r.requirement_version asc
       limit 1`,
-    [userId, skillSlug, preferAward],
+    [userId, skillSlug, preferAward, process.env["APP_ENV"] === "staging"],
   );
   return result.rows[0] ?? null;
 }
