@@ -24,7 +24,7 @@ case "$1" in
       rm -f "$STAGING_SSH_KEY_FILE" "$STAGING_SSH_KNOWN_HOSTS_FILE"
     }
     trap cleanup EXIT
-    remote "set -eu; cd $tmp; openssl cms -decrypt -binary -inform DER -inkey key -recip cert" <"$RUNNER_TEMP/sealed.cms" >"$WORK/authenticated.tgz"
+    remote "set -eu; cd $tmp; openssl cms -decrypt -binary -inform DER -inkey key -recip cert; rm -f key cert; rmdir $tmp" <"$RUNNER_TEMP/sealed.cms" >"$WORK/authenticated.tgz"
     tar xzf "$WORK/authenticated.tgz" --no-same-owner -C "$WORK/bank"
     node tools/phase-one-plan.mjs "$WORK/bank" >/dev/null
     node --input-type=module <<'JS'
