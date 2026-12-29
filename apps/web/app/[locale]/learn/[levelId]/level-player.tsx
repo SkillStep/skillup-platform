@@ -4,7 +4,7 @@ import type { Route } from "next";
 import Link from "next/link";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
-import { isPhaseOneSkill, levelProgress } from "../../../../lib/phase-one-practice";
+import { isPracticeSkill, levelProgress } from "../../../../lib/phase-one-practice";
 import { withReturnTo } from "../../../../lib/return-to";
 import styles from "./level-player.module.css";
 
@@ -215,7 +215,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
         // The server keeps the original history and resumes an existing successor.
         if (
           !loadedSession ||
-          (isPhaseOneSkill(loadedSession.skillSlug) && loadedSession.challengeCount !== 10)
+          (isPracticeSkill(loadedSession.skillSlug) && loadedSession.challengeCount !== 10)
         ) {
           window.sessionStorage.removeItem(storageKey);
           loadedSession = await startSession();
@@ -524,7 +524,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
         </span>
       </div>
 
-      {!isPhaseOneSkill(session.skillSlug) && session.lessonMaterial ? (
+      {!isPracticeSkill(session.skillSlug) && session.lessonMaterial ? (
         <details className={styles["lessonMaterial"]} open>
           <summary>Lesson: {session.lessonMaterial.title}</summary>
           {session.lessonMaterial.instructions.split(/\n\s*\n/).map((paragraph) => (

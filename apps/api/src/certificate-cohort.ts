@@ -56,7 +56,8 @@ export async function completionPolicy(
             and not exists (
               select 1 from skill_completion_requirement_sets live
                where live.skill_id = r.skill_id and live.status = 'active'
-                 and live.approval_reason like 'Codistan staging | Phase 1 practice #320 | %'
+                 and (live.approval_reason like 'Codistan staging | Phase 1 practice #320 | %'
+                   or live.approval_reason like 'Codistan staging | Phase 2 practice #320 | %')
                  and $4::boolean
             )
             and exists (

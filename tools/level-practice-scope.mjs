@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { planDrafts } from "./level-practice-preflight.mjs";
 
-const original = "e87aaaa8d846362579d9923b76776688c2eed9a1cbc1fa3c55b7dbdf34a9dee7";
+const source = "e87aaaa8d846362579d9923b76776688c2eed9a1cbc1fa3c55b7dbdf34a9dee7";
+const release = "e327786f475d563526b82f06449b38354dd1c77647717ccf87b5bb8b6d3a15cb";
 const subset = "4e281d795a0a851ca672d02322a70fd162f5591467b428062f58484e2cc911bc";
 const sha = (x) => createHash("sha256").update(x).digest("hex");
 const scope = new Map([
@@ -21,7 +22,9 @@ export function loadBank(root, phaseOne) {
   const manifest = JSON.parse(readFileSync(resolve(root, "bank-manifest.json")));
   assert.equal(manifest.publicationAllowed, false);
   assert.equal(manifest.independentReviewCompleted, false);
-  assert.equal(manifest.bankSetSha256, original);
+  const original = manifest.bankSetSha256;
+  assert.ok(original === source || original === release);
+  if (original === release) assert.equal(manifest.sourceBankSetSha256, source);
   assert.equal(sha(manifest.skillBanks.map((b) => b.sha256).join("\n")), original);
   const banks = manifest.skillBanks.filter((b) => !phaseOne || scope.has(b.skill));
   const digest = phaseOne ? subset : original;

@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
 import {
-  phaseOne,
   skillCount,
   levelCount,
   map,
@@ -356,8 +355,8 @@ try {
   await gp.goto(webURL + "/en/learn/" + map.levels[0].levelId);
   await gp.waitForURL(/\/en\/sign-in/, { timeout: 30000 });
   await guest.close();
-  if (phaseOne && !full) {
-    stage = "phase-one path navigation";
+  if (!full) {
+    stage = "practice path navigation";
     const context = await browser.newContext({ viewport: viewport.mobile });
     const page = await context.newPage();
     let assessmentRequests = 0;
@@ -395,9 +394,9 @@ try {
     console.log(
       JSON.stringify({
         pathNavigation: "PASS",
-        skills: 6,
-        modules: 36,
-        levelLinks: 138,
+        skills: skillCount,
+        modules: skillCount * 6,
+        levelLinks: levelCount,
         assessmentRequests,
       }),
     );
@@ -444,24 +443,22 @@ try {
       assertNoKeys(current);
       await page.locator("#challenge-title").waitFor({ state: "visible" });
       assert.equal(await page.locator("#challenge-title").textContent(), q.prompt);
-      if (phaseOne) {
-        assert.equal(session.skillSlug, level.sourceSkill);
-        assert.equal(session.challengeCount, 10);
-        assert.equal(
-          await page
-            .locator("details summary")
-            .filter({ hasText: /^Lesson:/ })
-            .count(),
-          0,
-        );
-        assert.ok(
-          await page.getByText("Challenge " + (i + 1) + " of 10", { exact: true }).isVisible(),
-        );
-        assert.ok(await page.getByText(10 * i + " out of 100 points", { exact: true }).isVisible());
-        const bar = page.getByRole("progressbar", { name: "Challenges completed in this level" });
-        assert.equal(await bar.getAttribute("aria-valuemax"), "10");
-        assert.equal(await bar.getAttribute("aria-valuenow"), String(i));
-      }
+      assert.equal(session.skillSlug, level.sourceSkill);
+      assert.equal(session.challengeCount, 10);
+      assert.equal(
+        await page
+          .locator("details summary")
+          .filter({ hasText: /^Lesson:/ })
+          .count(),
+        0,
+      );
+      assert.ok(
+        await page.getByText("Challenge " + (i + 1) + " of 10", { exact: true }).isVisible(),
+      );
+      assert.ok(await page.getByText(10 * i + " out of 100 points", { exact: true }).isVisible());
+      const bar = page.getByRole("progressbar", { name: "Challenges completed in this level" });
+      assert.equal(await bar.getAttribute("aria-valuemax"), "10");
+      assert.equal(await bar.getAttribute("aria-valuenow"), String(i));
       await noOverflow(page);
       if (audit) await checkAxe(page, full ? "question-" + (i + 1) + "-" + q.type : q.type, mode);
       const checkFeedback = async (expected) => {
@@ -473,27 +470,25 @@ try {
             document.activeElement === document.querySelector('div[role="status"][tabindex="-1"]'),
         );
         feedbackFocus++;
-        if (phaseOne) {
-          // Some AI workflow lessons explicitly teach manual review. Check the
-          // grading status and award separately from the authored answer text.
-          const explanation = feedback.locator("p").nth(1);
-          const content = await explanation.textContent();
-          assert.ok(content.startsWith("Expected answer: ") && content.endsWith(q.explanation));
-          assert.equal(
-            await feedback.locator("p").nth(2).textContent(),
-            (expected === "Correct" ? "10" : "0") + " of 10 points awarded.",
-          );
-          const controls = (await feedback.textContent()).replace(content, "");
-          assert.ok(
-            !/manual review|saved for review|points points|awaiting review/i.test(controls),
-          );
-          assert.equal(
-            await page
-              .getByRole("progressbar", { name: "Challenges completed in this level" })
-              .getAttribute("aria-valuenow"),
-            String(i + Number(expected === "Correct")),
-          );
-        }
+        // Some AI workflow lessons explicitly teach manual review. Check the
+        // grading status and award separately from the authored answer text.
+        const explanation = feedback.locator("p").nth(1);
+        const content = await explanation.textContent();
+        assert.ok(content.startsWith("Expected answer: ") && content.endsWith(q.explanation));
+        assert.equal(
+          await feedback.locator("p").nth(2).textContent(),
+          (expected === "Correct" ? "10" : "0") + " of 10 points awarded.",
+        );
+        const controls = (await feedback.textContent()).replace(content, "");
+        assert.ok(
+          !/manual review|saved for review|points points|awaiting review/i.test(controls),
+        );
+        assert.equal(
+          await page
+            .getByRole("progressbar", { name: "Challenges completed in this level" })
+            .getAttribute("aria-valuenow"),
+          String(i + Number(expected === "Correct")),
+        );
         assert.ok((await feedback.textContent()).length > 30);
         await noOverflow(page);
         if (audit) await checkAxe(page, full ? "feedback-" + expected : "feedback", mode);

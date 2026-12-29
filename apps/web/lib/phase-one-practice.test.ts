@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isPhaseOneSkill, levelProgress, showModuleAssessments } from "./phase-one-practice";
+import { isPracticeSkill, levelProgress, showModuleAssessments } from "./phase-one-practice";
 
 const session = {
   skillSlug: "interview-workplace-communication",
@@ -10,8 +10,8 @@ const session = {
   maxPoints: 100,
 };
 
-describe("phase one learner journey", () => {
-  it("removes the separate assessment for exactly the six approved skill paths", () => {
+describe("level practice learner journey", () => {
+  it("removes the separate assessment for exactly the ten approved skill paths", () => {
     for (const slug of [
       "interview-workplace-communication",
       "practical-english-study-work",
@@ -19,18 +19,18 @@ describe("phase one learner journey", () => {
       "freelancing-foundations",
       "digital-marketing-foundations",
       "prompt-engineering-generative-ai",
-    ]) {
-      expect(isPhaseOneSkill(slug)).toBe(true);
-      expect(showModuleAssessments(slug, "staging", "true")).toBe(false);
-    }
-    for (const slug of [
       "applied-ai-workflows",
       "cybersecurity-digital-safety",
       "data-analytics-dashboards",
       "sales-client-negotiation",
-      "unknown",
     ]) {
-      expect(isPhaseOneSkill(slug)).toBe(false);
+      expect(isPracticeSkill(slug)).toBe(true);
+      expect(showModuleAssessments(slug, "staging", "true")).toBe(false);
+      const progress = levelProgress({ ...session, skillSlug: slug }, false);
+      expect(progress.label).toBe("Challenge 1 of 10");
+    }
+    for (const slug of ["unknown", "sales-client-negotiation-copy"]) {
+      expect(isPracticeSkill(slug)).toBe(false);
       expect(showModuleAssessments(slug, "staging", "true")).toBe(true);
       expect(showModuleAssessments(slug, "production", "true")).toBe(false);
       expect(showModuleAssessments(slug, "staging", "false")).toBe(false);
@@ -50,9 +50,9 @@ describe("phase one learner journey", () => {
     expect(levelProgress(end, true)).toMatchObject({ label: "Challenge 10 of 10", percent: 100 });
   });
 
-  it("reports the real size of a pinned session and keeps the other skills unchanged", () => {
+  it("reports the real size of a pinned session and preserves unknown paths", () => {
     expect(levelProgress({ ...session, challengeCount: 3 }, false).label).toBe("Challenge 1 of 3");
-    expect(levelProgress({ ...session, skillSlug: "applied-ai-workflows" }, false)).toMatchObject({
+    expect(levelProgress({ ...session, skillSlug: "unknown" }, false)).toMatchObject({
       label: "Challenge 1",
       maximum: 100,
     });

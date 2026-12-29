@@ -52,11 +52,11 @@ async function seedParents() {
         version: sid("skillv", l.skill),
         path: sid("path", l.skill),
         pathv: sid("pathv", l.skill),
-        slug: phaseOne ? l.skill : "qa-" + l.skill,
+        slug: l.skill,
       };
       // Preserve any seeded skill and its entire graph under a reserved fixture slug.
       // The new isolated graph exercises the exact web allowlist using real slugs.
-      if (phaseOne) await q("update skills set slug='seed-'||slug where slug=$1", [l.skill]);
+      await q("update skills set slug='seed-'||slug where slug=$1", [l.skill]);
       skillIds.set(l.skill, s);
       await q("insert into skills(id,slug,status) values($1,$2,'published')", [s.id, s.slug]);
       await q(
