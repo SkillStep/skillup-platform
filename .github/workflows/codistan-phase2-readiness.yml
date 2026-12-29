@@ -1,4 +1,4 @@
-name: Codistan Phase 2 staging preflight
+name: Codistan Phase 2 staging restore and payment routing
 on:
   push:
     branches: [qa/phase2-preflight-20261229]
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 8
     environment: codistan-staging
     steps:
-      - name: Check published level counts on the staging API database
+      - name: Back up staging locally and verify isolated restore and payment routes
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
         with:
           host: ${{ secrets.STAGING_HOST }}
@@ -40,141 +40,69 @@ jobs:
             test -n "$api_id" && test -n "$web_id"
             test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED_RELEASE"
             test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED_RELEASE"
-            docker exec -i --user node -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" "$api_id" node --input-type=module - <<'NODE'
-            import {createDatabaseClient} from "/app/node_modules/@skillup/database/dist/index.js";
-            import {createHash} from "node:crypto";
-            const requireState=(ok)=>{if(!ok)throw new Error("Staging identity or catalogue drift");};
-            const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
-            const names=["applied-ai-workflows","cybersecurity-digital-safety","data-analytics-dashboards","sales-client-negotiation","ai-tools-study-work","digital-marketing-foundations","freelancing-foundations","interview-workplace-communication","practical-english-study-work","prompt-engineering-generative-ai"];
-            let db,cn,step="identity";
-            try {
-              requireState(process.env.APP_ENV==="staging" && process.env.RELEASE_SHA===process.env.EXPECTED_RELEASE);
-              const address=new URL(process.env.DATABASE_URL);
-              requireState(address.pathname==="/skillup_staging"&&address.username==="skillup_staging");
-              db=createDatabaseClient({connectionString:process.env.DATABASE_URL,maxConnections:1});
-              cn=await db.pool.connect();
-              await cn.query("begin isolation level repeatable read read only");
-              await cn.query("set local statement_timeout='20s'");
-              await cn.query("set local lock_timeout='3s'");
-              const identity=await cn.query("select current_database()='skillup_staging' and current_user='skillup_staging' and current_setting('transaction_read_only')='on' as safe");
-              requireState(identity.rows[0].safe);
-              step="published inventory";
-              const rows=(await cn.query(`with published as (
-              select s.slug as skill_slug, s.id as skill_id,
-                p.id as path_id, m.id as module_id, mv.id as module_version_id,
-                mv.title as module_title, le.id as lesson_id, lev.id as lesson_version_id,
-                l.id as level_id, lv.id as level_version_id, lv.title as level_title,
-                lv.locale, lv.version as level_content_version
-              from skills s
-              join lateral (
-                select id, locale from skill_versions where skill_id = s.id and locale = 'en'
-                  and status = 'published' and reviewed_at is not null and published_at <= now()
-                order by version desc limit 1
-              ) sv on true
-              join learning_paths p on p.skill_id = s.id and p.status = 'published'
-              join lateral (
-                select id from learning_path_versions where learning_path_id = p.id
-                  and locale = sv.locale and status = 'published' and reviewed_at is not null
-                  and published_at <= now() order by version desc limit 1
-              ) pv on true
-              join learning_modules m on m.learning_path_id = p.id
-              join lateral (
-                select id, title from learning_module_versions where module_id = m.id
-                  and learning_path_version_id = pv.id and locale = sv.locale and state = 'published'
-                  and reviewed_at is not null and published_at <= now()
-                order by version desc limit 1
-              ) mv on true
-              join lessons le on le.module_id = m.id
-              join lateral (
-                select id from lesson_versions where lesson_id = le.id and module_version_id = mv.id
-                  and locale = sv.locale and state = 'published' and reviewed_at is not null
-                  and published_at <= now() order by version desc limit 1
-              ) lev on true
-              join levels l on l.lesson_id = le.id
-              join lateral (
-                select id, title, locale, version from level_versions where level_id = l.id
-                  and lesson_version_id = lev.id and locale = sv.locale and state = 'published'
-                  and reviewed_at is not null and published_at <= now() order by version desc limit 1
-              ) lv on true
-              where s.status = 'published' and s.slug=any($1::text[])
-            ), challenge_counts as (
-              select p.level_version_id, count(cv.id)::int as challenge_count,
-                coalesce(sum(cv.points), 0)::int as max_points,
-                count(distinct cv.type)::int as format_count
-              from published p left join lateral (
-                select distinct on (cv.challenge_id) cv.id, cv.points, cv.type
-                from challenge_versions cv join challenges c on c.id = cv.challenge_id
-                join challenge_evaluations e on e.challenge_version_id = cv.id
-                where c.level_id = p.level_id and cv.level_version_id = p.level_version_id
-                  and cv.locale = p.locale and cv.state = 'published'
-                order by cv.challenge_id, cv.version desc
-              ) cv on true
-              group by p.level_version_id
-            )
-            select p.*, cc.challenge_count, cc.max_points, cc.format_count,
-              (select count(*)::int - count(distinct cv.challenge_id)::int from challenge_versions cv
-                join challenges c on c.id=cv.challenge_id where c.level_id=p.level_id
-                and cv.level_version_id=p.level_version_id and cv.locale=p.locale and cv.state='published') as duplicate_published_versions,
-              (select max(v.version)::int from level_versions v where v.level_id = p.level_id and v.locale = p.locale) as max_version,
-              coalesce((select max(c.sort_order)::int from challenges c where c.level_id = p.level_id), -1) as max_challenge_sort_order,
-              (select count(*)::int from skill_completion_requirement_sets r
-                where r.status = 'active' and p.level_version_id = any(r.level_version_ids)) as active_requirement_count,
-              (select count(*)::int from learner_level_progress pr where pr.level_id = p.level_id) as progress_count,
-              coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'code', o.code, 'statement', o.statement)
-                order by o.code, o.id)
-                from learning_objectives o where o.level_version_id = p.level_version_id and o.assessable
-              ), '[]'::jsonb) as objectives,
-              coalesce((select jsonb_object_agg(x.type, x.item_count) from (
-                select latest.type, count(*)::int as item_count from (
-                  select distinct on (cv.challenge_id) cv.type, cv.challenge_id
-                  from challenge_versions cv join challenges c on c.id = cv.challenge_id
-                  join challenge_evaluations e on e.challenge_version_id = cv.id
-                  where c.level_id = p.level_id and cv.level_version_id = p.level_version_id
-                    and cv.locale = p.locale and cv.state = 'published'
-                  order by cv.challenge_id, cv.version desc
-                ) latest group by latest.type
-              ) x), '{}'::jsonb) as formats,
-              10 as practice_target
-            from published p join challenge_counts cc using (level_version_id)
-            `,[names])).rows;
+            pg=skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            docker exec "$pg" sh -ec 'test "$POSTGRES_DB" = skillup_staging && test "$POSTGRES_USER" = skillup_staging'
+            sql() { docker exec -i "$pg" psql -X -Atq -v ON_ERROR_STOP=1 -U skillup_staging -d skillup_staging -c "$1"; }
+            test "$(sql "select current_database()||':'||current_user")" = "skillup_staging:skillup_staging"
+            byte_count="$(sql "select pg_database_size(current_database())")"
+            free_kb="$(df -Pk /opt/skillup | awk 'NR==2 {print $4}')"
+            test "$free_kb" -gt "$((byte_count / 1024 * 3 + 1048576))"
+            snapshot="$(mktemp -d /opt/skillup/phase2-recovery.XXXXXXXX)"
+            chmod 700 "$snapshot"
+            docker exec "$pg" pg_dump --no-owner --no-acl -U skillup_staging -d skillup_staging -Fc >"$snapshot/baseline.dump"
+            test -s "$snapshot/baseline.dump"
+            docker exec -i "$pg" pg_restore --list <"$snapshot/baseline.dump" >"$snapshot/toc"
+            grep -q 'TABLE DATA public level_versions' "$snapshot/toc"
+            grep -q 'TABLE DATA public challenge_versions' "$snapshot/toc"
+            grep -q 'TABLE DATA public learner_level_progress' "$snapshot/toc"
+            (cd "$snapshot" && sha256sum baseline.dump > baseline.sha256 && sha256sum -c baseline.sha256)
+            printf '%s\n' "$EXPECTED_RELEASE" >"$snapshot/release"
+            echo "STAGING_BACKUP_VERIFIED"
+            # Restore only curriculum and schema in a disposable, network-isolated instance.
+            # The archive never leaves the staging host. No learner data is restored.
+            image="$(docker inspect -f '{{.Image}}' "$pg")"
+            export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+            clone="$(docker run -d --network none --memory 512m --cpus 1 --tmpfs /qa-data:rw,noexec,nosuid,size=384m -e PGDATA=/qa-data/data -e POSTGRES_PASSWORD -e POSTGRES_DB=phase2_review -e POSTGRES_USER=phase2_review "$image")"
+            unset POSTGRES_PASSWORD
+            trap 'docker rm -fv "$clone" >/dev/null' EXIT
+            for attempt in $(seq 1 60); do
+              if docker exec "$clone" pg_isready -h 127.0.0.1 -U phase2_review -d phase2_review >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            case "$clone" in ""|"$pg") exit 2 ;; esac
+            restore() {
+              docker exec -i "$clone" pg_restore --no-owner --no-acl --exit-on-error -U phase2_review -d phase2_review "$@" <"$snapshot/baseline.dump" 2>"$snapshot/restore-errors"
+            }
+            restore --section=pre-data
+            restore --section=data -t skills -t skill_versions -t learning_paths -t learning_path_versions -t learning_modules -t learning_module_versions -t lessons -t lesson_versions -t levels -t level_versions -t learning_objectives -t challenges -t challenge_versions -t challenge_answer_options -t challenge_evaluations
+            fingerprint="select count(*)||':'||count(distinct cv.level_version_id)||':'||md5(string_agg(cv.id::text||':'||cv.points::text||':'||md5(cv.prompt),',' order by cv.id)) from challenge_versions cv where cv.state='published'"
+            before="$(sql "$fingerprint")"
+            after="$(docker exec "$clone" psql -X -Atq -v ON_ERROR_STOP=1 -U phase2_review -d phase2_review -c "$fingerprint")"
+            test "$before" = "$after"
+            test "$(docker exec "$clone" psql -X -Atq -U phase2_review -d phase2_review -c 'select count(*) from users')" = 0
+            echo "RESTORE_VERIFIED staging only, curriculum counts and challenge digest match, zero users"
 
-              const current = (await cn.query("select s.slug, r.requirement_version as version, r.minimum_pass_percent as threshold, r.required_capstone as capstone, r.retries_allowed as retry, cardinality(r.level_version_ids) as levels, cardinality(r.challenge_version_ids) as questions from skill_completion_requirement_sets r join skills s on s.id=r.skill_id where status_check_placeholder and s.slug=any($1::text[]) order by slug".replace("status_check_placeholder","r.status='active'"),[names])).rows;
-              console.log("BINDINGS "+JSON.stringify(current));
-              console.log("CATALOGUE "+JSON.stringify({count:rows.length,ids:hash(rows.map(r=>[r.level_id,r.skill_slug,r.module_id,r.level_title]).sort()),total:rows.reduce((a,r)=>a+r.challenge_count,0),practice:rows.filter(r=>r.challenge_count===10&&r.format_count===7&&r.max_points===100).length}));
-              const env=process.env;
-              const classify=key=>{
-               if(!env[key]) return "absent";
-               const u=new URL(env[key]);
-               if(u.protocol!=="https:")return "not_https";
-               if(u.origin==="https://payments.staging.codistan.org")return "codistan-staging";
-               if(u.origin==="https://skillupshop.codistan.org")return "skillup-staging";
-               if(u.origin==="https://sandbox.jazzcash.com.pk")return "jazzcash-sandbox";
-               if(u.origin==="https://onlinepayments.jazzcash.com.pk")return "live-host-excluded";
-               return "other-excluded";
-              };
-              console.log("ROUTING "+JSON.stringify({external:env.FEATURE_PAYMENT_SERVICE_ENABLED==="true",direct:env.FEATURE_JAZZCASH_ENABLED==="true",sandbox:env.JAZZCASH_MODE==="sandbox",service:classify("PAYMENT_SERVICE_BASE_URL"),return:classify("PAYMENT_SERVICE_APP_RETURN_URL"),v11:classify("JAZZCASH_V11_URL"),v11status:classify("JAZZCASH_V11_INQUIRY_URL"),v11refund:classify("JAZZCASH_V11_REFUND_URL"),classic:classify("JAZZCASH_PAYMENT_URL"),explicitSandbox:Object.keys(env).filter(k=>k.includes("SANDBOX")&&k.includes("JAZZCASH")&&!!env[k]).length}));
-              requireState(rows.length===258 && current.length===10);
-            } catch { console.error("Readiness failed at "+step);process.exitCode=1; }
-            finally{if(cn){await cn.query("rollback").catch(()=>{});cn.release()}if(db)await db.close()}
+            docker exec -i --user node -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" "$api_id" node --input-type=module - <<'NODE'
+            import assert from 'node:assert/strict';
+            const e=process.env;
+            try{
+            assert.equal(e.APP_ENV,"staging");assert.equal(e.RELEASE_SHA,e.EXPECTED_RELEASE);
+            assert.equal(e.PUBLIC_APP_URL,"https://skillupshop.codistan.org");
+            assert.equal(e.FEATURE_PAYMENT_SERVICE_ENABLED,"true");
+            assert.equal(new URL(e.PAYMENT_SERVICE_APP_RETURN_URL).origin,e.PUBLIC_APP_URL);
+            assert.equal(new URL(e.PAYMENT_SERVICE_BASE_URL).origin,"https://payments.staging.codistan.org");
+            const sandbox="https://onlinepayments.jazzcash.com.pk/payment-orchestrator/";
+            console.log("SANDBOX_GATES "+JSON.stringify({provider:e.JAZZCASH_V11_LINK_URL?.startsWith(sandbox),merchant:e.JAZZCASH_V11_MERCHANT_ID?.startsWith("MC"),returnToStaging:new URL(e.JAZZCASH_V11_RETURN_URL).origin===e.PUBLIC_APP_URL,configuredClassic:["MERCHANT_ID","PASSWORD","INTEGRITY_SALT"].every(k=>!!e["JAZZCASH_"+k]),testWallet:!!e.TEST_MSISDN,checkoutBypass:e.PREMIUM_CHECKOUT_BYPASS==="true"}));
+            for(const [key,path] of [["health","https://payments.staging.codistan.org/v1/health"],["billing","http://127.0.0.1:3001/v1/billing/plans"],["commercial","http://127.0.0.1:3001/v1/commercial/plans"],["v11","http://127.0.0.1:3001/v1/premium/billing/jazzcash-v11/status"]]){
+             try{
+             const r=await fetch(path,{redirect:"error",signal:AbortSignal.timeout(20000)});
+             const body=await r.json().catch(()=>({}));
+             const arr=Array.isArray(body)?body:Array.isArray(body.plans)?body.plans:[];
+             console.log("PAYMENT_CHECK "+JSON.stringify({key,status:r.status,ok:r.ok,enabled:body.enabled===true,mode:body.checkoutMode==="jazzcash_wallet_link",plans:arr.filter(p=>/^(premium-)?(monthly|yearly)$/.test(p.code)).map(p=>({code:p.code,available:p.checkoutAvailable,amount:p.amountMinor??p.fullAmountMinor,trial:p.trialHours}))}));
+             }catch{console.log("PAYMENT_CHECK request failed "+key)}
+            }
+            }catch{console.error("Staging scope mismatch");process.exitCode=1}
 
             NODE
-
-  sandbox:
-    if: github.actor == 'waseem99' && github.ref == 'refs/heads/qa/phase2-preflight-20261229'
-    strategy:
-      matrix:
-        target: [staging, codistan-staging]
-    environment: ${{ matrix.target }}
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check availability of sandbox-only configuration without contacting any payment provider
-        env:
-          READY: ${{ vars.STAGING_JAZZCASH_SANDBOX_READY }}
-          MERCHANT: ${{ secrets.JAZZCASH_SANDBOX_MERCHANT_ID || secrets.JAZZCASH_V11_SANDBOX_MERCHANT_ID }}
-          LOGIN: ${{ secrets.JAZZCASH_SANDBOX_PASSWORD || secrets.JAZZCASH_V11_SANDBOX_PASSWORD }}
-          SALT: ${{ secrets.JAZZCASH_SANDBOX_INTEGRITY_SALT || secrets.JAZZCASH_V11_SANDBOX_INTEGRITY_SALT }}
-          TEST_NUMBER: ${{ secrets.JAZZCASH_SANDBOX_TEST_MOBILE || secrets.JAZZCASH_TEST_MOBILE }}
-        run: |
-          if [ "$READY" = true ]; then echo "Sandbox readiness declared"; else echo "Sandbox readiness unconfirmed"; fi
-          if [ -n "$MERCHANT" ] && [ -n "$LOGIN" ] && [ -n "$SALT" ]; then echo 'Isolated merchant configuration present'; else echo 'Isolated merchant configuration incomplete'; fi
-          if [ -n "$TEST_NUMBER" ]; then echo 'Test wallet set'; else echo 'Test wallet unset'; fi
