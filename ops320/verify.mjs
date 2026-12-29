@@ -26,7 +26,7 @@ async function run(f,i){
    assert.equal((await read("/commercial/account")).entitlement?.planCode,"premium-"+plan);
    if(form){
      step="ownership";
-     const other=local(fixtures[i+1]);
+     const other=local(fixtures[i-1]);
      assert.equal((await post(root+"/lookup",{msisdn:other})).status(),404);
      assert.equal((await post(root+"/confirm",{msisdn:other,confirm:true})).status(),409);
      assert.equal((await post(root+"/confirm",{msisdn:local(f),confirm:false})).status(),400);
@@ -115,4 +115,4 @@ async function run(f,i){
    process.exitCode=1;
  }finally{if(ctx)await ctx.close();await api.dispose();}
 }
-try{for(const [i,f] of fixtures.entries())await run(f,i)}finally{await browser.close()}
+try{for(const i of [1,3,0,2])await run(fixtures[i],i)}finally{await browser.close()}
