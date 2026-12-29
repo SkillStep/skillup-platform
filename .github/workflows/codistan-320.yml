@@ -119,5 +119,5 @@ jobs:
           source ops320/ssh.sh
           tag="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           [[ "$tag" =~ ^[0-9]+-[0-9]+$ ]]
-          remote "set -eu; if [ -d /dev/shm/skillup-320-$tag ]; then cd /dev/shm/skillup-320-$tag; rm -f key cert; rmdir /dev/shm/skillup-320-$tag; fi; test ! -e /dev/shm/skillup-320-$tag"
+          remote "set -eu; if [ -d /tmp/skillup-qa-key-$tag ]; then test -O /tmp/skillup-qa-key-$tag; test ! -L /tmp/skillup-qa-key-$tag; cd /tmp/skillup-qa-key-$tag; rm -f key cert; rmdir /tmp/skillup-qa-key-$tag; fi; test ! -e /tmp/skillup-qa-key-$tag"
 

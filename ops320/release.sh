@@ -2,7 +2,7 @@ set -euo pipefail
 source ops320/ssh.sh
 tag="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 [[ "$tag" =~ ^[0-9]+-[0-9]+$ ]]
-tmp="/dev/shm/skillup-320-$tag"
+tmp="/tmp/skillup-qa-key-$tag"
 test "$EXPECTED" = '2c031cc3551c4102a01de7aca628bf3deb0cbd6e'
 base=https://skillupshop.codistan.org
 for uri in /api/health /api/v1/health; do
@@ -11,7 +11,7 @@ done
 remote bash -s -- "$EXPECTED" <ops320/guard.sh
 case "$1" in
   init)
-    remote "set -eu; umask 077; mkdir -m 700 $tmp; cd $tmp; openssl req -x509 -newkey rsa:3072 -nodes -subj /CN=skillup-stage-transfer-$tag -days 1 -keyout key -out cert 2>/dev/null; cat cert" >"$RUNNER_TEMP/recipient.pem"
+    remote "set -eu; umask 077; mkdir -m 700 $tmp; test -O $tmp; cd $tmp; openssl req -x509 -newkey rsa:3072 -nodes -subj /CN=skillup-stage-transfer-$tag -days 1 -keyout key -out cert 2>/dev/null; cat cert" >"$RUNNER_TEMP/recipient.pem"
     openssl x509 -in "$RUNNER_TEMP/recipient.pem" -noout -checkend 60
     echo "recipient=$(base64 -w0 "$RUNNER_TEMP/recipient.pem")" >>"$GITHUB_OUTPUT"
     ;;
@@ -24,7 +24,7 @@ case "$1" in
       rm -f "$STAGING_SSH_KEY_FILE" "$STAGING_SSH_KNOWN_HOSTS_FILE"
     }
     trap cleanup EXIT
-    remote "set -eu; cd $tmp; openssl cms -decrypt -binary -inform DER -inkey key -recip cert; rm -f key cert; rmdir $tmp" <"$RUNNER_TEMP/sealed.cms" >"$WORK/authenticated.tgz"
+    remote "set -eu; test -O $tmp; test ! -L $tmp; cd $tmp; openssl cms -decrypt -binary -inform DER -inkey key -recip cert; rm -f key cert; rmdir $tmp" <"$RUNNER_TEMP/sealed.cms" >"$WORK/authenticated.tgz"
     tar xzf "$WORK/authenticated.tgz" --no-same-owner -C "$WORK/bank"
     node tools/phase-one-plan.mjs "$WORK/bank" >/dev/null
     node --input-type=module <<'JS'
