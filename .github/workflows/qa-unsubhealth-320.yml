@@ -1,0 +1,93 @@
+name: Confirm staging worker health and isolate startup counts from ongoing errors
+on:
+  push:
+    branches: [qa/worker-health-audit-321-20261229]
+    paths: ['.github/workflows/qa-unsubhealth-320.yml']
+permissions:
+  contents: read
+concurrency:
+  group: unsub-321-audit
+  cancel-in-progress: false
+jobs:
+  verify-staging:
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/worker-health-audit-321-20261229'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: codistan-staging
+    steps:
+      - name: Confirm staging worker health and isolate startup counts from ongoing errors
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 5m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            EXPECTED_RELEASE=f773db123bc21abe631169510cc81597222155e2
+            export EXPECTED_RELEASE
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl --fail --silent --show-error --max-time 10 "$endpoint" |
+                python3 -c 'import json,os,sys; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"]'
+            done
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            test -n "$api_id" && test -n "$web_id"
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED_RELEASE"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED_RELEASE"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+
+            worker_id="$(compose ps -q ai-worker)"
+            test -n "$worker_id"
+            test "$(docker inspect -f '{{.Config.Image}}' "$worker_id")" = "ghcr.io/skillstep/skillup-platform-ai-worker:$EXPECTED_RELEASE"
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$worker_id")" = healthy
+            docker inspect -f 'WORKER_STATE created={{.Created}} last_start={{.State.StartedAt}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} health={{.State.Health.Status}}' "$worker_id"
+            docker logs --timestamps --since 40m "$worker_id" 2>&1 | python3 -c '
+            import re,sys,collections,json
+            counts=collections.Counter()
+            times={}
+            for line in sys.stdin:
+             match=re.match(r"^([0-9T:.Z-]+) ",line)
+             if not match:continue
+             for term in ("ai_worker.started","ai_worker.stopped","Connection refused","Traceback (most recent call last)","Temporary failure in name resolution","timed out","Connection reset","RemoteDisconnected","HTTP Error 503","HTTP Error 502","HTTP Error 401","HTTP Error 403","ai_worker.failed"):
+              if term in line:
+               counts[term]+=1
+               times[term]=match[1][:19]
+            print("WORKER_SIGNALS",json.dumps(counts),json.dumps(times))
+            '
+            # Read only this API container's recent structured request events. Never emit raw logs.
+            docker logs --since 30m "$api_id" 2>&1 | python3 -c '
+            import sys,json
+            names=["learner","unsubscribe","billing","expansion","other"]
+            counts={k:dict(responses=0,ok2xx=0,errors5xx=0,conflict409=0,throttled429=0) for k in names}
+            starts={}
+            for line in sys.stdin:
+             try:
+              j=json.loads(line)
+              if not isinstance(j,dict) or not isinstance(j.get("reqId"),str): continue
+              ident=j["reqId"]
+              if j.get("msg")=="incoming request":
+               path=j["req"]["url"].split("?")[0]
+               key="other"
+               if path.startswith("/v1/commercial/premium/unsubscribe"): key="unsubscribe"
+               elif path.startswith(("/v1/billing/","/v1/commercial/","/v1/premium/")): key="billing"
+               elif path.startswith("/v1/assessments/expansion"): key="expansion"
+               elif path.startswith(("/v1/learn","/v1/gameplay","/v1/levels","/v1/play","/v1/progress","/v1/sessions")): key="learner"
+               starts[ident]=key
+              elif j.get("msg")=="request completed" and ident in starts:
+               st=j["res"]["statusCode"]
+               c=counts[starts.pop(ident)]
+               c["responses"]+=1
+               c["ok2xx"]+=int(200<=st<=299)
+               c["errors5xx"]+=int(st>=500)
+               c["conflict409"]+=int(st==409)
+               c["throttled429"]+=int(st==429)
+             except (KeyError,AttributeError,ValueError,TypeError): continue
+            print("API_AGGREGATE "+json.dumps(counts,separators=(",",":")))
+            print("UNPAIRED_AT_SNAPSHOT",len(starts))
+            '
