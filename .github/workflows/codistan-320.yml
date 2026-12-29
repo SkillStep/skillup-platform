@@ -1,0 +1,190 @@
+name: Phase 2 final staging browser confirmation
+on:
+  push:
+    branches: [qa/phase2-final-staging-20261229]
+    paths: ['.github/workflows/codistan-320.yml', 'ops320/**']
+permissions:
+  contents: read
+concurrency:
+  group: staging-deploy-codistan
+  cancel-in-progress: false
+jobs:
+  recipient:
+    outputs:
+      certificate: ${{ steps.create.outputs.recipient }}
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/phase2-final-staging-20261229'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: codistan-staging
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - id: create
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          EXPECTED: f992148514818fd0c10457e4cded3974bca870d0
+        run: bash ops320/release.sh init
+  package:
+    needs: recipient
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    environment: staging
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: SkillStep/aifs-private-assessment-bank
+          ref: c38ee47ece0bfb6732393abe63f72f48c9b54124
+          token: ${{ secrets.AIFS_PRIVATE_BANK_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: |
+            v2/phase2-20261229
+            v2/level-practice-quality-closure-20261228
+      - name: Authenticate the original files and seal the ten-skill comparison set
+        env:
+          RECIPIENT: ${{ needs.recipient.outputs.certificate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 v2/phase2-20261229/prepare.py >/dev/null
+          base64 -d <<<"$RECIPIENT" > "$RUNNER_TEMP/recipient.pem"
+          test "$(openssl x509 -in "$RUNNER_TEMP/recipient.pem" -subject -noout -nameopt RFC2253)" = "subject=CN=skillup-stage-transfer-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cd v2/phase2-20261229/bundle
+          tar czf - bank-manifest.json banks/*.json |
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/sealed.cms" "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sealed-320
+          path: ${{ runner.temp }}/sealed.cms
+          retention-days: 1
+          if-no-files-found: error
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    env:
+      SHARD: ${{ matrix.shard }}
+    needs: package
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/phase2-final-staging-20261229'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    environment: codistan-staging
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Install staging browser
+        run: |
+          npm install --no-audit --no-fund --ignore-scripts --prefix qa/staging-certification --workspaces=false
+          qa/staging-certification/node_modules/.bin/playwright install chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: sealed-320
+          path: ${{ runner.temp }}
+      - id: first
+        name: Protected Codistan check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          EXPECTED: f992148514818fd0c10457e4cded3974bca870d0
+        run: bash ops320/release.sh check
+      - name: Verify desktop and mobile for applied-ai-workflows
+        if: matrix.shard == 0 && (success() || (failure() && steps.first.outcome == 'success'))
+        env:
+          STAGING_WEB_URL: https://skillupshop.codistan.org
+          WORK: /dev/shm/qa320-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node qa/staging-certification/phase-one-views.mjs verify applied-ai-workflows check
+      - name: Verify desktop and mobile for cybersecurity-digital-safety
+        if: matrix.shard == 0 && (success() || (failure() && steps.first.outcome == 'success'))
+        env:
+          STAGING_WEB_URL: https://skillupshop.codistan.org
+          WORK: /dev/shm/qa320-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node qa/staging-certification/phase-one-views.mjs verify cybersecurity-digital-safety check
+      - name: Verify desktop and mobile for data-analytics-dashboards
+        if: matrix.shard == 0 && (success() || (failure() && steps.first.outcome == 'success'))
+        env:
+          STAGING_WEB_URL: https://skillupshop.codistan.org
+          WORK: /dev/shm/qa320-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node qa/staging-certification/phase-one-views.mjs verify data-analytics-dashboards check
+      - name: Verify desktop and mobile for sales-client-negotiation
+        if: matrix.shard == 1 && (success() || (failure() && steps.first.outcome == 'success'))
+        env:
+          STAGING_WEB_URL: https://skillupshop.codistan.org
+          WORK: /dev/shm/qa320-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node qa/staging-certification/phase-one-views.mjs verify sales-client-negotiation check
+      - name: Verify desktop and mobile for ai-tools-study-work
+        if: matrix.shard == 2 && (success() || (failure() && steps.first.outcome == 'success'))
+        env:
+          STAGING_WEB_URL: https://skillupshop.codistan.org
+          WORK: /dev/shm/qa320-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node qa/staging-certification/phase-one-views.mjs verify ai-tools-study-work check
+      - name: Verify desktop and mobile for digital-marketing-foundations
+        if: matrix.shard == 2 && (success() || (failure() && steps.first.outcome == 'success'))
+        env:
+          STAGING_WEB_URL: https://skillupshop.codistan.org
+          WORK: /dev/shm/qa320-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node qa/staging-certification/phase-one-views.mjs verify digital-marketing-foundations check
+      - name: Verify desktop and mobile for freelancing-foundations
+        if: matrix.shard == 2 && (success() || (failure() && steps.first.outcome == 'success'))
+        env:
+          STAGING_WEB_URL: https://skillupshop.codistan.org
+          WORK: /dev/shm/qa320-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node qa/staging-certification/phase-one-views.mjs verify freelancing-foundations check
+      - name: Verify desktop and mobile for interview-workplace-communication
+        if: matrix.shard == 1 && (success() || (failure() && steps.first.outcome == 'success'))
+        env:
+          STAGING_WEB_URL: https://skillupshop.codistan.org
+          WORK: /dev/shm/qa320-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node qa/staging-certification/phase-one-views.mjs verify interview-workplace-communication check
+      - name: Verify desktop and mobile for practical-english-study-work
+        if: matrix.shard == 2 && (success() || (failure() && steps.first.outcome == 'success'))
+        env:
+          STAGING_WEB_URL: https://skillupshop.codistan.org
+          WORK: /dev/shm/qa320-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node qa/staging-certification/phase-one-views.mjs verify practical-english-study-work check
+      - name: Verify desktop and mobile for prompt-engineering-generative-ai
+        if: matrix.shard == 1 && (success() || (failure() && steps.first.outcome == 'success'))
+        env:
+          STAGING_WEB_URL: https://skillupshop.codistan.org
+          WORK: /dev/shm/qa320-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node qa/staging-certification/phase-one-views.mjs verify prompt-engineering-generative-ai check
+      - name: Reconcile scores and revoke both temporary test logins
+        if: always()
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          EXPECTED: f992148514818fd0c10457e4cded3974bca870d0
+        run: bash ops320/finish.sh
+  cleanup:
+    if: always() && needs.recipient.result == 'success'
+    needs: [recipient, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: codistan-staging
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - name: Remove one-time encryption key
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+        run: |
+          source ops320/ssh.sh
+          tag="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$tag" =~ ^[0-9]+-[0-9]+$ ]]
+          remote "set -eu; if [ -d /tmp/skillup-qa-key-$tag ]; then test -O /tmp/skillup-qa-key-$tag; test ! -L /tmp/skillup-qa-key-$tag; cd /tmp/skillup-qa-key-$tag; rm -f key cert read-0 read-1 read-2; rmdir /tmp/skillup-qa-key-$tag; fi; test ! -e /tmp/skillup-qa-key-$tag"
+
