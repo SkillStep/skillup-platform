@@ -15,7 +15,7 @@ case "$1" in
     openssl x509 -in "$RUNNER_TEMP/recipient.pem" -noout -checkend 60
     echo "recipient=$(base64 -w0 "$RUNNER_TEMP/recipient.pem")" >>"$GITHUB_OUTPUT"
     ;;
-  rehearse|apply|check)
+  check)
     operation="$1"
     export WORK="/dev/shm/qa320-$tag"
     mkdir -m700 "$WORK" "$WORK/bank"
@@ -35,11 +35,6 @@ console.log("Full ten-skill source and presentation match: 258 levels and 2580 d
 JS
     echo "Source integrity passed for the retained six-skill set"
     if [ "$operation" != rehearse ]; then source ops320/auth.sh; fi
-    if [ "$operation" != check ]; then
-      cp tools/level-practice-{scope,preflight}.mjs tools/sql/level-practice-audit.sql ops320/catalog.mjs "$WORK/"
-      tar czf - -C "$WORK" bank catalog.mjs level-practice-scope.mjs level-practice-preflight.mjs level-practice-audit.sql |
-        remote "set -euo pipefail; cd /opt/skillup; api=\$(docker compose -f docker-compose.staging.yml ps -q api); test -n \"\$api\"; docker exec -i -e RUN320='$tag' --user node \"\$api\" sh -ec 'umask 077; mkdir -m700 $tmp; trap \"rm -rf $tmp\" EXIT; cd $tmp; tar xzf -; node ./catalog.mjs $operation'"
-    fi
     if [ "$operation" != rehearse ]; then
       { cat ops320/guard.sh; echo 'docker exec -i --user node -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" "$api_id" node --input-type=module - <<'"'"'NODE'"'"''; cat ops320/check.mjs; echo NODE; } | remote bash -s -- "$EXPECTED"
       if [ -e ops320/run-views.sh ]; then source ops320/run-views.sh; fi

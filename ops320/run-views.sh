@@ -1,4 +1,4 @@
-node qa/staging-certification/phase-one-views.mjs verify first "$operation"
+node qa/staging-certification/phase-one-views.mjs retries
 for uri in /api/health /api/v1/health; do
   curl -fsS --max-time 15 "$base$uri" | jq -e --arg sha "$EXPECTED" '.status=="ok" and .releaseSha==$sha' >/dev/null
 done
