@@ -4,6 +4,7 @@ import type { Route } from "next";
 import Link from "next/link";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
+import { isPhaseOneSkill, levelProgress } from "../../../../lib/phase-one-practice";
 import { withReturnTo } from "../../../../lib/return-to";
 import styles from "./level-player.module.css";
 
@@ -64,6 +65,8 @@ type GameplaySession = Readonly<{
   levelVersionId: string;
   state: "active" | "completed" | "abandoned" | "expired";
   currentChallengeOrdinal: number;
+  skillSlug?: string;
+  challengeCount?: number;
   awardedPoints: number;
   maxPoints: number;
   attemptsUsed: number;
@@ -440,10 +443,7 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
     );
   }
 
-  const scoreProgress =
-    session.maxPoints > 0
-      ? Math.min(100, Math.round((session.awardedPoints / session.maxPoints) * 100))
-      : 0;
+  const progress = levelProgress(session, feedback !== null && !feedback.retryAllowed);
 
   if (session.state === "completed" && feedback === null) {
     return (
@@ -498,24 +498,24 @@ export function LevelPlayer({ levelId, locale }: LevelPlayerProps) {
     >
       <div className={styles["statusBar"]}>
         <span className={styles["statusLabel"]}>
-          Challenge {Math.max(1, session.currentChallengeOrdinal + (feedback && !feedback.retryAllowed ? 0 : 1))}
+          {progress.label}
         </span>
         <span
           className={styles["progressTrack"]}
           role="progressbar"
-          aria-label="Points earned in this level"
+          aria-label={progress.description}
           aria-valuemin={0}
-          aria-valuemax={session.maxPoints}
-          aria-valuenow={session.awardedPoints}
+          aria-valuemax={progress.maximum}
+          aria-valuenow={progress.value}
         >
-          <span className={styles["progressValue"]} style={{ width: `${scoreProgress}%` }} />
+          <span className={styles["progressValue"]} style={{ width: `${progress.percent}%` }} />
         </span>
         <span className={styles["points"]}>
           {session.awardedPoints} out of {session.maxPoints} points
         </span>
       </div>
 
-      {session.lessonMaterial ? (
+      {!isPhaseOneSkill(session.skillSlug) && session.lessonMaterial ? (
         <details className={styles["lessonMaterial"]} open>
           <summary>Lesson: {session.lessonMaterial.title}</summary>
           {session.lessonMaterial.instructions.split(/\n\s*\n/).map((paragraph) => (

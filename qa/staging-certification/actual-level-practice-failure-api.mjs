@@ -1,7 +1,7 @@
 // Full-bank double-failure, stale attempts, concurrent start and retry integrity.
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { map,sourceLevels,responseFor,digest,request,id,assertNoKeys } from "./actual-level-practice-helpers.mjs";
+import { skillCount,levelCount,map,sourceLevels,responseFor,digest,request,id,assertNoKeys } from "./actual-level-practice-helpers.mjs";
 const token=map.users.stress.token;
 let stage="initial",levels=0,wrongAttempts=0,secondFailures=0,staleRejects=0,concurrentStarts=0,concurrentSameKey=0,conflictingKeyRejects=0,concurrentDistinctKeyRejects=0,ineligible=0;
 const formats={};
@@ -49,7 +49,7 @@ try{
   const data=await request("/v1/me/certificate-eligibility/"+skill,{token});assert.equal(data.eligibility.status,"incomplete");
   await request("/v1/me/certificate-claims/"+skill,{token,body:{},expected:409});ineligible++;
  }
- assert.equal(levels,258);assert.equal(wrongAttempts,5160);assert.equal(secondFailures,2580);assert.equal(staleRejects,2580);assert.equal(concurrentStarts,258);assert.equal(concurrentSameKey,258);assert.equal(conflictingKeyRejects,258);assert.equal(concurrentDistinctKeyRejects,258);assert.equal(ineligible,10);
+ assert.equal(levels,levelCount);assert.equal(wrongAttempts,levelCount*20);assert.equal(secondFailures,levelCount*10);assert.equal(staleRejects,levelCount*10);assert.equal(concurrentStarts,levelCount);assert.equal(concurrentSameKey,levelCount);assert.equal(conflictingKeyRejects,levelCount);assert.equal(concurrentDistinctKeyRejects,levelCount);assert.equal(ineligible,skillCount);
  const report={status:"PASS",digest,levels,wrongAttempts,secondFailures,staleRejects,concurrentStarts,concurrentSameKey,conflictingKeyRejects,concurrentDistinctKeyRejects,ineligible,formats};
  writeFileSync(process.env.QA_FAILURE_REPORT,JSON.stringify(report));console.log(JSON.stringify(report));
 }catch(error){console.error("Double-failure/concurrency rehearsal failed",stage,error?.name,error?.message?.startsWith("Unexpected HTTP response")?error.message:"assertion or runtime failure",error?.stack?.match(/actual-level-practice-failure-api\.mjs:\d+:\d+/g)?.slice(0,2));process.exitCode=1;}

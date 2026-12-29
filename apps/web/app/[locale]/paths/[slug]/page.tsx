@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { showModuleAssessments } from "../../../../lib/phase-one-practice";
 import { publicSkills } from "../../../../lib/public-catalog";
 import { loadPublishedPublicSkill } from "../../../../lib/live-catalog";
 import { ExpansionCoursePanel } from "../../../../lib/v2-assessment/expansion-course-panel";
@@ -151,8 +152,11 @@ export default async function PathPage({ params }: PageProps) {
                   </li>
                 ))}
               </ol>
-              {process.env["APP_ENV"] === "staging" &&
-              process.env["FEATURE_V2_EXPANSION"] === "true" ? (
+              {showModuleAssessments(
+                skill.slug,
+                process.env["APP_ENV"],
+                process.env["FEATURE_V2_EXPANSION"],
+              ) ? (
                 <ExpansionCoursePanel
                   slug={skill.slug}
                   modules={Array.from(

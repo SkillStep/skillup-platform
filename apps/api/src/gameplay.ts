@@ -45,6 +45,8 @@ const GameplaySessionViewSchema = z.object({
   id: z.string().uuid(),
   levelId: z.string().uuid(),
   levelVersionId: z.string().uuid(),
+  skillSlug: z.string().min(1).optional(),
+  challengeCount: z.number().int().positive().optional(),
   state: SessionStateSchema,
   currentChallengeOrdinal: z.number().int().min(0),
   awardedPoints: z.number().int().min(0),
@@ -347,21 +349,34 @@ async function sessionView(
   now: Date,
 ): Promise<GameplaySessionView> {
   const session = await expireSessionIfRequired(database, sessionInput, now);
-  const material = await database.query<{ title: string; instructions: string }>(
-    `select lv.title, lv.instructions from level_versions lv
+  const material = await database.query<{
+    title: string;
+    instructions: string;
+    skill_slug: string;
+    challenge_count: number;
+  }>(
+    `select lv.title, lv.instructions, s.slug as skill_slug,
+              (select count(*)::int from level_session_challenges where session_id = $3) as challenge_count
+       from level_versions lv
       join lesson_versions lsv on lsv.id = lv.lesson_version_id
       join learning_module_versions mv on mv.id = lsv.module_version_id
+      join learning_modules m on m.id = mv.module_id
+      join learning_paths p on p.id = m.learning_path_id
+      join skills s on s.id = p.skill_id
       where lv.id = $1 and lv.level_id = $2 and lv.state = 'published'
         and lsv.state = 'published' and mv.state = 'published'`,
-    [session.level_version_id, session.level_id],
+    [session.level_version_id, session.level_id, session.id],
   );
-  const lessonMaterial = material.rows[0] ?? null;
+  const row = material.rows[0];
+  const lessonMaterial = row ? { title: row.title, instructions: row.instructions } : null;
+  const progress = row ? { skillSlug: row.skill_slug, challengeCount: row.challenge_count } : {};
   const sequence = await loadSequence(database, session.id, session.current_challenge_ordinal);
   if (!sequence) {
     return GameplaySessionViewSchema.parse({
       id: session.id,
       levelId: session.level_id,
       levelVersionId: session.level_version_id,
+      ...progress,
       state: session.state,
       currentChallengeOrdinal: session.current_challenge_ordinal,
       awardedPoints: session.awarded_points,
@@ -388,6 +403,7 @@ async function sessionView(
     id: session.id,
     levelId: session.level_id,
     levelVersionId: session.level_version_id,
+    ...progress,
     state: session.state,
     currentChallengeOrdinal: session.current_challenge_ordinal,
     awardedPoints: session.awarded_points,

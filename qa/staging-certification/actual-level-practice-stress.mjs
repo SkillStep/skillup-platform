@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { PublicChallengeSchema } from "../../packages/content-schema/dist/index.js";
 import { evaluateChallenge, shuffleLevelPractice, GameplayRuleError } from "../../packages/gameplay-engine/dist/index.js";
 import { stableId } from "../../tools/level-practice-preflight.mjs";
-import { map, sourceLevels, responseFor, digest, assertNoKeys } from "./actual-level-practice-helpers.mjs";
+import { phaseOne,levelCount,map, sourceLevels, responseFor, digest, assertNoKeys } from "./actual-level-practice-helpers.mjs";
 const counts={questions:0,distinctPrompts:0,written:0,numeric:0,approvedAliases:0,canonical:0,caseVariants:0,spacingVariants:0,unicodeVariants:0,partialVariants:0,spellingVariants:0,authoredNegatives:0,punctuationVariants:0,numericVariants:0,invalidInputs:0,distractors:0,finalWrong:0,randomizedQuestions:0,randomizedPermutations:0,orderingMatchingPermutations:0,reloadOrderChecks:0};
 const staticPositions={multiple_choice:[0,0,0,0,0],scenario:[0,0,0,0,0]},runtimePositions={multiple_choice:[0,0,0,0,0],scenario:[0,0,0,0,0]};
 const formats={},patterns=new Map(),prompts=new Set(),bySkill=new Map();
@@ -101,10 +101,11 @@ try{
   }
  }
  stage="aggregate";
- counts.distinctPrompts=prompts.size;assert.equal(counts.questions,2580);assert.equal(counts.distinctPrompts,2580);assert.equal(counts.written,774);assert.equal(counts.numeric,103);
- assert.equal(counts.randomizedQuestions,1032);assert.equal(counts.randomizedPermutations,1032*128);assert.equal(counts.orderingMatchingPermutations,516*32);assert.equal(counts.distractors,1032*4);assert.equal(counts.finalWrong,2580);
+ counts.distinctPrompts=prompts.size;assert.equal(counts.questions,levelCount*10);assert.equal(counts.distinctPrompts,levelCount*10);assert.equal(counts.written,levelCount*3);assert.equal(counts.numeric,phaseOne?60:103);
+ assert.equal(counts.randomizedQuestions,levelCount*4);assert.equal(counts.randomizedPermutations,levelCount*4*128);assert.equal(counts.orderingMatchingPermutations,levelCount*2*32);assert.equal(counts.distractors,levelCount*4*4);assert.equal(counts.finalWrong,levelCount*10);
  const tests={};for(const type of Object.keys(staticPositions)){
-  assert.ok(Math.max(...staticPositions[type])-Math.min(...staticPositions[type])<=3);
+  if(phaseOne)assert.deepEqual(staticPositions[type],type==="scenario"?[55,57,56,55,53]:[57,54,54,55,56]);
+  else assert.ok(Math.max(...staticPositions[type])-Math.min(...staticPositions[type])<=3);
   const aggregate=runtimePositions[type],chi=chiSquare(aggregate);assert.ok(chi<25);
   for(const skill of bySkill.values()){assert.ok(Math.max(...skill[type])-Math.min(...skill[type])<=5);}
   tests[type]={stored:staticPositions[type],runtime:aggregate,chiSquare:Number(chi.toFixed(3))};

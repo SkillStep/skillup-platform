@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 export const fixtureURL="http://127.0.0.1:3001";
@@ -9,17 +9,15 @@ assert.equal(process.env.DATABASE_URL,"postgresql://lp_fixture:fixture_only@127.
 assert.equal(process.env.QA_DISPOSABLE_FIXTURE,"skillup-actual-bank-rollback-only");
 assert.equal(process.env.GITHUB_REPOSITORY,"SkillStep/aifs-private-assessment-bank");
 const bankRoot=resolve(process.env.LEVEL_PRACTICE_PRIVATE_BANK);
-const manifest=JSON.parse(readFileSync(resolve(bankRoot,"bank-manifest.json")));
-export const digest="e87aaaa8d846362579d9923b76776688c2eed9a1cbc1fa3c55b7dbdf34a9dee7";
-const sha=x=>createHash("sha256").update(x).digest("hex");
-assert.equal(manifest.bankSetSha256,digest);
-assert.equal(sha(manifest.skillBanks.map(x=>x.sha256).join("\n")),digest);
-export const sourceLevels=new Map(manifest.skillBanks.flatMap(x=>{
- const bytes=readFileSync(resolve(bankRoot,x.path));assert.equal(sha(bytes),x.sha256);
- return JSON.parse(bytes).levels.map(l=>[l.levelId,l]);
-}));
+import { loadBank } from "../../tools/level-practice-scope.mjs";
+export const phaseOne=process.env.QA_PHASE_ONE==="1";
+export const skillCount=phaseOne?6:10, levelCount=phaseOne?138:258;
+const bank=loadBank(bankRoot,phaseOne);
+export const digest=bank.digest;
+export const sourceLevels=new Map(bank.levels.map(l=>[l.levelId,l]));
 export const map=JSON.parse(readFileSync(process.env.QA_FIXTURE_MAP));
-assert.equal(map.digest,digest);assert.equal(map.levels.length,258);
+assert.equal(map.digest,digest);assert.equal(map.levels.length,levelCount);
+assert.deepEqual(new Set(map.levels.map(l=>l.sourceLevelId)),new Set(sourceLevels.keys()));
 export const id=()=>randomUUID();
 const blocked=new Set(["privateEvaluation","private_evaluation","acceptedAnswers","correctOptionKeys","correctOptionKey","correctPairs","correctOrder","alternativeOrders","negativeExamples"]);
 export function assertNoKeys(x){

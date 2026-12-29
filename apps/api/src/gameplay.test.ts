@@ -338,11 +338,14 @@ describe("published version-pinned teaching material", () => {
         };
       }
       if (sql.includes("select lv.title, lv.instructions")) {
-        expect(args).toEqual([levelVersionId, levelId]);
+        expect(args).toEqual([levelVersionId, levelId, gameplaySessionId]);
+        expect(sql).toContain("from level_session_challenges where session_id = $3");
         expect(sql).toContain("lv.state = 'published'");
         expect(sql).toContain("lsv.state = 'published'");
         expect(sql).toContain("mv.state = 'published'");
-        return { rows: published ? [sessionView.lessonMaterial] : [] };
+        return { rows: published
+          ? [{ ...sessionView.lessonMaterial, skill_slug: "ai-tools-study-work", challenge_count: 1 }]
+          : [] };
       }
       if (sql.includes("from level_session_challenges")) {
         return {
@@ -416,6 +419,8 @@ describe("published version-pinned teaching material", () => {
       gameplaySessionId,
     );
     expect(result.lessonMaterial).toEqual(sessionView.lessonMaterial);
+    expect(result.skillSlug).toBe("ai-tools-study-work");
+    expect(result.challengeCount).toBe(1);
     expect(result.practiceHint).toBe("Look for the checked example.");
     expect(JSON.stringify(result)).not.toContain("correctOptionKeys");
     expect(JSON.stringify(result)).not.toContain("not-returned");

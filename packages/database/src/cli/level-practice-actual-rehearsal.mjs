@@ -2,7 +2,7 @@
 // Never binds a protected staging DB or publishes real platform content.
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import pg from "pg";
 import { planDrafts, stableId } from "../../../../tools/level-practice-preflight.mjs";
@@ -11,21 +11,11 @@ assert.equal(process.env.APP_ENV,"test");
 assert.equal(process.env.DATABASE_URL,fixtureUrl);
 assert.equal(process.env.QA_DISPOSABLE_FIXTURE,"skillup-actual-bank-rollback-only");
 assert.equal(process.env.GITHUB_REPOSITORY,"SkillStep/aifs-private-assessment-bank");
-const digest="e87aaaa8d846362579d9923b76776688c2eed9a1cbc1fa3c55b7dbdf34a9dee7";
-const root=resolve(process.env.LEVEL_PRACTICE_PRIVATE_BANK);
-const manifest=JSON.parse(readFileSync(resolve(root,"bank-manifest.json")));
+import { loadBank } from "../../../../tools/level-practice-scope.mjs";
+const phaseOne=process.env.QA_PHASE_ONE==="1";
+const {levels:source,digest}=loadBank(resolve(process.env.LEVEL_PRACTICE_PRIVATE_BANK),phaseOne);
+const n=phaseOne?138:258, skillCount=phaseOne?6:10;
 const sha=x=>createHash("sha256").update(x).digest("hex");
-assert.equal(manifest.bankSetSha256,digest);
-assert.equal(manifest.publicationAllowed,false);
-assert.equal(manifest.independentReviewCompleted,false);
-assert.equal(sha(manifest.skillBanks.map(b=>b.sha256).join("\n")),digest);
-const source=manifest.skillBanks.flatMap(b=>{
- const data=readFileSync(resolve(root,b.path));assert.equal(sha(data),b.sha256);
- const bank=JSON.parse(data);assert.equal(bank.levels.length,b.levels);return bank.levels;
-});
-assert.equal(source.length,258);assert.equal(new Set(source.map(x=>x.skill)).size,10);
-assert.equal(new Set(source.map(x=>x.moduleId)).size,60);
-assert.equal(source.flatMap(x=>x.challenges).length,2580);
 const pool=new pg.Pool({connectionString:fixtureUrl,max:1});const db=await pool.connect();
 const q=(sql,args=[])=>db.query(sql,args);
 const one=async(sql,args=[]) => (await q(sql,args)).rows[0];
@@ -48,7 +38,10 @@ async function seedParents() {
  for (const [index,l] of source.entries()) {
   let s=skillIds.get(l.skill);
   if(!s){
-   s={id:sid("skill",l.skill),version:sid("skillv",l.skill),path:sid("path",l.skill),pathv:sid("pathv",l.skill),slug:"qa-"+l.skill};
+   s={id:sid("skill",l.skill),version:sid("skillv",l.skill),path:sid("path",l.skill),pathv:sid("pathv",l.skill),slug:phaseOne?l.skill:"qa-"+l.skill};
+   // Preserve any seeded skill and its entire graph under a reserved fixture slug.
+   // The new isolated graph exercises the exact web allowlist using real slugs.
+   if(phaseOne)await q("update skills set slug='seed-'||slug where slug=$1",[l.skill]);
    skillIds.set(l.skill,s);
    await q("insert into skills(id,slug,status) values($1,$2,'published')",[s.id,s.slug]);
    await q("insert into skill_versions(id,skill_id,version,locale,title,summary,status,reviewed_at,published_at) values($1,$2,1,'en',$3,$4,'published',now(),now())",[s.version,s.id,l.skill.replaceAll("-"," "),summary]);
@@ -110,7 +103,7 @@ async function publishFixture(plan){
  await q("set constraints all immediate");
  const counts=await one(`select count(distinct lv.id)::int levels,count(cv.id)::int questions,count(e.challenge_version_id)::int evaluations,count(distinct cv.type)::int formats
  from level_versions lv join challenge_versions cv on cv.level_version_id=lv.id join challenge_evaluations e on e.challenge_version_id=cv.id where lv.id=any($1::uuid[]) and cv.state='published' and lv.state='published'`,[ids]);
- assert.deepEqual(counts,{levels:258,questions:2580,evaluations:2580,formats:7});
+ assert.deepEqual(counts,{levels:n,questions:n*10,evaluations:n*10,formats:7});
  // Verify actual protected evaluation and public content round-trip, not merely row counts.
  const rows=(await q(`select cv.id,cv.challenge_id,cv.type,cv.prompt,cv.explanation,cv.public_payload,cv.points,e.private_evaluation,
  coalesce((select jsonb_agg(jsonb_build_object('key',o.option_key,'label',o.label,'accessibleLabel',o.accessible_label) order by o.sort_order) from challenge_answer_options o where o.challenge_version_id=cv.id),'[]'::jsonb) as options
@@ -146,12 +139,12 @@ try {
  const original=await snapshot();
  await q("begin");await q("set local lock_timeout='3s'");await q("set local statement_timeout='60s'");
  stage="fixture hierarchy";await seedParents();const parents=await snapshot();
- const plan=planDrafts({levels:fixtureLevels,bindings:bindingRows,bankSetSha256:digest});assert.equal(plan.matched,258);assert.equal(plan.questionCount,2580);
+ const plan=planDrafts({levels:fixtureLevels,bindings:bindingRows,bankSetSha256:digest});assert.equal(plan.matched,n);assert.equal(plan.questionCount,n*10);
  stage="actual bank draft import and rollback";await q("savepoint actual_import");await importDrafts(plan);await publishFixture(plan);
  await q("rollback to savepoint actual_import");assert.deepEqual(await snapshot(),parents);
  stage="actual bank disposable replay";await importDrafts(plan);await publishFixture(plan);
  const users={api:await createFixtureUser("api"),desktop:await createFixtureUser("desktop"),mobile:await createFixtureUser("mobile"),tablet:await createFixtureUser("tablet"),other:await createFixtureUser("other"),stress:await createFixtureUser("stress"),recovery:await createFixtureUser("recovery")};
- // Test-only requirements for the 10 synthetic skill cohorts. They must never be copied to live DB.
+ // Test-only requirements for the synthetic skill cohorts. They must never be copied to live DB.
  for(const [skill,s] of skillIds){
   const ls=fixtureLevels.filter(l=>l.sourceSkill===skill).map(l=>plan.plans.find(p=>p.levelId===l.levelId));
   await q(`insert into skill_completion_requirement_sets(id,skill_id,skill_version_id,requirement_version,level_version_ids,challenge_version_ids,content_digest,minimum_pass_percent,required_capstone,retries_allowed,status,approved_by,approved_at,approval_reason)
@@ -160,9 +153,9 @@ try {
  // Commit ONLY into the exact temporary localhost DB so separate real API/browser processes
  // can exercise it; the CI trap destroys its volume even when tests fail.
  await q("commit");
- assert.equal((await snapshot()).skills-original.skills,10);assert.equal((await snapshot()).modules-original.modules,60);
+ assert.equal((await snapshot()).skills-original.skills,skillCount);assert.equal((await snapshot()).modules-original.modules,6*skillCount);
  writeFileSync(process.env.QA_FIXTURE_MAP,JSON.stringify({digest,users,levels:fixtureLevels.map(l=>({sourceLevelId:l.sourceLevelId,levelId:l.levelId,skill:l.skill,sourceSkill:l.sourceSkill,sourceModuleId:l.sourceModuleId,versionId:plan.plans.find(x=>x.levelId===l.levelId).draftVersionId}))}),{mode:0o600});
- console.log(JSON.stringify({status:"PASS",actualBankDigest:digest,actualQuestions:2580,levels:258,fixtureSkills:10,fixtureCourses:60,actualProtectedEvaluations:2580,formats:7,roundTrip:true,rollbackRestoredParents:true,disposableCommitOnly:true,protectedCanonicalBinding:false}));
+ console.log(JSON.stringify({status:"PASS",actualBankDigest:digest,actualQuestions:n*10,levels:n,fixtureSkills:skillCount,fixtureCourses:6*skillCount,actualProtectedEvaluations:n*10,formats:7,roundTrip:true,rollbackRestoredParents:true,disposableCommitOnly:true,protectedCanonicalBinding:false}));
 } catch(error) {
  console.error("Actual-bank fixture failed",stage,error?.code??error?.name??"error",error?.constraint??"");
  await q("rollback").catch(()=>{});process.exitCode=1;

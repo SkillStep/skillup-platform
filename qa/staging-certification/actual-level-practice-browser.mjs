@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
-import { map, sourceLevels, responseFor, assertNoKeys, webURL, digest, request } from "./actual-level-practice-helpers.mjs";
+import { phaseOne,skillCount,levelCount,map, sourceLevels, responseFor, assertNoKeys, webURL, digest, request } from "./actual-level-practice-helpers.mjs";
 const viewport={desktop:{width:1440,height:900},mobile:{width:360,height:800},tablet:{width:768,height:1024}};
 const browser=await chromium.launch({headless:true});
 const onePerSkill=[...new Map(map.levels.map(l=>[l.sourceSkill,l])).values()];
-assert.equal(onePerSkill.length,10);
+assert.equal(onePerSkill.length,skillCount);
 const sampleCases=[{level:onePerSkill[0],mode:"desktop",audit:true},{level:onePerSkill[0],mode:"mobile",audit:true},{level:onePerSkill[0],mode:"tablet",audit:true},...onePerSkill.slice(1).map((level,i)=>({level,mode:["desktop","mobile","tablet"][i%3],audit:false}))];
 const full=process.env.QA_FULL_BROWSER==="1";
 const selectedViewport=process.env.QA_BROWSER_VIEWPORT;
@@ -152,6 +152,30 @@ try{
  await guest.route("**/*",r=>new URL(r.request().url()).origin===webURL?r.continue():r.abort());
  const gp=await guest.newPage();await gp.goto(webURL+"/en/learn/"+map.levels[0].levelId);
  await gp.waitForURL(/\/en\/sign-in/,{timeout:30000});await guest.close();
+ if(phaseOne && !full){
+  stage="phase-one path navigation";
+  const context=await browser.newContext({viewport:viewport.mobile});
+  const page=await context.newPage();
+  let assessmentRequests=0;
+  await context.route("**/*",route=>{
+   const u=new URL(route.request().url());
+   if(u.pathname.includes("/assessments/expansion"))assessmentRequests++;
+   return u.origin===webURL?route.continue():route.abort();
+  });
+  await context.addCookies([{name:"skillup_session",value:map.users.mobile.token,url:webURL,httpOnly:true,sameSite:"Lax"}]);
+  for(const level of onePerSkill){
+   const res=await page.goto(webURL+"/en/paths/"+level.sourceSkill);assert.equal(res.status(),200);
+   await page.locator("#path-title").waitFor({state:"visible"});
+   const wanted=map.levels.filter(l=>l.sourceSkill===level.sourceSkill).map(l=>"/en/learn/"+l.levelId);
+   const links=await page.locator('ol ol a[href*="/learn/"]').evaluateAll(nodes=>nodes.map(el=>el.getAttribute("href")));
+   assert.deepEqual(links.sort(),wanted.sort());
+   assert.equal(await page.locator("ol > li > strong").count(),6);
+   assert.equal(await page.getByText(/Module assessments|manual review/i).count(),0);
+   await noOverflow(page);
+  }
+  assert.equal(assessmentRequests,0);await context.close();
+  console.log(JSON.stringify({pathNavigation:"PASS",skills:6,modules:36,levelLinks:138,assessmentRequests}));
+ }
  for(const test of cases) {
   caseNo++;stage="browser case "+caseNo+" "+test.mode;
   const {level,mode,audit}=test, src=sourceLevels.get(level.sourceLevelId);
@@ -169,11 +193,26 @@ try{
    stage="browser "+caseNo+" question "+(i+1)+" "+q.type;
    let current=session.currentChallenge;assert.equal(current.id,q.id);assertNoKeys(current);
    await page.locator("#challenge-title").waitFor({state:"visible"});assert.equal(await page.locator("#challenge-title").textContent(),q.prompt);
+   if(phaseOne){
+    assert.equal(session.skillSlug,level.sourceSkill);assert.equal(session.challengeCount,10);
+    assert.equal(await page.locator("details summary").filter({hasText:/^Lesson:/}).count(),0);
+    assert.ok(await page.getByText("Challenge "+(i+1)+" of 10",{exact:true}).isVisible());
+    assert.ok(await page.getByText((10*i)+" out of 100 points",{exact:true}).isVisible());
+    const bar=page.getByRole("progressbar",{name:"Challenges completed in this level"});
+    assert.equal(await bar.getAttribute("aria-valuemax"),"10");
+    assert.equal(await bar.getAttribute("aria-valuenow"),String(i));
+   }
    await noOverflow(page);
    if(audit)await checkAxe(page,full?"question-"+(i+1)+"-"+q.type:q.type,mode);
    const checkFeedback=async expected=>{
     const feedback=page.locator('div[role="status"][tabindex="-1"]');await feedback.waitFor({state:"visible"});
     assert.ok(await feedback.getByText(expected,{exact:true}).isVisible());await page.waitForFunction(()=>document.activeElement===document.querySelector('div[role="status"][tabindex="-1"]'));feedbackFocus++;
+    if(phaseOne){
+     const text=await feedback.textContent();
+     assert.ok(text.includes("Expected answer: ")&&text.includes(q.explanation));
+     assert.ok(!/manual review|saved for review|points points/i.test(text));
+     assert.equal(await page.getByRole("progressbar",{name:"Challenges completed in this level"}).getAttribute("aria-valuenow"),String(i+Number(expected==="Correct")));
+    }
     assert.ok((await feedback.textContent()).length>30);await noOverflow(page);
     if(audit)await checkAxe(page,full?"feedback-"+expected:"feedback",mode);
     return feedback.getByRole("button");
@@ -204,11 +243,11 @@ try{
   if(audit)await checkAxe(page,"completion",mode);
   complete++;visitedSkills.add(level.sourceSkill);await context.close();if(full&&complete%10===0)console.log(JSON.stringify({viewport:selectedViewport,shard,completed:complete,expected:cases.length}));
  }
- assert.equal(complete,cases.length);assert.equal(questions,10*cases.length);assert.equal(formats.size,7);assert.equal(visitedSkills.size,10);
- if(full){assert.equal(cases.length,86);assert.equal(wrong,cases.length);assert.equal(axeChecks,13*cases.length);assert.equal(resumes,cases.length);assert.equal(new Set(byViewport[selectedViewport]).size,7);}
+ assert.equal(complete,cases.length);assert.equal(questions,10*cases.length);assert.equal(formats.size,7);assert.equal(visitedSkills.size,skillCount);
+ if(full){assert.equal(cases.length,levelCount/shards);assert.equal(wrong,cases.length);assert.equal(axeChecks,13*cases.length);assert.equal(resumes,cases.length);assert.equal(new Set(byViewport[selectedViewport]).size,7);}
  else for(const types of Object.values(byViewport))assert.equal(new Set(types).size,7);
  const recovery=full?null:await crossDeviceRecovery();
- const report={status:"PASS",digest,recovery,mode:full?"complete-shard":"sample",shard:full?shard:null,viewport:full?selectedViewport:null,assignedLevelIndexes:full?cases.map(c=>c.index):undefined,actualQuestionInteractions:questions,correct,wrong,completedLevels:complete,skills:visitedSkills.size,formatCoverage:formats.size,viewports:Object.fromEntries(Object.entries(byViewport).map(([v,t])=>[v,new Set(t).size])),feedbackFocus,keyboardControls,resumes,axeChecks,layoutChecks,guestRedirect:true,limitations:["Automated Chromium keyboard and WCAG rule checks, not manual assistive technology certification.",full?"All assigned levels completed and audited at this viewport; aggregate all nine shards for 258×3 coverage.":"Sampled all ten skills, three viewports."]};
+ const report={status:"PASS",digest,recovery,mode:full?"complete-shard":"sample",shard:full?shard:null,viewport:full?selectedViewport:null,assignedLevelIndexes:full?cases.map(c=>c.index):undefined,actualQuestionInteractions:questions,correct,wrong,completedLevels:complete,skills:visitedSkills.size,formatCoverage:formats.size,viewports:Object.fromEntries(Object.entries(byViewport).map(([v,t])=>[v,new Set(t).size])),feedbackFocus,keyboardControls,resumes,axeChecks,layoutChecks,guestRedirect:true,limitations:["Automated Chromium keyboard and WCAG rule checks, not manual assistive technology certification.",full?"Aggregate all shards before claiming complete viewport coverage.":"One level per skill plus two additional viewport checks."]};
  writeFileSync(process.env.QA_BROWSER_REPORT,JSON.stringify(report));console.log(JSON.stringify(report));
 }catch(error){console.error("Browser rehearsal failed",stage,error?.name??"unknown",error?.message?.startsWith("Accessibility")?error.message:"control or assertion failure",error?.stack?.match(/actual-level-practice-browser\.mjs:\d+:\d+/g)?.slice(0,2));process.exitCode=1;}
 finally{await browser.close();}
