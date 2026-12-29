@@ -1,0 +1,55 @@
+name: Confirm transfer byte progress on staging without reading archive contents
+on:
+  push:
+    branches: [qa/staging-transfer-status-321-20261229]
+    paths: ['.github/workflows/qa-scpwatch-320.yml']
+permissions:
+  contents: read
+concurrency:
+  group: unsub-321-audit
+  cancel-in-progress: false
+jobs:
+  verify-staging:
+    if: github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/staging-transfer-status-321-20261229'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: codistan-staging
+    steps:
+      - name: Confirm transfer byte progress on staging without reading archive contents
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 5m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            EXPECTED_RELEASE=f992148514818fd0c10457e4cded3974bca870d0
+            export EXPECTED_RELEASE
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            for endpoint in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl --fail --silent --show-error --max-time 10 "$endpoint" |
+                python3 -c 'import json,os,sys; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED_RELEASE"]'
+            done
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            test -n "$api_id" && test -n "$web_id"
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED_RELEASE"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED_RELEASE"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+
+            bundle="/opt/skillup/release-bundles/f773db123bc21abe631169510cc81597222155e2/52566180125-1"
+            test "$(docker inspect -f '{{.State.Health.Status}}' skillup-postgres-staging-container)" = healthy
+            echo "Prior staging API, database and web are healthy"
+            printf "Free space in MiB on staging release volume: "
+            df -Pm /opt/skillup | awk 'NR==2 {print $4}'
+            sample(){
+               if test -s "$bundle/images.tar.gz" && test -s "$bundle/image-ids.tsv"; then echo "Staging bundle unpacked"; fi
+               find "$HOME" /tmp -maxdepth 1 -type f -user "$(id -un)" -name '??????????.tar.gz' -newermt '2026-12-29T16:45:26Z' -printf '%s\n' | awk '{s+=$1} END {print "Transfer archive KiB " int(s/1024)}'
+               df -Pk /opt/skillup | awk 'NR==2 {print "Free KiB " $4}'
+            }
+            sample; sleep 25; sample
