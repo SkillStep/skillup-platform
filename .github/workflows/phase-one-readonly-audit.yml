@@ -194,6 +194,7 @@ jobs:
                 console.log("VIEWPORT_RECONCILIATION "+JSON.stringify({mode,...flags}));
                 reports.push(flags);
               }
+              requireState(reports.every(r=>r.testers===runs.length&&r.complete===138&&r.active_logins===0&&r.credentials===0&&r.test_grants===0&&r.temporary_numbers===0));
               if(!matches || good!==138)process.exitCode=2;
             } catch { console.error("Staging audit halted at "+step);process.exitCode=1; }
             finally {
