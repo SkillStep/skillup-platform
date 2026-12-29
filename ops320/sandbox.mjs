@@ -62,10 +62,23 @@ async function portal(browser,api,mode){
    const landing=await p.goto(web+"/mainLanding?utm=qa320&package="+mode+"&parameter=sandbox&payment=jazzcash",{waitUntil:"domcontentloaded"});
    stats.landingHTTP=landing.status();
    assert.equal(landing.status(),200);
-   await p.locator("#jazzcash-number").fill(msisdn);
-   await p.locator('label:has(input[name=agree])').click();
-   assert.ok(await p.locator("input[name=agree]").isChecked());
-   await p.locator("form:has(#jazzcash-number) button[type=submit]").click({noWaitAfter:true});
+   await p.waitForLoadState("load");
+   await wait(1600);
+   stats.phoneFields=await p.locator("#jazzcash-number").count();
+   stats.consentFields=await p.locator("input[name=agree]").count();
+   stats.checkoutRoute=new URL(p.url()).pathname==="/mainLanding";
+   const phone=p.locator("#jazzcash-number:visible").first();
+   await phone.fill(msisdn);
+   const form=phone.locator("xpath=ancestor::form");
+   const consent=form.locator("input[name=agree]");
+   if(!await consent.isChecked()){
+     await consent.focus();
+     await p.keyboard.press("Space");
+   }
+   stats.checked=await consent.isChecked();
+   assert.ok(stats.checked&&await phone.inputValue()===msisdn);
+   const submit=form.locator("button[type=submit]");
+   await submit.focus();await p.keyboard.press("Enter");
    for(let j=0;j<25;j++){
      await wait(1100);
      if(stats.redirectBlocked||stats.returned)break;
@@ -92,7 +105,7 @@ async function portal(browser,api,mode){
      if(stats.failure&&!stats.fields&&j>3)break;
    }
    return stats;
- }catch(e){stats.transportError=e.message?.match(/net::[A-Z_]+/)?.[0]??"browser-step";return stats}
+ }catch(e){stats.line=e.stack?.match(/sandbox.mjs:(\d+)/)?.[1];stats.transportError=e.message?.match(/net::[A-Z_]+/)?.[0]??e.name;return stats}
  finally{log("SANDBOX_VISIT",stats);await ctx.close()}
 }
 async function test(browser,f){
@@ -100,7 +113,9 @@ async function test(browser,f){
  const api=await request.newContext({baseURL:web,extraHTTPHeaders:{origin:web},timeout:25000});
  let step="auth",created=false;
  const read=async(path)=>{
-   const r=await api.get(v1+path,controls);log("READ",{mode,path,http:r.status()});assert.equal(r.status(),200);return r.json();
+   let r=await api.get(v1+path,controls);
+   if(r.status()===429){await wait(Math.max(65000,1000*(Number(r.headers()["retry-after"])||0)));r=await api.get(v1+path,controls)}
+   log("READ",{mode,path,http:r.status()});assert.equal(r.status(),200);return r.json();
  };
  const post=(path,data)=>api.post(v1+path,{...controls,...(data?{data}:{})});
  const status=()=>read("/billing/status");
@@ -128,6 +143,7 @@ async function test(browser,f){
    step="gateway";
    created=true;
    const visit=await portal(browser,api,mode);
+   created=visit.startHTTP===201;
    step="postback";
    let after=await status();
    for(let i=0;i<6&&visit.returned&&after.wallet.status==="pending";i++){await wait(3000);after=await status()}
@@ -172,7 +188,7 @@ async function test(browser,f){
       const unlink=await post("/billing/wallet/unlink");
       log("UNLINK",{mode,http:unlink.status()});assert.ok(unlink.ok());
     }
-    const final=await status();
+    const final=current.status.wallet_linked||current.subscriptions.length?await status():current;
     log("CLOSED",{mode,...describe(final)});
     assert.ok(!final.status.wallet_linked&&final.subscriptions.every(s=>s.canceled_at||["expired","canceled"].includes(s.status)));
    }
