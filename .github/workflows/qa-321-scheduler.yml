@@ -1,0 +1,72 @@
+name: Verify independent scheduled collection and heartbeat and reconcile current worker status
+on:
+  push:
+    branches: [qa/readiness-scheduler-20261230]
+    paths: ['.github/workflows/qa-321-scheduler.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-scheduler
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-scheduler-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Verify independent scheduled collection and heartbeat and reconcile current worker status
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=e5b429f38fd60e5f013c20f41a887a52a12f8321
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            ro <<'SQL'
+            select 'QA_GENERATIONS '||status||' count='||count(*)||' last date='||max(created_at)::date||' since worker release='||count(*) filter(where created_at>='2026-12-30 05:43:15+00') from ai_generation_requests group by status;
+            select 'QA_RELEASE_FAILURES '||count(*) from ai_generation_requests where status='failed' and updated_at>='2026-12-30 05:43:15+00';
+            select 'QA_QUEUE_COLUMNS '||table_name||' '||string_agg(column_name,',') from information_schema.columns where table_name in ('ai_job_attempts','ai_generation_requests') and table_schema='public' group by table_name;
+            select 'QA_REVIEW_RECONCILIATION '||count(*)||' manual, unmatched='||count(*) filter(where not exists(select from v2x_manual_reviews m where m.attempt_id=a.id)) from v2x_attempts a where points is null;
+            select 'QA_PILOT_REVIEW_COLUMNS '||table_name||' '||string_agg(column_name,',') from information_schema.columns where table_name in ('v2_written_human_reviews','v2_written_grade_jobs') and table_schema='public' group by table_name;
+            SQL
+
+            cd /opt/skillup/.monitor-321
+            test "$(cat sha)" = "$EXPECTED" && test "$(stat -c "%a" .)" = 700
+            test "$(crontab -l |grep -c '# codistan-skillup-321-')" = 2
+            python3 - <<'PY'
+            import json,os,time
+            for file in ['collect.json','watch.json','heartbeat.json']:
+             s=json.load(open(file))
+             age=int(time.time()-os.path.getmtime(file))
+             assert s['releaseSha']==os.environ['EXPECTED'] and s['environment']=='staging' and age>=0 and age<=430
+             print('QA_RECENT',file,age,s.get('decision',s.get('notificationDelivery')),s.get('traffic',''),s.get('database',''),s.get('api15m',''))
+             if file=='watch.json': assert s['decision']=='OK'
+             if file=='heartbeat.json':assert s['notificationDelivery']=='ACKNOWLEDGED'
+            for file in ['collect.lock','watch.lock']:
+             assert os.path.isfile(file)
+            print('QA_SCHEDULED both independent scheduled runs have executed')
+            PY
