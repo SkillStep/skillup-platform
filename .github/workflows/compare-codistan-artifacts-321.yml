@@ -1,0 +1,56 @@
+name: Compare exact staging packages to the deployed image identities
+on:
+  push:
+    branches: [qa/readiness-packages-20261230]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  digest-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Match each platform image and config to the recorded Codistan Docker image
+        shell: bash
+        env:
+          IMAGE_BASE: ghcr.io/skillstep/skillup-platform
+          IMAGE_TAG: e5b429f38fd60e5f013c20f41a887a52a12f8321
+        run: |
+          set -euo pipefail
+          check_image(){
+            local service="$1" digest="$2" running="$3" image="$IMAGE_BASE-$1"
+            docker buildx imagetools inspect --raw "$image@$digest" > index.json
+            file=index.json
+            if jq -e 'has("manifests")' index.json >/dev/null;then
+              child=$(jq -er '[.manifests[] | select(.platform.os=="linux" and .platform.architecture=="amd64")] | if length==1 then .[0].digest else error("Expected single platform manifest") end' index.json)
+              docker buildx imagetools inspect --raw "$image@$child" > amd64.json
+              file=amd64.json
+            fi
+            config=$(jq -er '.config.digest' "$file")
+            echo "QA_PACKAGE $service manifest=$digest config=$config staging=$running"
+            test "$config" = "$running"
+            docker pull --quiet "$image@$digest"
+            docker tag "$image@$digest" "$image:$IMAGE_TAG"
+          }
+          check_image web sha256:780afaaf8962be3e3b7985070d03059d7e90333165b807326c8132bb40b559f5 sha256:d3c56518e99284a70de88aa4d904707884c036b70f7eae75332af1e1e3b95791
+          check_image api sha256:42b22b76b0e0f034627a2ba554adc2b45a4d34cc719b36d34c7b6353765854f0 sha256:4cb0d082189292f920be1f52b17fae3f7eee6e88ab7f3a1ff9e17525dcd3f818
+          check_image ai-worker sha256:2deb8f1b7d63c941c3f7f0b2b2d356f18b1e57ea589eccc044d995823ab46819 sha256:e3e18b3aad5aa89a58d2c54674af79e377d251e7007fbffc440d492bb81100e3
+          docker run --rm --read-only --network none --no-healthcheck --user node "$IMAGE_BASE-api:$IMAGE_TAG" node --input-type=module -e '
+            import {readFileSync} from "node:fs";
+            import {createHash} from "node:crypto";
+            const h=createHash("sha256");
+            for(const f of ["commercial","external-billing","external-payment-client","premium-cancellation"]){
+              const src=readFileSync("dist/"+f+".js","utf8");
+              if(f==="premium-cancellation"&&!src.includes("cancelAtProvider"))throw Error("Missing cancellation code");
+              h.update(src);
+            }
+            const sum=h.digest("hex"); if(sum!=="d291030ab31b496d9d8b7b3f3e2e772a34c87adfa927e69c03ffa1e639b22b1b")throw Error("content drift"); console.log("QA_COMPONENTS",sum);
+          '
+
+
