@@ -1,7 +1,7 @@
 name: Expansion activation observability checks
 on:
   push:
-    branches: [qa/expansion-activation-observability-20261215]
+    branches: [qa/readiness-controls-20261230]
 permissions:
   contents: read
 jobs:

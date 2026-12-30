@@ -1,7 +1,7 @@
 name: Runtime admission and monitoring collector tests
 on:
   push:
-    branches: [qa/v2-runtime-monitoring-20261215]
+    branches: [qa/readiness-controls-20261230]
 permissions:
   contents: read
 jobs:
@@ -24,6 +24,7 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
           node-version-file: .node-version
+      - run: bash infra/docker/check-codistan-readiness.sh
       - name: Verify admission, collector, heartbeat and existing operations
         run: node --test tools/expansion-runtime-monitoring.test.mjs tools/expansion-ops.test.mjs tools/expansion-monitor.test.mjs tools/staging-handover-check.test.mjs
       - name: Validate authority history and revocation on disposable PostgreSQL
