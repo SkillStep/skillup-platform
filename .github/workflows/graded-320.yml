@@ -1,0 +1,36 @@
+name: Authenticated Codistan browser API and assessment access on all 60 modules
+on:
+  push:
+    branches: [qa/graded-routes-320-20261230]
+    paths: ['.github/workflows/graded-320.yml', 'ops320/**']
+permissions:
+  contents: read
+concurrency:
+  group: graded-access-320
+  cancel-in-progress: false
+jobs:
+  desktop-and-mobile:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/graded-routes-320-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: codistan-staging
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Install staging browser
+        run: |
+          npm install --no-audit --no-fund --ignore-scripts --prefix qa/staging-certification --workspaces=false
+          qa/staging-certification/node_modules/.bin/playwright install chromium
+      - id: first
+        name: Protected Codistan check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          EXPECTED: e5b429f38fd60e5f013c20f41a887a52a12f8321
+        run: bash ops320/graded.sh
