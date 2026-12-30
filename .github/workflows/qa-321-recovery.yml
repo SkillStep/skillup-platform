@@ -1,4 +1,4 @@
-name: Verify all rows, separate broken historical references and validate full cutback in isolation
+name: Check the same complete staging archive across all three restore phases and cutback
 on:
   push:
     branches: [qa/readiness-recovery-20261230]
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 35
     environment: codistan-staging
     steps:
-      - name: Verify all rows, separate broken historical references and validate full cutback in isolation
+      - name: Check the same complete staging archive across all three restore phases and cutback
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
         with:
           host: ${{ secrets.STAGING_HOST }}
@@ -111,10 +111,11 @@ jobs:
             done
             copy_sql(){ docker exec -i "$clone" psql -X -qAt -U skillup_staging -d qa_restore_321 -v ON_ERROR_STOP=1 "$@"; }
             test "$(copy_sql -c 'select current_database()')" = qa_restore_321
+            docker exec -u postgres "$pg" cat "$work/full.dump" | docker exec -i "$clone" sh -ec 'umask 077; cat >/qa/snap.dump'
             restore_section(){
              test "$clone" != "$pg"
              test "$(docker exec -u postgres "$pg" sha256sum "$work/full.dump"|cut -d' ' -f1)" = "$archive_hash"
-             docker exec -u postgres "$pg" cat "$work/full.dump" | docker exec -i "$clone" pg_restore --section="$1" --exit-on-error --single-transaction -U skillup_staging -d qa_restore_321 >"$tmp/restorelog" 2>&1 || { echo "QA_FAILURE restore"; python3 - "$tmp/restorelog" <<'RESTERR'
+             docker exec "$clone" pg_restore --section="$1" --exit-on-error --single-transaction -U skillup_staging -d qa_restore_321 /qa/snap.dump >"$tmp/restorelog" 2>&1 || { echo "QA_FAILURE restore $1"; python3 - "$tmp/restorelog" <<'RESTERR'
             import re,sys
             for line in open(sys.argv[1]):
              if "ERROR:" in line or 'pg_restore: error:' in line:
