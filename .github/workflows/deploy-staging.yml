@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify Codistan worker startup policy
+        run: bash infra/docker/check-codistan-readiness.sh
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -556,7 +558,13 @@ jobs:
               api node node_modules/@skillup/database/dist/cli/staging-fixed-admin-ensure.js
             echo "STAGING DATABASE MIGRATION + LAUNCH SEED: PASS"
 
-            docker compose -f docker-compose.staging.yml up -d --remove-orphans
+            docker compose -f docker-compose.staging.yml up -d --remove-orphans --wait --wait-timeout 180
+            worker="$(docker compose -f docker-compose.staging.yml ps -q ai-worker)"
+            test -n "$worker"
+            test "$(docker inspect -f '{{.State.Health.Status}}:{{.RestartCount}}' "$worker")" = healthy:0 || {
+              echo "::error::Staging worker failed startup stability check"
+              exit 1
+            }
             docker compose -f docker-compose.staging.yml ps
 
             wait_for_local_url() {

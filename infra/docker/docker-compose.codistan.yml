@@ -65,7 +65,9 @@ services:
     volumes:
       - skillup_ai_worker_data:/var/lib/skillup-ai
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+        restart: true
 
 volumes:
   skillup_staging_postgres_data:
