@@ -1,0 +1,167 @@
+name: Rehearse a full staging restore and the historical identity correction without network
+on:
+  push:
+    branches: [qa/readiness-restore-20261230]
+    paths: ['.github/workflows/qa-321-restore.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-restore
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-restore-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Rehearse a full staging restore and the historical identity correction without network
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=f773db123bc21abe631169510cc81597222155e2
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            size="$(ro -c 'select pg_database_size(current_database())')"
+            test "$size" -lt 500000000
+            test "$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)" -gt 2600000
+            test "$(df -Pk /opt/skillup | awk 'NR==2 {print $4}')" -gt 2000000
+            tmp="$(mktemp -d /opt/skillup/.qa-321.XXXXXXXX)"
+            chmod 700 "$tmp"
+            work="$(docker exec -u postgres "$pg" mktemp -d /tmp/staging-321.XXXXXXXX)"
+            [[ "$work" =~ ^/tmp/staging-321\.[[:alnum:]]{8}$ ]]
+            clone=
+            cleanup(){
+              local rc=$?
+              trap - EXIT
+              if [[ "$clone" =~ ^[0-9a-f]{64}$ ]] && [ "$clone" != "$pg" ];then docker rm -fv "$clone" >/dev/null || rc=1; fi
+              docker exec -u postgres "$pg" sh -ec 'rm -f "$1/full.dump";rmdir "$1"' cleanup "$work" || rc=1
+              if [[ "$tmp" =~ ^/opt/skillup/\.qa-321\.[[:alnum:]]{8}$ ]];then rm -rf -- "$tmp";else rc=1;fi
+              echo "QA_EPHEMERAL_CLEANUP rc=$rc"
+              exit "$rc"
+            }
+            trap cleanup EXIT
+            # Collect counts and a canonical fingerprint of every table within a single snapshot.
+            cat >"$tmp/tables.sql" <<'SQL'
+            set timezone='UTC';
+            set extra_float_digits=3;
+            set datestyle='ISO, YMD';
+            select format('select %L, count(*), md5(coalesce(string_agg(d, '''' order by d),'''')) from (select md5(to_jsonb(a)::text) d from %I.%I a) t', schemaname||'.'||tablename,schemaname,tablename)
+            from pg_tables where schemaname in ('public','drizzle') order by schemaname,tablename
+            \gexec
+            select schemaname||'.'||sequencename, coalesce(last_value,0), 'sequence' from pg_sequences where schemaname in ('public','drizzle') order by schemaname,sequencename;
+            SQL
+            {
+             cat <<'SQL'
+            begin isolation level repeatable read read only;
+            set local statement_timeout='120s';
+            set local lock_timeout='3s';
+            select pg_export_snapshot() as snap
+            \gset
+            \setenv STAGING_SNAPSHOT :snap
+            \! pg_dump -d skillup_staging -U skillup_staging --snapshot="$STAGING_SNAPSHOT" --lock-wait-timeout=4s -Fc -f "$QA_ARCHIVE"
+            \if :SHELL_ERROR
+            \quit 1
+            \endif
+            SQL
+             cat "$tmp/tables.sql"
+             echo rollback\;
+            } | docker exec -i -u postgres -e "QA_ARCHIVE=$work/full.dump" "$pg" psql -X -qAt -v ON_ERROR_STOP=1 -U skillup_staging -d skillup_staging >"$tmp/source" 2>"$tmp/diagnostic" || { echo "QA_FAILURE export";exit 1; }
+            test "$(wc -l <"$tmp/source")" -ge 116
+            docker exec -u postgres "$pg" test -s "$work/full.dump"
+            docker exec -u postgres "$pg" pg_restore --list "$work/full.dump" >"$tmp/toc"
+            grep -q 'TABLE DATA public v2x_banks' "$tmp/toc"
+            grep -q 'TABLE DATA public entitlements' "$tmp/toc"
+            grep -q 'TABLE DATA public learner_level_progress' "$tmp/toc"
+            archive_hash="$(docker exec -u postgres "$pg" sha256sum "$work/full.dump"|cut -d' ' -f1)"
+            echo "QA_SNAPSHOT scope=staging-only tables=$(grep -vc '|sequence$' "$tmp/source") sequences=$(grep -c '|sequence$' "$tmp/source") size=$size"
+            export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+            clone="$(docker run --network none --memory=1300m --cpus 1 --tmpfs /qa:rw,noexec,nosuid,size=900m -e PGDATA=/qa/data -e POSTGRES_USER=skillup_staging -e POSTGRES_PASSWORD -e POSTGRES_DB=qa_restore_321 -d "$(docker inspect -f '{{.Image}}' "$pg")")"
+            test -n "$clone" && test "$clone" != "$pg"
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            export QA_DB="postgresql://skillup_staging:$POSTGRES_PASSWORD@127.0.0.1:5432/qa_restore_321"
+            unset POSTGRES_PASSWORD
+            for n in $(seq 1 60); do
+              if docker exec "$clone" pg_isready -h 127.0.0.1 -U skillup_staging -d qa_restore_321 >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            copy_sql(){ docker exec -i "$clone" psql -X -qAt -U skillup_staging -d qa_restore_321 -v ON_ERROR_STOP=1 "$@"; }
+            test "$(copy_sql -c 'select current_database()')" = qa_restore_321
+            restore_all(){
+             test "$clone" != "$pg"
+             test "$(docker exec -u postgres "$pg" sha256sum "$work/full.dump"|cut -d' ' -f1)" = "$archive_hash"
+             docker exec -u postgres "$pg" cat "$work/full.dump" | docker exec -i "$clone" pg_restore --exit-on-error --single-transaction -U skillup_staging -d qa_restore_321 >"$tmp/restorelog" 2>&1 || { echo "QA_FAILURE restore"; grep -Eo 'role "[^"]+" does not exist|unrecognized configuration parameter|permission denied|already exists|violates [a-z]+ constraint|out of memory|No space left on device|could not execute query' "$tmp/restorelog" | head -4 |sed 's/role ".*"/role/'||true;exit 1; }
+            }
+            compare_copy(){
+             copy_sql <"$tmp/tables.sql" > "$tmp/restored"
+             cmp -s "$tmp/source" "$tmp/restored" || { echo "QA_FAILURE mismatched recovery fingerprints";exit 1; }
+             echo "QA_RESTORE full snapshot exact incl. all table rows and sequences"
+            }
+            restore_all
+            compare_copy
+
+            copy_sql <<'SQL'
+            select 'QA_DEFINITION '||column_name||' '||is_nullable||' '||case when column_default is null then 'none' when column_default=$$'email'::text$$ then 'legacy_email' else 'other' end from information_schema.columns where table_name='auth_challenges' and column_name like 'identity_%';
+            SQL
+            for unit in skillup-expansion-{monitor,collector,watchdog}.timer;do echo "QA_TIMER $unit $(systemctl show "$unit" -p LoadState --value 2>/dev/null||true)";done
+            echo "QA_USER_TIMER $(systemctl --user is-system-running 2>/dev/null || true)"
+            if command -v crontab >/dev/null; then echo "QA_CRON $(systemctl is-active cron 2>/dev/null||true)";fi
+            if [ -e /etc/skillup ]; then echo "QA_CONFIG_PATH present";fi
+
+            cat >"$tmp/repair.sql" <<'REPAIR'
+            begin;
+            set local lock_timeout='2s';
+            set local statement_timeout='10s';
+            do $$
+            begin
+             if current_database() not in ('qa_restore_321','skillup_staging') or current_user<>'skillup_staging' then raise exception 'Wrong database';end if;
+             if (select count(*) from drizzle.__drizzle_migrations where created_at=1790604000000 and hash='87b929322e5a741b23c961bcb17ac402a01e2420140e666b9d17d5a9e096ae75')<>1
+               or (select count(*) from drizzle.__drizzle_migrations)<>44 then raise exception 'Unrecognized migration history'; end if;
+             if exists(select 1 from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name='email_normalized')
+               or (select count(*) from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name in ('identity_type','identity_normalized','identity_display') and is_nullable='NO')<>3
+               then raise exception 'Unexpected identity schema'; end if;
+             if exists(select 1 from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name='identity_type' and column_default is not null) then
+               if not exists(select 1 from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name='identity_type' and column_default=$v$'email'::text$v$) then raise exception 'Unrecognized default';end if;
+               alter table public.auth_challenges alter column identity_type drop default;
+             end if;
+            end $$;
+            commit;
+            REPAIR
+
+            for n in 1 2;do copy_sql <"$tmp/repair.sql";done
+            test "$(copy_sql -c "select count(*) from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name='identity_type' and is_nullable='NO' and column_default is null")" = 1
+            compare_copy
+            echo "QA_REPAIR repeatable identity definition restored with no data change"
+            copy_sql -c "create table public.qa_rollback_probe_321(id int);insert into public.qa_rollback_probe_321 values (321)"
+            test "$(copy_sql -c 'select count(*) from qa_rollback_probe_321')" = 1
+            test "$clone" != "$pg"
+            docker exec "$clone" dropdb -U skillup_staging qa_restore_321
+            docker exec "$clone" createdb -U skillup_staging qa_restore_321
+            restore_all
+            test "$(copy_sql -c "select to_regclass('public.qa_rollback_probe_321') is null")" = t
+            compare_copy
+            echo "QA_CUTBACK verified original schema, data and removal of isolated probe"
