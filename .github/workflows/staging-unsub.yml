@@ -1,0 +1,44 @@
+name: Codistan signed-in unsubscribe desktop and mobile
+on:
+  push:
+    branches: [qa/release-cancela-321-20261230]
+    paths: ['.github/workflows/staging-unsub.yml', 'ops320/**']
+permissions:
+  contents: read
+concurrency:
+  group: codistan-skillup-sandbox-320
+  cancel-in-progress: false
+jobs:
+  payment:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/release-cancela-321-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: codistan-staging
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version-file: .node-version
+      - name: Install locked browser client
+        run: |
+          npm install --no-audit --no-fund --ignore-scripts --prefix qa/staging-certification --workspaces=false
+          qa/staging-certification/node_modules/.bin/playwright install chromium
+      - name: Check both cancellation paths and read back staging status
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_FINGERPRINT: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          EXPECTED: e5b429f38fd60e5f013c20f41a887a52a12f8321
+        run: bash ops320/run.sh
+
+      - name: Preserve phone-free screenshots of the empty cancellation form
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-unsubscribe-views
+          path: public-unsubscribe-*.png
+          retention-days: 7
+          if-no-files-found: warn
