@@ -1,4 +1,4 @@
-name: Test the deployed worker against delayed and unavailable API startup on an isolated network
+name: Require three readiness probes in five isolated cold starts and verify no early work
 on:
   push:
     branches: [qa/readiness-cold-20261230]
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 35
     environment: codistan-staging
     steps:
-      - name: Test the deployed worker against delayed and unavailable API startup on an isolated network
+      - name: Require three readiness probes in five isolated cold starts and verify no early work
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
         with:
           host: ${{ secrets.STAGING_HOST }}
@@ -68,10 +68,13 @@ jobs:
             mock="""
             import http.server,time,os
             start=time.monotonic()
+            probes=0
             class Probe(http.server.BaseHTTPRequestHandler):
              def log_message(self,*args): pass
-             def ready(self):return os.environ['MODE']=='delay' and time.monotonic()-start>3
+             def ready(self):return os.environ['MODE']=='delay' and time.monotonic()-start>3 and probes>=3
              def do_GET(self):
+              global probes
+              probes+=1
               r=self.ready()
               print('READY' if r else 'WAIT')
               self.send_response(200 if r else 503)
@@ -84,12 +87,13 @@ jobs:
             http.server.HTTPServer(('0.0.0.0',3001),Probe).serve_forever()
             """
             core={'image':os.environ['QA_WORKER'],'pull_policy':'never','read_only':True,'tmpfs':['/tmp:size=32m'],'cap_drop':['ALL'],'mem_limit':'180m','security_opt':['no-new-privileges:true'],'restart':'no'}
-            health={'interval':'1s','timeout':'3s','retries':7,'start_period':'1s'}
+            health={'start_interval':'1s','interval':'1s','timeout':'3s','retries':7,'start_period':'1s'}
             api={**core,'entrypoint':['python','-u','-c',mock],'environment':['MODE'],'healthcheck':{**health,'test':['CMD','python','-c',"import urllib.request;urllib.request.urlopen('http://127.0.0.1:3001/v1/ready',timeout=1)"]}}
             worker={**core,'depends_on':{'api':json.loads((wd/'gate').read_text())},'environment':dict(APP_ENV='test',FEATURE_AI_GENERATION_ENABLED='true',AI_PROVIDER='deterministic',AI_JOB_API_URL='http://api:3001',AI_WORKER_SHARED_SECRET=os.environ['QA_SECRET'],AI_BUDGET_DB_PATH='/tmp/qa.sqlite3',AI_WORKER_POLL_SECONDS='0.3'),'healthcheck':{**health,'test':['CMD','python','-m','skillup_ai_worker.health']}}
             (wd/'compose.json').write_text(json.dumps({'services':{'api':api,'worker':worker},'networks':{'default':{'internal':True}}}))
             PY
             unset QA_SECRET
+            trap 'echo "QA_WORKER_FAILED line=$LINENO"' ERR
             export MODE=blocked
             if fixture up -d --wait --wait-timeout 25 >"$wd/trace" 2>&1;then echo QA_INVALID_START;exit 1;fi
             test "$(docker inspect -f '{{.State.Health.Status}}' "$(fixture ps -q api)")" = unhealthy
@@ -107,6 +111,7 @@ jobs:
              test "$(docker inspect -f '{{.Image}}' "$subject")" = "$(docker inspect -f '{{.Image}}' "$worker_id")"
              test "$(docker inspect -f '{{.State.Health.Status}}:{{.RestartCount}}' "$subject")" = healthy:0
              docker logs "$mock" >"$wd/fixture" 2>&1
+             echo "QA_CHECKS cycle=$i waiting=$(grep -c '^WAIT$' "$wd/fixture"||true) ready=$(grep -c '^READY$' "$wd/fixture"||true) poll=$(grep -c '^POLL$' "$wd/fixture"||true) early=$(grep -c '^EARLY$' "$wd/fixture"||true)"
              grep -q '^WAIT$' "$wd/fixture"
              grep -q '^READY$' "$wd/fixture"
              grep -q '^POLL$' "$wd/fixture"
