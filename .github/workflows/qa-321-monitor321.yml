@@ -1,0 +1,720 @@
+name: Verify local alert acknowledgements and enable the Codistan collector and watchdog
+on:
+  push:
+    branches: [qa/readiness-monitor321-20261230]
+    paths: ['.github/workflows/qa-321-monitor321.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-monitor321
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-monitor321-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Verify local alert acknowledgements and enable the Codistan collector and watchdog
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=e5b429f38fd60e5f013c20f41a887a52a12f8321
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            monitor="$(mktemp -d /opt/skillup/.drill-321.XXXXXXXX)"
+            remove_test(){
+             if [[ "$monitor" =~ ^/opt/skillup/\.drill-321\.[[:alnum:]]{8}$ ]];then rm -rf -- "$monitor";fi
+            }
+            trap remove_test EXIT
+            chmod 700 "$monitor"
+            mkdir -m755 "$monitor/src"
+            echo "$EXPECTED" >"$monitor/sha"
+            cat >"$monitor/src/check.mjs" <<'ENDCODE'
+            import {readFileSync} from 'node:fs';
+            import assert from 'node:assert/strict';
+            import {snapshotReport,notificationPlan,deliver,flushOutbox,unavailableReport} from './expansion-notification.mjs';
+            import {heartbeatReport} from './expansion-monitor-heartbeat.mjs';
+            const {releaseSha,mode,snapshot,lines,state,covered,heartbeat}=JSON.parse(readFileSync(0,'utf8'));
+            const environment='staging';
+            const initial={environment,releaseSha,schemaVersion:1,sequence:0,active:{},outbox:[]};
+            const events=[];
+            const send=event=>deliver(event,{adapter:'journal'},undefined,x=>events.push(JSON.parse(x)));
+            const now=Date.now();
+            if(mode==='test'){
+             const at=Date.parse(snapshot.asOf);
+             const clear={...snapshot,pendingTotal:0,pendingCurrent:0,pendingHistoricalOrUnavailable:0,pendingWithoutReviewer:0,pendingOver24h:0,oldestCurrentSeconds:0};
+             const sample=(n,status,base=clear,complete=true)=>snapshotReport({environment,releaseSha,snapshot:base,logsComplete:complete},
+             Array.from({length:n},(_,i)=>[{time:at-10,msg:'incoming request',req:{url:'/v1/assessments/expansion'},reqId:String(i)},{time:at-3,msg:'request completed',res:{statusCode:status},reqId:String(i)}]).flat().map(x=>JSON.stringify(x)).join('\n'),environment,releaseSha,now);
+             let s=initial;
+             const transition=async(r,t=now)=>{
+              const plan=notificationPlan(r,s,t);
+              s=await flushOutbox({...plan.next,outbox:plan.events},async()=>{},send);
+              return plan.events.map(x=>x.kind+'_'+x.code)
+             };
+             assert.deepEqual(await transition(sample(5,503)),['OPEN_EXPANSION_5XX']);
+             assert.deepEqual(await transition(sample(5,503)),[]);
+             assert.deepEqual(await transition(sample(0,200)),[]);
+             assert.deepEqual(await transition(sample(5,503),now+3600001),['REMINDER_EXPANSION_5XX']);
+             assert.deepEqual(await transition(sample(5,200),now+3600002),['RESOLVED_EXPANSION_5XX']);
+             assert.equal(sample(1,200,{...clear,pendingTotal:50,pendingCurrent:50,pendingWithoutReviewer:1}).decision,'CRITICAL');
+             assert.equal(sample(1,200,clear,false).decision,'BLOCKED');
+             assert.equal(sample(10,429).decision,'WARNING');
+             assert.equal(sample(0,200).decision,'NO_TRAFFIC');
+             assert.throws(()=>sample(1,200,{...clear,asOf:new Date(now-901000).toISOString()}));
+             const beat={schemaVersion:'skillup-monitor-heartbeat-v1',environment,releaseSha,completedAt:new Date(now).toISOString(),notificationDelivery:'ACKNOWLEDGED'};
+             for(const [t,expected] of [[now-90000,'CRITICAL'],[now,'OK'],[now+721000,'CRITICAL']])assert.equal(heartbeatReport(beat,environment,releaseSha,t).decision,expected);
+             s=initial;
+             assert.deepEqual(await transition(heartbeatReport(null,environment,releaseSha)),['OPEN_MONITOR_HEARTBEAT_MISSED']);
+             assert.deepEqual(await transition(heartbeatReport(beat,environment,releaseSha)),['RESOLVED_MONITOR_HEARTBEAT_MISSED']);
+             console.log(JSON.stringify({events,decision:'TEST_OK'}));
+            }else{
+             let report;
+             if(mode==='watch')report=heartbeatReport(heartbeat,environment,releaseSha,now);
+             else if(mode==='blocked')report=unavailableReport(environment,releaseSha,now);
+             else report=snapshotReport({environment,releaseSha,snapshot,logsComplete:covered},lines,environment,releaseSha,now);
+             const old=state??initial;
+             const plan=notificationPlan(report,old);
+             console.log(JSON.stringify({report,events:plan.events,state:{...plan.next,outbox:[]}}));
+            }
+            ENDCODE
+            cat >"$monitor/src/expansion-monitor-heartbeat.mjs" <<'ENDCODE'
+            import assert from "node:assert/strict";
+            export function heartbeatReport(heartbeat, environment, releaseSha, now = Date.now()) {
+              assert.ok(["staging", "production"].includes(environment));
+              assert.match(releaseSha, /^[a-f0-9]{40}$/);
+              const at = Date.parse(heartbeat?.completedAt);
+              const healthy =
+                heartbeat?.schemaVersion === "skillup-monitor-heartbeat-v1" &&
+                heartbeat.environment === environment &&
+                heartbeat.releaseSha === releaseSha &&
+                heartbeat.notificationDelivery === "ACKNOWLEDGED" &&
+                Number.isFinite(at) &&
+                at <= now + 30_000 &&
+                now - at <= 12 * 60_000;
+              return {
+                environment,
+                releaseSha,
+                asOf: new Date(now).toISOString(),
+                decision: healthy ? "OK" : "CRITICAL",
+                alerts: healthy ? [] : [{ code: "MONITOR_HEARTBEAT_MISSED", severity: "CRITICAL" }],
+              };
+            }
+            ENDCODE
+            cat >"$monitor/src/expansion-monitor.mjs" <<'ENDCODE'
+            import assert from "node:assert/strict";
+            import { readFileSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
+            import { resolve, isAbsolute, join } from "node:path";
+            import { pathToFileURL } from "node:url";
+
+            const WINDOW_MS = 15 * 60 * 1000;
+            const MAX_LOG_BYTES = 25 * 1024 * 1024;
+            const shaPattern = /^[a-f0-9]{40}$/;
+            const keys = [
+              "pendingTotal",
+              "pendingCurrent",
+              "pendingHistoricalOrUnavailable",
+              "pendingWithoutReviewer",
+              "pendingOver24h",
+              "oldestCurrentSeconds",
+              "submissions15m",
+              "reviews15m",
+            ];
+            const route = /^\/v1\/assessments\/expansion(?:\/|$)/;
+            const count = (n) => Number.isSafeInteger(n) && n >= 0;
+
+            // The caller must supply complete, single-release log exports for all API instances.
+            // Only bounded aggregate counts leave this function; raw paths and request IDs are discarded.
+            export function summarizeLogs(text, asOf) {
+              assert.equal(typeof text, "string");
+              assert.ok(Buffer.byteLength(text) <= MAX_LOG_BYTES, "Log limit exceeded");
+              assert.ok(Number.isFinite(asOf));
+              const starts = new Map();
+              const completed = new Set();
+              let malformed = 0,
+                requests = 0,
+                errors5xx = 0,
+                throttled = 0,
+                conflicts = 0;
+              for (const line of text.split("\n")) {
+                if (!line.trim()) continue;
+                let x;
+                try {
+                  x = JSON.parse(line);
+                } catch {
+                  malformed++;
+                  continue;
+                }
+                if (
+                  !x ||
+                  typeof x !== "object" ||
+                  typeof x.reqId !== "string" ||
+                  !Number.isFinite(x.time) ||
+                  x.time > asOf
+                )
+                  continue;
+                if (x.msg === "incoming request") {
+                  if (typeof x.req?.url !== "string") continue;
+                  const path = x.req.url.split("?")[0];
+                  if (route.test(path) && x.time >= asOf - WINDOW_MS) {
+                    if (starts.has(x.reqId)) malformed++;
+                    starts.set(x.reqId, x.time);
+                  }
+                } else if (x.msg === "request completed" && starts.has(x.reqId)) {
+                  if (completed.has(x.reqId)) {
+                    malformed++;
+                    continue;
+                  }
+                  const status = x.res?.statusCode;
+                  if (
+                    !Number.isInteger(status) ||
+                    status < 100 ||
+                    status > 599 ||
+                    x.time < starts.get(x.reqId)
+                  ) {
+                    malformed++;
+                    continue;
+                  }
+                  completed.add(x.reqId);
+                  requests++;
+                  if (status >= 500) errors5xx++;
+                  if (status === 429) throttled++;
+                  if (status === 409) conflicts++;
+                }
+              }
+              return {
+                requests,
+                errors5xx,
+                throttled,
+                conflicts,
+                incomplete: starts.size - completed.size,
+                malformed,
+              };
+            }
+
+            export function evaluate(snapshot, traffic, context, now = Date.now()) {
+              assert.ok(["staging", "production"].includes(context.environment));
+              assert.match(context.releaseSha, shaPattern);
+              assert.equal(typeof context.logsComplete, "boolean");
+              assert.equal(snapshot.schemaVersion, "skillup-expansion-db-monitor-v1");
+              const time = Date.parse(snapshot.asOf);
+              assert.ok(
+                Number.isFinite(time) && time <= now + 30000 && now - time <= WINDOW_MS,
+                "Stale snapshot",
+              );
+              for (const key of keys) assert.ok(count(snapshot[key]), "Invalid database count");
+              assert.equal(
+                snapshot.pendingTotal,
+                snapshot.pendingCurrent + snapshot.pendingHistoricalOrUnavailable,
+              );
+              assert.ok(
+                snapshot.pendingWithoutReviewer <= snapshot.pendingCurrent &&
+                  snapshot.pendingOver24h <= snapshot.pendingCurrent,
+              );
+              assert.ok(snapshot.pendingCurrent > 0 || snapshot.oldestCurrentSeconds === 0);
+              for (const key of ["requests", "errors5xx", "throttled", "conflicts", "incomplete", "malformed"])
+                assert.ok(count(traffic[key]));
+              assert.ok(traffic.errors5xx + traffic.throttled + traffic.conflicts <= traffic.requests);
+              const alerts = [];
+              const add = (code, severity, action) => alerts.push({ code, severity, action });
+              if (!context.logsComplete || traffic.malformed > 0 || traffic.incomplete > 0) {
+                add("TELEMETRY_INCOMPLETE", "BLOCKED", "Verify complete release-scoped logs and rerun.");
+              }
+              if (snapshot.pendingWithoutReviewer > 0) {
+                add(
+                  "REVIEWER_UNAVAILABLE",
+                  "CRITICAL",
+                  "Check authorized reviewer coverage; do not bypass grant controls.",
+                );
+              }
+              if (snapshot.oldestCurrentSeconds >= 172800 || snapshot.pendingCurrent >= 50) {
+                add("GRADING_BACKLOG", "CRITICAL", "Stop cohort expansion and investigate reviewer capacity.");
+              } else if (snapshot.oldestCurrentSeconds >= 86400 || snapshot.pendingCurrent >= 20) {
+                add("GRADING_BACKLOG", "WARNING", "Review queue age and reviewer capacity.");
+              }
+              if (snapshot.pendingHistoricalOrUnavailable > 0) {
+                add(
+                  "HISTORICAL_PENDING",
+                  "WARNING",
+                  "Review historical or withdrawn-bank attempts without rewriting history.",
+                );
+              }
+              const rate = traffic.requests ? traffic.errors5xx / traffic.requests : 0;
+              if (traffic.errors5xx >= 5 || (traffic.errors5xx >= 3 && rate >= 0.05)) {
+                add(
+                  "EXPANSION_5XX",
+                  "CRITICAL",
+                  "Investigate release-scoped errors; consider authorized feature rollback.",
+                );
+              } else if (traffic.errors5xx > 0 && rate >= 0.02) {
+                add("EXPANSION_5XX", "WARNING", "Investigate server errors.");
+              }
+              if (traffic.throttled >= 10 && traffic.throttled / traffic.requests >= 0.1) {
+                add("THROTTLE_SPIKE", "WARNING", "Inspect capacity and rate-limit patterns.");
+              }
+              const decision = alerts.some((x) => x.severity === "CRITICAL")
+                ? "CRITICAL"
+                : alerts.some((x) => x.severity === "BLOCKED")
+                  ? "BLOCKED"
+                  : alerts.some((x) => x.severity === "WARNING")
+                    ? "WARNING"
+                    : traffic.requests === 0
+                      ? "NO_TRAFFIC"
+                      : "OK";
+              return {
+                schemaVersion: "skillup-expansion-monitor-v1",
+                environment: context.environment,
+                releaseSha: context.releaseSha,
+                asOf: new Date(time).toISOString(),
+                windowMinutes: 15,
+                database: Object.fromEntries(keys.map((k) => [k, snapshot[k]])),
+                traffic: Object.fromEntries(
+                  ["requests", "errors5xx", "throttled", "conflicts", "incomplete", "malformed"].map((k) => [
+                    k,
+                    traffic[k],
+                  ]),
+                ),
+                alerts,
+                decision,
+                productionAuthorized: false,
+                thresholds: "proposed-v1-owner-approval-required",
+              };
+            }
+            function protectedText(file, max) {
+              assert.ok(isAbsolute(file) && process.getuid);
+              const s = lstatSync(file);
+              assert.ok(
+                s.isFile() &&
+                  !s.isSymbolicLink() &&
+                  s.nlink === 1 &&
+                  s.uid === process.getuid() &&
+                  !(s.mode & 0o077) &&
+                  s.size <= max,
+              );
+              return readFileSync(file, "utf8");
+            }
+            function main() {
+              const [environment, releaseSha, snapshotPath, logPath, coverage, output] = process.argv.slice(2);
+              assert.ok(output && isAbsolute(output) && ["complete", "incomplete"].includes(coverage));
+              const snapshot = JSON.parse(protectedText(snapshotPath, 100000));
+              const traffic = summarizeLogs(protectedText(logPath, MAX_LOG_BYTES), Date.parse(snapshot.asOf));
+              const report = evaluate(snapshot, traffic, {
+                environment,
+                releaseSha,
+                logsComplete: coverage === "complete",
+              });
+              mkdirSync(output, { mode: 0o700 });
+              const stat = lstatSync(output);
+              assert.ok(
+                stat.isDirectory() &&
+                  !stat.isSymbolicLink() &&
+                  stat.uid === process.getuid() &&
+                  !(stat.mode & 0o077),
+              );
+              writeFileSync(join(output, "assessment-monitor.json"), JSON.stringify(report, null, 2) + "\n", {
+                mode: 0o600,
+                flag: "wx",
+              });
+              // Local machine-readable alert delivery. No secrets, recipient addresses or external actions.
+              console.log(
+                JSON.stringify({ decision: report.decision, environment, releaseSha, alerts: report.alerts }),
+              );
+              process.exitCode =
+                report.decision === "CRITICAL" || report.decision === "BLOCKED"
+                  ? 2
+                  : report.decision === "WARNING"
+                    ? 1
+                    : 0;
+            }
+            if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+              try {
+                main();
+              } catch {
+                console.error("Assessment monitor blocked: invalid, stale or unavailable input.");
+                process.exitCode = 2;
+              }
+            }
+            ENDCODE
+            cat >"$monitor/src/expansion-notification.mjs" <<'ENDCODE'
+            import assert from "node:assert/strict";
+            import { createHash } from "node:crypto";
+            import { evaluate, summarizeLogs } from "./expansion-monitor.mjs";
+
+            const codes = new Set([
+              "TELEMETRY_INCOMPLETE",
+              "REVIEWER_UNAVAILABLE",
+              "GRADING_BACKLOG",
+              "HISTORICAL_PENDING",
+              "EXPANSION_5XX",
+              "THROTTLE_SPIKE",
+              "INPUT_UNAVAILABLE",
+              "MONITOR_HEARTBEAT_MISSED",
+            ]);
+            const severities = new Set(["BLOCKED", "CRITICAL", "WARNING"]);
+            const sha = /^[a-f0-9]{40}$/;
+            const reminderMs = 60 * 60_000;
+            const hash = (s) => createHash("sha256").update(s).digest("hex");
+            export function snapshotReport(input, logs, environment, releaseSha, now = Date.now()) {
+              assert.equal(input.environment, environment);
+              assert.equal(input.releaseSha, releaseSha);
+              assert.equal(typeof input.logsComplete, "boolean");
+              const snapshot = input.snapshot;
+              return evaluate(
+                snapshot,
+                summarizeLogs(logs, Date.parse(snapshot.asOf)),
+                { environment, releaseSha, logsComplete: input.logsComplete },
+                now,
+              );
+            }
+            export function unavailableReport(environment, releaseSha, now = Date.now()) {
+              return {
+                environment,
+                releaseSha,
+                asOf: new Date(now).toISOString(),
+                decision: "BLOCKED",
+                alerts: [{ code: "INPUT_UNAVAILABLE", severity: "BLOCKED" }],
+              };
+            }
+            export function notificationPlan(report, old, now = Date.now()) {
+              assert.ok(["staging", "production"].includes(report.environment));
+              assert.match(report.releaseSha, sha);
+              assert.ok(["OK", "NO_TRAFFIC", "WARNING", "CRITICAL", "BLOCKED"].includes(report.decision));
+              assert.equal(old.schemaVersion, 1);
+              assert.equal(old.environment, report.environment);
+              assert.equal(old.releaseSha, report.releaseSha);
+              assert.ok(old.active && typeof old.active === "object" && !Array.isArray(old.active));
+              const active = {};
+              for (const [code, entry] of Object.entries(old.active)) {
+                assert.ok(codes.has(code) && severities.has(entry.severity));
+                assert.ok(Number.isSafeInteger(entry.lastSent) && entry.lastSent <= now);
+                active[code] = { severity: entry.severity, lastSent: entry.lastSent };
+              }
+              const current = new Map();
+              for (const alert of report.alerts) {
+                assert.ok(codes.has(alert.code) && severities.has(alert.severity) && !current.has(alert.code));
+                current.set(alert.code, alert.severity);
+              }
+              assert.ok(Number.isSafeInteger(old.sequence) && old.sequence >= 0);
+              let sequence = old.sequence;
+              const events = [];
+              const emit = (code, severity, kind, previous) => {
+                sequence++;
+                assert.ok(Number.isSafeInteger(sequence));
+                const id = hash(
+                  [
+                    report.environment,
+                    report.releaseSha,
+                    code,
+                    severity,
+                    kind,
+                    previous ?? "initial",
+                    sequence,
+                  ].join("|"),
+                );
+                events.push({
+                  id,
+                  environment: report.environment,
+                  releaseSha: report.releaseSha,
+                  code,
+                  severity,
+                  kind,
+                });
+              };
+              for (const [code, severity] of current) {
+                const prior = active[code];
+                if (!prior || prior.severity !== severity || now - prior.lastSent >= reminderMs) {
+                  emit(
+                    code,
+                    severity,
+                    prior ? (prior.severity === severity ? "REMINDER" : "CHANGED") : "OPEN",
+                    prior?.lastSent,
+                  );
+                  active[code] = { severity, lastSent: now };
+                }
+              }
+              // An incomplete or no-traffic observation never clears earlier incidents.
+              const reliable =
+                !["BLOCKED", "NO_TRAFFIC"].includes(report.decision) &&
+                !current.has("TELEMETRY_INCOMPLETE") &&
+                !current.has("INPUT_UNAVAILABLE");
+              if (reliable) {
+                for (const [code, entry] of Object.entries(active)) {
+                  if (!current.has(code)) {
+                    emit(code, entry.severity, "RESOLVED", entry.lastSent);
+                    delete active[code];
+                  }
+                }
+              }
+              return {
+                events,
+                next: {
+                  schemaVersion: 1,
+                  environment: report.environment,
+                  releaseSha: report.releaseSha,
+                  sequence,
+                  active,
+                },
+              };
+            }
+            export async function deliver(event, options, fetcher = fetch, logger = console.log) {
+              assert.ok(codes.has(event.code) && severities.has(event.severity) && sha.test(event.releaseSha));
+              assert.ok(["staging", "production"].includes(event.environment));
+              assert.ok(["OPEN", "CHANGED", "REMINDER", "RESOLVED"].includes(event.kind));
+              assert.match(event.id, /^[a-f0-9]{64}$/);
+              const body = JSON.stringify({
+                id: event.id,
+                environment: event.environment,
+                releaseSha: event.releaseSha,
+                code: event.code,
+                severity: event.severity,
+                kind: event.kind,
+              });
+              if (options.adapter === "journal") {
+                logger(body);
+                return;
+              }
+              assert.equal(options.adapter, "https");
+              const url = new URL(options.url);
+              assert.equal(url.protocol, "https:");
+              assert.ok(!url.username && !url.password && !url.search && !url.hash);
+              assert.equal(url.origin, options.approvedOrigin);
+              assert.ok(typeof options.token === "string" && options.token.length >= 16);
+              const r = await fetcher(url.href, {
+                method: "POST",
+                redirect: "error",
+                signal: AbortSignal.timeout(8000),
+                headers: {
+                  "content-type": "application/json",
+                  authorization: "Bearer " + options.token,
+                  "idempotency-key": event.id,
+                },
+                body,
+              });
+              await r.body?.cancel();
+              assert.ok(r.status >= 200 && r.status < 300, "Notification rejected");
+            }
+
+            // Persist the full outbox before delivery; a crash or partial delivery can only replay the same IDs.
+            export async function flushOutbox(state, persist, send) {
+              assert.ok(Array.isArray(state.outbox) && state.outbox.length <= 16);
+              for (const event of state.outbox) {
+                assert.equal(event.environment, state.environment);
+                assert.equal(event.releaseSha, state.releaseSha);
+                await send(event);
+              }
+              const next = { ...state, outbox: [] };
+              await persist(next);
+              return next;
+            }
+            ENDCODE
+            cat >"$monitor/src/runner.py" <<'ENDCODE'
+            import json,os,sys,subprocess,datetime,time,pathlib,hashlib
+            from pathlib import Path
+            os.umask(0o077)
+            here=Path(__file__).resolve().parent
+            home=here.parent
+            os.chdir('/opt/skillup')
+            sha=(home/'sha').read_text().strip()
+            mode=sys.argv[1]
+            assert mode in ('watch','collect','test')
+            assert len(sha)==40 and all(x in '0123456789abcdef' for x in sha)
+            assert home.stat().st_uid==os.getuid() and home.stat().st_mode & 0o077==0
+            def call(*args,data=None,timeout=22):
+             return subprocess.run(args,input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=timeout,check=True).stdout.decode()
+            def write(name,rec):
+             temp=home/('.tmp-'+name)
+             temp.write_text(json.dumps(rec,separators=(',',':'))+'\n')
+             temp.replace(home/name)
+            def read(name):
+             p=home/name
+             return json.loads(p.read_text()) if p.is_file() else None
+            def signal(record):
+             body=json.dumps(record,separators=(',',':'))
+             assert len(body)<2048
+             call('logger','-t','skillup-codistan-test' if mode=='test' else 'skillup-codistan-321','--',body)
+             if mode=='test':print('QA_ALERT_DRILL',record['kind'],record['code'],record['id'][:12])
+            def logtime(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
+            def main():
+             image='ghcr.io/skillstep/skillup-platform-api:'+sha
+             args=['docker','run','--rm','-i','--read-only','--network','none','--pull','never','--no-healthcheck','--memory','192m','--cap-drop','ALL','--security-opt','no-new-privileges:true','-v',str(here)+':/monitor:ro','--user','node',image,'node','/monitor/check.mjs']
+             info={'mode':mode,'releaseSha':sha}
+             if mode!='test':
+              info['state']=read(mode+'.state')
+              info['heartbeat']=read('heartbeat.json')
+             if mode!='watch':
+              try:
+               ids={}
+               for service in ['api','web','ai-worker','postgres']:
+                sub='skillup-'+service+'-staging-container'
+                row=call('docker','inspect','--format','{{.Id}} {{.State.Health.Status}} {{.RestartCount}} {{.Config.Image}} {{.HostConfig.LogConfig.Type}} {{.State.StartedAt}}',sub).strip().split()
+                assert row[1]=='healthy' and row[2]=='0'
+                if service!='postgres':assert row[3]=='ghcr.io/skillstep/skillup-platform-'+service+':'+sha
+                ids[service]=row[0]
+                if service=='api':
+                 assert row[4]=='json-file'
+                 started=datetime.datetime.fromisoformat(row[5][:19]+'+00:00').timestamp()
+               assert call('docker','exec','-u','node',ids['api'],'node','-p',"process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'").strip()=='true'
+               pg=['docker','exec','-i','-e','PGOPTIONS=-c timezone=UTC -c default_transaction_read_only=on -c statement_timeout=15000',ids['postgres'],'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','skillup_staging','-d','skillup_staging']
+               info['snapshot']=json.loads(call(*pg,data=(here/'v2-expansion-monitor.sql').read_bytes()))
+               stamp=info['snapshot']['asOf']
+               asof=datetime.datetime.strptime(stamp[:19],'%Y-%m-%dT%H:%M:%S').replace(tzinfo=datetime.timezone.utc).timestamp()
+               if stamp[19:20]=='.': asof+=float('0.'+stamp[20:].split('+')[0][:6])
+               since=max(0,int(asof-905))
+               inspect=call('docker','inspect','--format','{{json .HostConfig.LogConfig.Config}}',ids['api'])
+               retain=json.loads(inspect)
+               complete=started<=asof-900 and not retain.get('max-size')
+               logs=subprocess.run(['docker','logs','--since',str(since),'--tail','80001',ids['api']],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True,timeout=20).stdout.splitlines()
+               if len(logs)>80000:complete=False
+               lines=[]; targets={}; totals={'responses':0,'errors5xx':0,'rateLimited':0}
+               for line in logs:
+                try:r=json.loads(line)
+                except Exception:complete=False;continue
+                if not isinstance(r,dict) or not isinstance(r.get('time'),(int,float)) or not isinstance(r.get('reqId'),str):continue
+                ident=r['reqId']
+                if r['time']>asof*1000: continue
+                msg=r.get('msg')
+                if msg=='incoming request':
+                 url=(r.get('req') or {}).get('url','').split('?')[0]
+                 if url.startswith('/v1/assessments/expansion/'):
+                  if ident not in targets:targets[ident]=str(len(targets))
+                  lines.append({'msg':msg,'time':r['time'],'reqId':targets[ident],'req':{'url':'/v1/assessments/expansion'}})
+                if msg=='request completed':
+                 status=(r.get('res') or {}).get('statusCode')
+                 if isinstance(status,int) and asof*1000-900000<=r['time']:
+                  totals['responses']+=1;totals['errors5xx']+=int(status>=500);totals['rateLimited']+=int(status==429)
+                 if ident in targets:lines.append({'msg':msg,'time':r['time'],'reqId':targets[ident],'res':{'statusCode':status}})
+               info.update(lines='\n'.join(json.dumps(x) for x in lines),covered=complete)
+               assert call('docker','inspect','-f','{{.State.Running}}',ids['api']).strip()=='true'
+              except Exception:
+               if mode=='test':raise
+               info['mode']='blocked'
+             out=json.loads(call(*args,data=json.dumps(info).encode()))
+             if mode=='test':
+              assert out['decision']=='TEST_OK'
+              for e in out['events']:signal(e)
+              print('QA_MONITOR_DRILL PASS no traffic, stale input, failed API, deduplication, reminder, recovery, reviewer gap, backlog, throttling, stale and future heartbeats')
+              return
+             for e in out['events']:signal(e)
+             write(mode+'.state',out['state'])
+             report=out['report']
+             if info['mode']=='collect':report.update(api15m=totals)
+             write(mode+'.json',report)
+             if mode=='collect' and info['mode']=='collect':
+              write('heartbeat.json',dict(schemaVersion='skillup-monitor-heartbeat-v1',environment='staging',releaseSha=sha,completedAt=logtime(),notificationDelivery='ACKNOWLEDGED'))
+             print('QA_TELEMETRY',mode,report['asOf'],report['decision'],json.dumps(report.get('traffic',{})),json.dumps(report.get('database',{})),json.dumps(report.get('api15m',{})))
+             if info['mode']=='blocked':sys.exit(2)
+            try:main()
+            except Exception as e:
+             if mode!='test':signal(dict(environment='staging',releaseSha=sha,code='MONITOR_FAILURE',task=mode,severity='CRITICAL'))
+             print('QA_MONITOR_FAILURE',mode,type(e).__name__,sys.exc_info()[2].tb_next.tb_lineno if sys.exc_info()[2].tb_next else 0)
+             sys.exit(1)
+            ENDCODE
+            cat >"$monitor/src/v2-expansion-monitor.sql" <<'ENDCODE'
+            -- Aggregate-only expansion monitoring. Run only on an owner-authorized read-only connection.
+            -- No answers, evaluator payloads, identifiers, grant details or scores leave the database.
+            begin isolation level repeatable read read only;
+            set local statement_timeout = '15s';
+            set local lock_timeout = '2s';
+            with pending as (
+              select a.created_at, a.bank_id, r.user_id,
+                (r.state='active' and b.state='frozen' and rel.bank_id is not null
+                  and rel.withdrawn_at is null and b.content_digest=rel.content_digest) as current_queue,
+                exists (
+                  select 1 from v2x_reviewer_grants g
+                  where g.bank_id=a.bank_id and g.granted_by=rel.publisher_id
+                    and g.reviewer_id<>r.user_id and g.revoked_at is null
+                    and g.expires_at>transaction_timestamp()
+                    and v2_has_editorial_role(g.reviewer_id,'content_reviewer')
+                    and v2_has_editorial_role(rel.publisher_id,'publisher')
+                ) as reviewer_available
+              from v2x_attempts a
+              join v2x_runs r on r.id=a.run_id and r.bank_id=a.bank_id
+              join v2x_slots s on s.bank_id=a.bank_id and s.slot_id=a.slot_id
+              join v2x_banks b on b.id=a.bank_id
+              left join v2x_releases rel on rel.bank_id=b.id
+              where s.response_type='written' and a.points is null
+                and not exists(select 1 from v2x_manual_reviews mr where mr.attempt_id=a.id)
+            )
+            select json_build_object(
+              'schemaVersion','skillup-expansion-db-monitor-v1',
+              'asOf',transaction_timestamp(),
+              'pendingTotal',count(*)::int,
+              'pendingCurrent',count(*) filter(where current_queue)::int,
+              'pendingHistoricalOrUnavailable',count(*) filter(where not current_queue)::int,
+              'pendingWithoutReviewer',count(*) filter(where current_queue and not reviewer_available)::int,
+              'pendingOver24h',count(*) filter(where current_queue and created_at<=transaction_timestamp()-interval '24 hours')::int,
+              'oldestCurrentSeconds',coalesce(greatest(0,floor(extract(epoch from transaction_timestamp()-min(created_at) filter(where current_queue)))),0)::bigint,
+              'submissions15m',(select count(*)::int from v2x_attempts where created_at>=transaction_timestamp()-interval '15 minutes'),
+              'reviews15m',(select count(*)::int from v2x_manual_reviews where reviewed_at>=transaction_timestamp()-interval '15 minutes')
+            ) from pending;
+            rollback;
+            ENDCODE
+
+            chmod 644 "$monitor/src/"*
+            head -1 "$monitor/sha" | grep -Eq '^[0-9a-f]{40}$'
+            python3 "$monitor/src/runner.py" test > "$monitor/test" || { cat "$monitor/test";exit 1; }
+            cat "$monitor/test"
+            sleep 1
+            while read -r marker event code tag; do
+             [ "$marker" = QA_ALERT_DRILL ] || continue
+             journalctl --since '2 minutes ago' -t skillup-codistan-test --no-pager -q | grep "$tag" |grep -F "$event" |grep -F "$code" >/dev/null
+            done < "$monitor/test"
+            echo 'QA_JOURNAL all five staging drill deliveries confirmed'
+            python3 "$monitor/src/runner.py" collect
+            python3 "$monitor/src/runner.py" watch
+
+            test "$(systemctl is-active cron)" = active
+            permanent=/opt/skillup/.monitor-321
+            test ! -L "$permanent"
+            if [ -e "$permanent" ];then
+             test -f "$permanent/sha" && [ -O "$permanent" ] && test "$(cat "$permanent/sha")" = "$EXPECTED" || exit 1
+             diff -qr "$monitor/src" "$permanent/src" >/dev/null || exit 1
+             echo 'QA_MONITOR already present with identical source and approved release'
+            else
+             mv -T "$monitor" "$permanent"
+            fi
+            test "$(stat -c "%a" "$permanent")" = 700
+            test "$(compose ps -q api)" = "$api_id"
+            python3 - <<'PY'
+            import subprocess,os
+            def current():
+             return subprocess.run(['crontab','-l'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=True).stdout
+            old=current()
+            assert old.endswith(b'\n')
+            lines=[]
+            for schedule,part in [('*/5','collect'),('2-59/5','watch')]:
+             lines.append((schedule+' * * * * /usr/bin/flock -n /opt/skillup/.monitor-321/'+part+'.lock /usr/bin/timeout 85s /usr/bin/python3 /opt/skillup/.monitor-321/src/runner.py '+part+' >/dev/null 2>&1 # codistan-skillup-321-'+part+'\n').encode())
+            assert current()==old
+            if b'codistan-skillup-321-' not in old:
+             assert b'/opt/skillup/.monitor-321/' not in old
+             new=old+b''.join(lines)
+             subprocess.run(['crontab','-'],input=new,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
+             assert current()==new
+            else:
+             assert all(old.count(line)==1 for line in lines)
+            print('QA_CRON installed one 5-minute staging collector and one independent watchdog, pre-existing entries preserved')
+            PY
