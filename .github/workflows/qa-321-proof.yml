@@ -1,0 +1,305 @@
+name: Recheck full row preservation, trigger effects, rollback and roll-forward after staging repairs
+on:
+  push:
+    branches: [qa/readiness-proof-20261230]
+    paths: ['.github/workflows/qa-321-proof.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-proof
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-proof-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Recheck full row preservation, trigger effects, rollback and roll-forward after staging repairs
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=e5b429f38fd60e5f013c20f41a887a52a12f8321
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            size="$(ro -c 'select pg_database_size(current_database())')"
+            test "$size" -lt 500000000
+            test "$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)" -gt 2600000
+            test "$(df -Pk /opt/skillup | awk 'NR==2 {print $4}')" -gt 2000000
+            tmp="$(mktemp -d /opt/skillup/.qa-321.XXXXXXXX)"
+            chmod 700 "$tmp"
+            clone=
+            cleanup(){
+              local rc=$?
+              trap - EXIT
+              if [[ "$clone" =~ ^[0-9a-f]{64}$ ]] && [ "$clone" != "$pg" ];then docker rm -fv "$clone" >/dev/null || rc=1; fi
+              if [[ "$tmp" =~ ^/opt/skillup/\.qa-321\.[[:alnum:]]{8}$ ]];then rm -rf -- "$tmp";else rc=1;fi
+              echo "QA_EPHEMERAL_CLEANUP rc=$rc"
+              exit "$rc"
+            }
+            trap cleanup EXIT
+            export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+            clone="$(docker run --network none --memory=1300m --cpus 1 --tmpfs /qa:rw,noexec,nosuid,size=900m -e PGDATA=/qa/data -e POSTGRES_USER=skillup_staging -e POSTGRES_PASSWORD -e POSTGRES_DB=qa_restore_321 -d "$(docker inspect -f '{{.Image}}' "$pg")")"
+            test -n "$clone" && test "$clone" != "$pg"
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            export QA_DB="postgresql://skillup_staging:$POSTGRES_PASSWORD@127.0.0.1:5432/qa_restore_321"
+            unset POSTGRES_PASSWORD
+            for n in $(seq 1 60); do
+              if docker exec "$clone" pg_isready -h 127.0.0.1 -U skillup_staging -d qa_restore_321 >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            copy_sql(){ docker exec -i "$clone" psql -X -qAt -U skillup_staging -d qa_restore_321 -v ON_ERROR_STOP=1 "$@"; }
+            test "$(copy_sql -c 'select current_database()')" = qa_restore_321
+            # All writes below target only the standalone temporary PostgreSQL server on a disabled network.
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            test "$clone" != "$pg"
+            test "$(copy_sql -c 'select current_database()')" = qa_restore_321
+            ro >"$tmp/edges" <<'SQL'
+            select format('with moved as (delete from public.%I a where %s and not exists(select 1 from public.%I b where %s) returning *) insert into recovery_hold.%I overriding system value select * from moved;',cl.relname,string_agg(format('a.%I is not null',la.attname),' and ' order by p.ord),cr.relname,string_agg(format('a.%I=b.%I',la.attname,ra.attname),' and ' order by p.ord),cl.relname)
+            from pg_constraint c cross join lateral unnest(c.conkey,c.confkey) with ordinality p(l,r,ord)
+            join pg_attribute la on la.attrelid=c.conrelid and la.attnum=p.l
+            join pg_attribute ra on ra.attrelid=c.confrelid and ra.attnum=p.r
+            join pg_class cl on cl.oid=c.conrelid join pg_class cr on cr.oid=c.confrelid
+            where c.contype='f' and c.connamespace='public'::regnamespace and cr.relnamespace=c.connamespace
+            group by c.oid,cl.relname,cr.relname order by c.conname;
+            SQL
+            test "$(wc -l < "$tmp/edges")" = 188
+            cat > "$tmp/segregate" <<'SQL'
+            do $$begin if current_database()<>'qa_restore_321' then raise exception 'not an isolated recovery'; end if;end$$;
+            create schema recovery_hold;
+            revoke all on schema recovery_hold from public;
+            select format('create table recovery_hold.%I as table public.%I with no data',tablename,tablename)
+            from pg_tables where schemaname='public'
+            \gexec
+            SQL
+            cat >"$tmp/recount" <<'SQL'
+            set timezone='UTC';
+            set extra_float_digits=3;
+            set datestyle='ISO, YMD';
+            select format('select %L, count(*), md5(coalesce(string_agg(d, '''' order by d),'''')) from (select md5(to_jsonb(a)::text) d from %I.%I a %s) t', schemaname||'.'||tablename,schemaname,tablename,case when schemaname='public' then format('union all select md5(to_jsonb(h)::text) from recovery_hold.%I h',tablename) else '' end)
+            from pg_tables where schemaname in ('public','drizzle') order by schemaname,tablename
+            \gexec
+            select schemaname||'.'||sequencename, coalesce(last_value,0), 'sequence' from pg_sequences where schemaname in ('public','drizzle') order by schemaname,sequencename;
+            SQL
+            cat >"$tmp/count_hold" <<'SQL'
+            select string_agg(format('select %L, count(*) n from recovery_hold.%I having count(*)>0',tablename,tablename),' union all ' order by tablename) from pg_tables where schemaname='recovery_hold'
+            \gexec
+            SQL
+            partition_copy(){
+             copy_sql <"$tmp/segregate"
+             last=-1
+             for cycle in $(seq 1 14); do
+               copy_sql < "$tmp/edges" 2>"$tmp/hold_error" || { echo "QA_FAILURE hold";exit 1; }
+               copy_sql < "$tmp/count_hold" > "$tmp/holdcounts"
+               total="$(awk -F'|' '{sum+=$2} END{print sum+0}' "$tmp/holdcounts")"
+               if [ "$last" = "$total" ]; then break; fi
+               last="$total"
+             done
+             awk -F'|' '{print "QA_HELD " $1, $2}' "$tmp/holdcounts"
+             echo "QA_HISTORY_HELD $total rows on isolated server, no production or staging DML"
+            }
+
+
+            stream_from_staging(){
+             test "$pg" != "$clone"
+             test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+             test "$(copy_sql -c 'select current_database()')" = qa_restore_321
+             docker exec -u postgres -e 'PGOPTIONS=-c default_transaction_read_only=on' "$pg" pg_dump -U skillup_staging -d skillup_staging --lock-wait-timeout=3s --no-comments "$@" 2>/dev/null | copy_sql --single-transaction >/dev/null 2>/dev/null || { echo 'QA_ISOLATION stream halted';exit 1; }
+            }
+            cat >"$tmp/tables.sql" <<'SQL'
+            set timezone='UTC';
+            set extra_float_digits=3;
+            set datestyle='ISO, YMD';
+            select format('select %L, count(*), md5(coalesce(string_agg(d, '''' order by d),'''')) from (select md5(to_jsonb(a)::text) d from %I.%I a) t', schemaname||'.'||tablename,schemaname,tablename)
+            from pg_tables where schemaname in ('public','drizzle') order by schemaname,tablename
+            \gexec
+            select schemaname||'.'||sequencename, coalesce(last_value,0), 'sequence' from pg_sequences where schemaname in ('public','drizzle') order by schemaname,sequencename;
+            SQL
+
+            # Stream one read-only DB snapshot into RAM. No file containing staging rows is created.
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            mark="$(docker exec -u postgres "$pg" mktemp /tmp/qa321-tallies.XXXXXXXX)"
+            [[ "$mark" =~ ^/tmp/qa321-tallies\.[[:alnum:]]{8}$ ]]
+            erase_tallies(){
+             local rc=$?
+             docker exec -u postgres "$pg" rm -f "$mark" || rc=1
+             return $rc
+            }
+            trap 'erase_tallies;cleanup' EXIT
+            {
+             cat <<'SQL'
+            begin isolation level repeatable read read only;
+            set local statement_timeout='90s';
+            set local lock_timeout='3s';
+            select pg_export_snapshot() as snap
+            \gset
+            \setenv STAGING_SNAPSHOT :snap
+            \! pg_dump -U skillup_staging -d skillup_staging --snapshot="$STAGING_SNAPSHOT" --lock-wait-timeout=3s --no-comments --section=pre-data --section=data
+            \if :SHELL_ERROR
+            select 1/0;
+            \endif
+            \o :tallies
+            SQL
+             cat "$tmp/tables.sql"
+             echo 'rollback;'
+            } | docker exec -i -u postgres "$pg" psql -X -qAt -v ON_ERROR_STOP=1 -v "tallies=$mark" -U skillup_staging -d skillup_staging 2>/dev/null | copy_sql --single-transaction >/dev/null 2>/dev/null || { echo 'QA_FAILURE direct restore';exit 1; }
+            docker exec -u postgres "$pg" cat "$mark" >"$tmp/reference"
+            erase_tallies
+            trap cleanup EXIT
+            test "$(wc -l <"$tmp/reference")" = 116
+            copy_sql <"$tmp/tables.sql" >"$tmp/actual"
+            cmp -s "$tmp/reference" "$tmp/actual" || { echo 'QA_FAILURE stream baseline';exit 1; }
+            echo 'QA_STREAM all 113 table fingerprints and three sequences match source snapshot before isolation of history'
+
+            partition_copy
+            stream_from_staging --section=post-data
+            test "$(copy_sql -c "select count(*) from pg_constraint where contype='f' and connamespace='public'::regnamespace and convalidated")" = 188
+            echo 'QA_OFFLINE ephemeral memory database, no retained archive, 188 validated foreign keys'
+
+            copy_sql <"$tmp/recount" >"$tmp/check"
+            cmp -s "$tmp/reference" "$tmp/check" || { echo 'QA_FAILURE stream final';exit 1; }
+            test "$(copy_sql -c "select count(*) from pg_trigger where tgenabled='D' and tgrelid in(select oid from pg_class where relnamespace='public'::regnamespace)")" = 0
+            test "$total" = 313
+            echo 'QA_STREAM post-repair verification, active plus separated rows match all fingerprints, no disabled triggers'
+
+            test "$(copy_sql -c "select count(*) from pg_trigger where tgrelid='payment_orders'::regclass and not tgisinternal and tgenabled='O' and tgname in ('payment_orders_classify_purpose','payment_orders_financial_effects')")" = 2
+            copy_sql <"$tmp/recount" >"$tmp/before"
+            copy_sql <<'SQL'
+            begin;
+            do $$
+            declare account uuid;plan uuid;first_order uuid;second_order uuid;third_order uuid;
+            begin
+             if current_database()<>'qa_restore_321' then raise exception 'requires offline fixture';end if;
+             insert into users default values returning id into account;
+             select id into strict plan from commercial_plan_versions where status='active' limit 1;
+             insert into payment_orders (user_id,plan_version_id,provider,amount_minor,currency,idempotency_key,merchant_reference,checkout_expires_at,payment_purpose)
+             values(account,plan,'sandbox',100,'PKR',gen_random_uuid()::text,'SU20261230000101QA01',now()+interval '30 minutes','renewal') returning id into first_order;
+             if (select payment_purpose from payment_orders where id=first_order)<>'activation' then raise exception 'bad activation';end if;
+             update payment_orders set status='succeeded',completed_at=now() where id=first_order;
+             update payment_orders set status='succeeded',completed_at=now() where id=first_order;
+             insert into entitlements (user_id,plan_version_id,source_order_id,status,starts_at,ends_at) values(account,plan,first_order,'active',now()-interval '1 day',now()+interval '1 day');
+             insert into payment_orders (user_id,plan_version_id,provider,amount_minor,currency,idempotency_key,merchant_reference,checkout_expires_at)
+             values(account,plan,'sandbox',100,'PKR',gen_random_uuid()::text,'SU20261230000102QA02',now()+interval '30 minutes') returning id into second_order;
+             if (select payment_purpose from payment_orders where id=second_order)<>'renewal' then raise exception 'bad renewal';end if;
+             update payment_orders set status='failed' where id=second_order;
+             insert into payment_orders (user_id,plan_version_id,provider,amount_minor,currency,idempotency_key,merchant_reference,created_at,checkout_expires_at)
+             values(account,plan,'sandbox',100,'PKR',gen_random_uuid()::text,'SU20261230000103QA03',now()+interval '3 days',now()+interval '4 days') returning id into third_order;
+             if (select payment_purpose from payment_orders where id=third_order)<>'reactivation' then raise exception 'bad reactivation';end if;
+             update payment_orders set status='cancelled' where id=third_order;
+             update payment_orders set status='refunded' where id=first_order;
+             update payment_orders set status='refunded' where id=first_order;
+             if (select count(*) from payment_financial_effects where order_id=first_order and effect_type='capture' and amount_minor=100 and provider='sandbox')<>1
+             or (select count(*) from payment_financial_effects where order_id=first_order and effect_type='refund' and amount_minor=100 and provider='sandbox')<>1
+             or exists(select from payment_financial_effects where order_id in(second_order,third_order)) then raise exception 'bad effects';end if;
+            end$$;
+            rollback;
+            SQL
+            copy_sql <"$tmp/recount" >"$tmp/after"
+            cmp -s "$tmp/before" "$tmp/after"
+            echo 'QA_LEDGER_PROOF activation, renewal and reactivation classified. Exactly one capture and refund on repeated transitions, zero effects for failure and cancellation. All row fingerprints unchanged.'
+
+            export PREVIOUS=f773db123bc21abe631169510cc81597222155e2
+            live_image="$(docker inspect -f '{{.Image}}' "$api_id")"
+            old_image="$(docker image inspect -f '{{.Id}}' "ghcr.io/skillstep/skillup-platform-api:$PREVIOUS")"
+            test "$live_image" = "$(docker image inspect -f '{{.Id}}' "ghcr.io/skillstep/skillup-platform-api:$EXPECTED")"
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            check_revision(){
+             export QA_MODE="$1"
+             export QA_SHA="$2"
+             docker run --rm -i --read-only --no-healthcheck --memory 420m --network "container:$clone" --user node -w /app -e QA_DB -e QA_MODE -e QA_SHA "$3" node --input-type=module - <<'NODE'
+            import {createExpansionService} from './dist/v2-expansion-service.js';
+            import {createDatabaseClient} from '@skillup/database';
+            import assert from 'node:assert/strict';
+            import {randomUUID} from 'node:crypto';
+            import {createHash} from 'node:crypto';
+            import {readFileSync} from 'node:fs';
+            const hash=createHash('sha256');
+            for(const m of ['commercial','external-billing','external-payment-client','premium-cancellation'])hash.update(readFileSync('dist/'+m+'.js'));
+            assert.equal(hash.digest('hex'),'d291030ab31b496d9d8b7b3f3e2e772a34c87adfa927e69c03ffa1e639b22b1b');
+            const url=new URL(process.env.QA_DB);assert.equal(url.hostname,'127.0.0.1');assert.equal(url.pathname,'/qa_restore_321');
+            const db=createDatabaseClient({connectionString:url.href,maxConnections:4});
+            const rows=async(sql,p)=>(await db.pool.query(sql,p)).rows;
+            const on=createExpansionService(db.pool,true,process.env.QA_SHA),off=createExpansionService(db.pool,false,process.env.QA_SHA);
+            let state='setup',ok=0;
+            try{
+             assert.equal((await rows('select current_database() d'))[0].d,'qa_restore_321');
+             if(process.env.QA_MODE==='prime'){
+              await rows('create schema qa_test_321; create table qa_test_321.progress(actor uuid, module_id uuid,run_id uuid, body jsonb,receipt jsonb,snapshot jsonb)');
+              const id=(await rows('insert into users default values returning id'))[0].id;
+              const banks=await rows("select b.id,mv.module_id from v2x_banks b join learning_module_versions mv on mv.id=b.module_version_id where b.state='frozen' and mv.locale='en'");
+              assert.equal(banks.length,60);
+              await rows("insert into v2x_grants(bank_id,user_id,expires_at) select bank_id,$1,now()+interval '2 hours' from v2x_releases where withdrawn_at is null",[id]);
+              const first=banks[0].module_id;
+              await assert.rejects(on.start(id,first,'en'),{statusCode:404});
+              await rows("insert into entitlements(user_id,plan_version_id,status,starts_at,ends_at) select $1,id,'active',now()-interval '2 hours',now()-interval '1 hour' from commercial_plan_versions where status='active' limit 1",[id]);
+              await assert.rejects(on.start(id,first,'en'),{statusCode:404});
+              await rows("update entitlements set ends_at=now()+interval '2 hours' where user_id=$1",[id]);
+              for(const b of banks){
+               state='disabled';await assert.rejects(off.start(id,b.module_id,'en'),{statusCode:404});
+               state='start';
+               const x=await on.start(id,b.module_id,'en');
+               const {slotId,variantId,definition:d}=x.next;
+               const response=d.type==='choice'?{type:'choice',selected:[d.options[0].id]}:d.type==='numeric'?{type:'numeric',unit:d.unit,value:'0'}:{type:'written',value:'Isolated QA'};
+               const body={slotId,variantId,response,requestKey:randomUUID()};
+               state='duplicate';
+               const [r1,r2]=await Promise.all([on.submit(id,x.runId,body),on.submit(id,x.runId,body)]);
+               assert.deepEqual(r1,r2);
+               const snapshot=await on.read(id,x.runId);
+               await rows('insert into qa_test_321.progress values($1,$2,$3,$4,$5,$6)',[id,b.module_id,x.runId,body,r1,snapshot]);ok++;
+              }
+              state='cohort expiry';
+              await rows("update v2x_grants set expires_at=now()-interval '1 minute' where user_id=$1",[id]);
+              for(const x of await rows('select * from qa_test_321.progress'))await assert.rejects(on.read(id,x.run_id),{statusCode:404});
+              await rows("update v2x_grants set expires_at=now()+interval '2 hours' where user_id=$1",[id]);
+             }else{
+              const runs=await rows('select * from qa_test_321.progress');
+              assert.equal(runs.length,60);
+              for(const x of runs){
+               state='resume';
+               await assert.rejects(off.start(x.actor,x.module_id,'en'),{statusCode:404});
+               assert.deepEqual(await on.read(x.actor,x.run_id),x.snapshot);
+               assert.deepEqual(await on.start(x.actor,x.module_id,'en'),x.snapshot);
+               state='replay';
+               assert.deepEqual(await on.submit(x.actor,x.run_id,x.body),x.receipt);
+               ok++;
+              }
+             }
+             assert.equal((await rows('select count(*)::int n from v2x_attempts where run_id in(select run_id from qa_test_321.progress)'))[0].n,60);
+             console.log('QA_TRANSITION',process.env.QA_MODE,process.env.QA_SHA,ok,'pinned runs with one receipt each and verified unsubscribe code');
+            }catch(e){console.log('QA_TRANSITION_FAILURE',state,ok,e.name,e.code??e.statusCode??'',e.stack.split('\n').filter(l=>l.includes('eval1:')).map(l=>l.match(/eval1:\d+/)?.[0]).join(' '));process.exitCode=1}
+            finally{await db.close()}
+            NODE
+            }
+            check_revision prime "$EXPECTED" "$live_image"
+            copy_sql <"$tmp/recount" >"$tmp/first"
+            check_revision rollback "$PREVIOUS" "$old_image"
+            copy_sql <"$tmp/recount" >"$tmp/second"
+            cmp -s "$tmp/first" "$tmp/second"
+            check_revision rollforward "$EXPECTED" "$live_image"
+            copy_sql <"$tmp/recount" >"$tmp/third"
+            cmp -s "$tmp/first" "$tmp/third"
+            echo 'QA_EXACT all learner, entitlement, award, assessment and billing rows identical through rollback and roll-forward'
