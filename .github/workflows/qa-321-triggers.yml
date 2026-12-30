@@ -1,0 +1,56 @@
+name: Identify disabled non-FK database triggers and verify runtime session mode
+on:
+  push:
+    branches: [qa/readiness-triggers-20261230]
+    paths: ['.github/workflows/qa-321-triggers.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-triggers
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-triggers-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Identify disabled non-FK database triggers and verify runtime session mode
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=e5b429f38fd60e5f013c20f41a887a52a12f8321
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            ro <<'SQL'
+            select 'QA_TRIGGER '||c.relname||' '||t.tgname||' '||t.tgenabled::text||' internal='||t.tgisinternal||' '||p.proname from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_proc p on p.oid=t.tgfoid where c.relnamespace='public'::regnamespace and t.tgenabled<>'O' and t.tgenabled<>'A';
+            select 'QA_PUBLIC_OBJECT '||c.relname||' '||t.tgname||' '||p.proname from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_proc p on p.oid=t.tgfoid where c.relnamespace='public'::regnamespace and not t.tgisinternal and (c.relname like 'auth_%' or c.relname like 'v2%') order by t.tgenabled,t.tgname limit 3;
+            select 'QA_ROLE_MODE '||current_setting('session_replication_role');
+            select 'QA_CERT '||table_name||' '||string_agg(column_name,',') from information_schema.columns where table_name in ('skill_certificate_awards','skill_certificate_events') and table_schema='public' group by table_name;
+            select 'QA_PRIOR_EVENTS '||count(*) from skill_certificate_events;
+            select 'QA_QUEUE settlement missing pilot '||count(*) from v2_written_grade_jobs g where not exists(select 1 from v2_assessment_settlements h where h.attempt_id=g.attempt_id);
+            SQL
