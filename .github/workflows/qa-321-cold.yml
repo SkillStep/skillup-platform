@@ -1,0 +1,116 @@
+name: Test the deployed worker against delayed and unavailable API startup on an isolated network
+on:
+  push:
+    branches: [qa/readiness-cold-20261230]
+    paths: ['.github/workflows/qa-321-cold.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-cold
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-cold-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Test the deployed worker against delayed and unavailable API startup on an isolated network
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=e5b429f38fd60e5f013c20f41a887a52a12f8321
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            test "$(docker inspect -f '{{.Config.Image}}' "$worker_id")" = "ghcr.io/skillstep/skillup-platform-ai-worker:$EXPECTED"
+            wd=$(mktemp -d /opt/skillup/.worker-321.XXXXXXXX)
+            project="qa321$(openssl rand -hex 5)"
+            fixture(){ docker compose -p "$project" --project-directory "$wd" -f "$wd/compose.json" "$@"; }
+            finish_worker(){
+             local rc=$?
+             trap - EXIT
+             if [ -f "$wd/compose.json" ];then fixture down -v --timeout 5 >"$wd/end" 2>&1 || rc=1;fi
+             if [[ "$wd" =~ ^/opt/skillup/\.worker-321\.[[:alnum:]]{8}$ ]];then rm -rf -- "$wd";fi
+             echo "QA_WORKER_CLEANUP rc=$rc"
+             exit "$rc"
+            }
+            trap finish_worker EXIT
+            compose config --format json |python3 -c 'import json,sys; d=json.load(sys.stdin)["services"];g=d["ai-worker"]["depends_on"]["api"];assert g["condition"]=="service_healthy" and g["restart"]==True;print(json.dumps(g))' >"$wd/gate"
+            export QA_SECRET="$(openssl rand -hex 32)"
+            export QA_WORKER="$(docker inspect -f '{{.Config.Image}}' "$worker_id")"
+            python3 - "$wd" <<'PY'
+            import json,sys,pathlib,os
+            wd=pathlib.Path(sys.argv[1])
+            mock="""
+            import http.server,time,os
+            start=time.monotonic()
+            class Probe(http.server.BaseHTTPRequestHandler):
+             def log_message(self,*args): pass
+             def ready(self):return os.environ['MODE']=='delay' and time.monotonic()-start>3
+             def do_GET(self):
+              r=self.ready()
+              print('READY' if r else 'WAIT')
+              self.send_response(200 if r else 503)
+              self.end_headers()
+             def do_POST(self):
+              ok=self.path=='/v1/internal/ai/jobs/claim' and self.ready()
+              print('POLL' if ok else 'EARLY')
+              self.send_response(204 if ok else 503)
+              self.end_headers()
+            http.server.HTTPServer(('0.0.0.0',3001),Probe).serve_forever()
+            """
+            core={'image':os.environ['QA_WORKER'],'pull_policy':'never','read_only':True,'tmpfs':['/tmp:size=32m'],'cap_drop':['ALL'],'mem_limit':'180m','security_opt':['no-new-privileges:true'],'restart':'no'}
+            health={'interval':'1s','timeout':'3s','retries':7,'start_period':'1s'}
+            api={**core,'entrypoint':['python','-u','-c',mock],'environment':['MODE'],'healthcheck':{**health,'test':['CMD','python','-c',"import urllib.request;urllib.request.urlopen('http://127.0.0.1:3001/v1/ready',timeout=1)"]}}
+            worker={**core,'depends_on':{'api':json.loads((wd/'gate').read_text())},'environment':dict(APP_ENV='test',FEATURE_AI_GENERATION_ENABLED='true',AI_PROVIDER='deterministic',AI_JOB_API_URL='http://api:3001',AI_WORKER_SHARED_SECRET=os.environ['QA_SECRET'],AI_BUDGET_DB_PATH='/tmp/qa.sqlite3',AI_WORKER_POLL_SECONDS='0.3'),'healthcheck':{**health,'test':['CMD','python','-m','skillup_ai_worker.health']}}
+            (wd/'compose.json').write_text(json.dumps({'services':{'api':api,'worker':worker},'networks':{'default':{'internal':True}}}))
+            PY
+            unset QA_SECRET
+            export MODE=blocked
+            if fixture up -d --wait --wait-timeout 25 >"$wd/trace" 2>&1;then echo QA_INVALID_START;exit 1;fi
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$(fixture ps -q api)")" = unhealthy
+            test -z "$(fixture ps -q worker --status running)"
+            test "$(docker inspect -f '{{.State.Status}}' "$(fixture ps -a -q worker)")" = created
+            echo "QA_WORKER permanently failing API blocked worker startup"
+            fixture down -v --timeout 3 >"$wd/trace" 2>&1
+            export MODE=delay
+            for i in 1 2 3 4 5;do
+             fixture up -d --wait --wait-timeout 25 >"$wd/trace" 2>&1 || { echo "QA_FAILED_COLD_START $i";exit 1; }
+             sleep 2
+             mock="$(fixture ps -q api)"
+             subject="$(fixture ps -q worker)"
+             test "$subject" != "$worker_id"
+             test "$(docker inspect -f '{{.Image}}' "$subject")" = "$(docker inspect -f '{{.Image}}' "$worker_id")"
+             test "$(docker inspect -f '{{.State.Health.Status}}:{{.RestartCount}}' "$subject")" = healthy:0
+             docker logs "$mock" >"$wd/fixture" 2>&1
+             grep -q '^WAIT$' "$wd/fixture"
+             grep -q '^READY$' "$wd/fixture"
+             grep -q '^POLL$' "$wd/fixture"
+             if grep -q '^EARLY$' "$wd/fixture";then exit 1;fi
+             echo "QA_WORKER cold start $i ready after delay, polls=$(grep -c '^POLL$' "$wd/fixture"), premature=0, restarts=0"
+             fixture down -v --timeout 3 >"$wd/trace" 2>&1
+            done
