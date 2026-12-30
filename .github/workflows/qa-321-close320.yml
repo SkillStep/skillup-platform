@@ -1,0 +1,354 @@
+name: Reconcile every saved level, assessment, cancellation event and temporary login after staging QA
+on:
+  push:
+    branches: [qa/readiness-close320-20261230]
+    paths: ['.github/workflows/qa-321-close320.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-close320
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-close320-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Reconcile every saved level, assessment, cancellation event and temporary login after staging QA
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=e5b429f38fd60e5f013c20f41a887a52a12f8321
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            export EXPECTED_RELEASE="$EXPECTED"
+            test ! -e /tmp/skillup-qa-key-52688357969-1
+            docker exec -i --user node -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" "$api_id" node --input-type=module - <<'NODE'
+            import {createDatabaseClient} from "/app/node_modules/@skillup/database/dist/index.js";
+            import {createHash} from "node:crypto";
+            const requireState=(ok)=>{if(!ok)throw new Error("Staging identity or catalogue drift");};
+            const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
+            const names=["ai-tools-study-work", "applied-ai-workflows", "cybersecurity-digital-safety", "data-analytics-dashboards", "digital-marketing-foundations", "freelancing-foundations", "interview-workplace-communication", "practical-english-study-work", "prompt-engineering-generative-ai", "sales-client-negotiation"];
+            let db,cn,step="identity";
+            try {
+              requireState(process.env.APP_ENV==="staging" && process.env.RELEASE_SHA===process.env.EXPECTED_RELEASE);
+              const address=new URL(process.env.DATABASE_URL);
+              requireState(address.pathname==="/skillup_staging"&&address.username==="skillup_staging");
+              db=createDatabaseClient({connectionString:process.env.DATABASE_URL,maxConnections:1});
+              cn=await db.pool.connect();
+              await cn.query("begin isolation level repeatable read read only");
+              await cn.query("set local statement_timeout='20s'");
+              await cn.query("set local lock_timeout='3s'");
+              const identity=await cn.query("select current_database()='skillup_staging' and current_user='skillup_staging' and current_setting('transaction_read_only')='on' as safe");
+              requireState(identity.rows[0].safe);
+              step="published inventory";
+              const rows=(await cn.query(`with published as (
+              select s.slug as skill_slug, s.id as skill_id,
+                p.id as path_id, m.id as module_id, mv.id as module_version_id,
+                mv.title as module_title, le.id as lesson_id, lev.id as lesson_version_id,
+                l.id as level_id, lv.id as level_version_id, lv.title as level_title,
+                lv.locale, lv.version as level_content_version
+              from skills s
+              join lateral (
+                select id, locale from skill_versions where skill_id = s.id and locale = 'en'
+                  and status = 'published' and reviewed_at is not null and published_at <= now()
+                order by version desc limit 1
+              ) sv on true
+              join learning_paths p on p.skill_id = s.id and p.status = 'published'
+              join lateral (
+                select id from learning_path_versions where learning_path_id = p.id
+                  and locale = sv.locale and status = 'published' and reviewed_at is not null
+                  and published_at <= now() order by version desc limit 1
+              ) pv on true
+              join learning_modules m on m.learning_path_id = p.id
+              join lateral (
+                select id, title from learning_module_versions where module_id = m.id
+                  and learning_path_version_id = pv.id and locale = sv.locale and state = 'published'
+                  and reviewed_at is not null and published_at <= now()
+                order by version desc limit 1
+              ) mv on true
+              join lessons le on le.module_id = m.id
+              join lateral (
+                select id from lesson_versions where lesson_id = le.id and module_version_id = mv.id
+                  and locale = sv.locale and state = 'published' and reviewed_at is not null
+                  and published_at <= now() order by version desc limit 1
+              ) lev on true
+              join levels l on l.lesson_id = le.id
+              join lateral (
+                select id, title, locale, version from level_versions where level_id = l.id
+                  and lesson_version_id = lev.id and locale = sv.locale and state = 'published'
+                  and reviewed_at is not null and published_at <= now() order by version desc limit 1
+              ) lv on true
+              where s.status = 'published' and s.slug=any($1::text[])
+            ), challenge_counts as (
+              select p.level_version_id, count(cv.id)::int as challenge_count,
+                coalesce(sum(cv.points), 0)::int as max_points,
+                count(distinct cv.type)::int as format_count
+              from published p left join lateral (
+                select distinct on (cv.challenge_id) cv.id, cv.points, cv.type
+                from challenge_versions cv join challenges c on c.id = cv.challenge_id
+                join challenge_evaluations e on e.challenge_version_id = cv.id
+                where c.level_id = p.level_id and cv.level_version_id = p.level_version_id
+                  and cv.locale = p.locale and cv.state = 'published'
+                order by cv.challenge_id, cv.version desc
+              ) cv on true
+              group by p.level_version_id
+            )
+            select p.*, cc.challenge_count, cc.max_points, cc.format_count,
+              (select count(*)::int - count(distinct cv.challenge_id)::int from challenge_versions cv
+                join challenges c on c.id=cv.challenge_id where c.level_id=p.level_id
+                and cv.level_version_id=p.level_version_id and cv.locale=p.locale and cv.state='published') as duplicate_published_versions,
+              (select max(v.version)::int from level_versions v where v.level_id = p.level_id and v.locale = p.locale) as max_version,
+              coalesce((select max(c.sort_order)::int from challenges c where c.level_id = p.level_id), -1) as max_challenge_sort_order,
+              (select count(*)::int from skill_completion_requirement_sets r
+                where r.status = 'active' and p.level_version_id = any(r.level_version_ids)) as active_requirement_count,
+              (select count(*)::int from learner_level_progress pr where pr.level_id = p.level_id) as progress_count,
+              coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'code', o.code, 'statement', o.statement)
+                order by o.code, o.id)
+                from learning_objectives o where o.level_version_id = p.level_version_id and o.assessable
+              ), '[]'::jsonb) as objectives,
+              coalesce((select jsonb_object_agg(x.type, x.item_count) from (
+                select latest.type, count(*)::int as item_count from (
+                  select distinct on (cv.challenge_id) cv.type, cv.challenge_id
+                  from challenge_versions cv join challenges c on c.id = cv.challenge_id
+                  join challenge_evaluations e on e.challenge_version_id = cv.id
+                  where c.level_id = p.level_id and cv.level_version_id = p.level_version_id
+                    and cv.locale = p.locale and cv.state = 'published'
+                  order by cv.challenge_id, cv.version desc
+                ) latest group by latest.type
+              ) x), '{}'::jsonb) as formats,
+              10 as practice_target
+            from published p join challenge_counts cc using (level_version_id)
+            `,[names])).rows;
+              const catalog=rows.map(r=>[r.level_id,r.skill_slug,r.module_id,r.level_title]).sort();
+              requireState(catalog.length===258 && hash(catalog)==="187416cfa93988140fc327eceef660bda5da2f0ee3468da4d871becf724a6442");
+              step="gameplay readback";
+              const items=(await cn.query(`
+                select c.level_id,cv.level_version_id,c.id,cv.type,cv.points,cv.prompt,
+                  coalesce(cv.public_payload->>'practicePolicy'='level_practice_v1' and
+                    e.private_evaluation->>'policy'='level_practice_v1',false) as practice
+                from challenges c join challenge_versions cv on cv.challenge_id=c.id
+                left join challenge_evaluations e on e.challenge_version_id=cv.id
+                where cv.state='published' and cv.locale='en' and cv.level_version_id=any($1::uuid[])`,
+                [rows.map(r=>r.level_version_id)])).rows;
+              const matches=hash(items.map(i=>[i.level_id,i.id,i.type,i.points,i.prompt]).sort())==="81377cedeb108495ca74f036fd8fbe468f40b8d976f51232fa2877130f89b142";
+              let good=0;
+              for(const name of names) {
+                const levels=rows.filter(r=>r.skill_slug===name);
+                const distribution={};let scores=0,practiceLevels=0,activePolicy=0;
+                for(const row of levels) {
+                  const versions=items.filter(i=>i.level_version_id===row.level_version_id&&i.level_id===row.level_id);
+                  const n=versions.length;
+                  distribution[n]=(distribution[n]||0)+1;
+                  if(n===10 && versions.every(i=>i.points===10)) scores++;
+                  if(row.active_requirement_count===1) activePolicy++;
+                  if(n===10 && row.challenge_count===10 && row.duplicate_published_versions===0 && row.max_points===100 &&
+                      row.format_count===7 && versions.every(i=>i.points===10&&i.practice))practiceLevels++;
+                }
+                requireState(activePolicy===levels.length);good+=practiceLevels;
+                console.log("LEVEL_SUMMARY "+JSON.stringify({name,levels:levels.length,distribution,tenByTen:scores,practiceLevels,activePolicy}));
+              }
+              console.log("QA_AUDIT_SUMMARY "+JSON.stringify({catalog:catalog.length,questions:items.length,practiceQuestions:items.filter(i=>i.practice).length,tenQuestionPracticeLevels:good,exactSet:matches,readOnly:true}));
+            step="independent practice reconciliation";
+            const runs=["52688357969-1-0", "52688357969-1-1", "52688357969-1-2"];
+            const reports=[];
+            for(const mode of ["desktop","mobile"]){
+             const names=runs.map(run=>"QA 320 "+mode+" "+run);
+             const flags=(await cn.query(`with testers as (
+              select distinct p.user_id from learner_profiles p
+              join privileged_audit_events e on e.target_id::text=p.user_id::text and e.reason=p.display_name
+              where p.display_name=any($1::text[]) and e.action='staging_qa.premium_ready'
+             ), verified as (
+              select l.level_id,l.id,l.user_id from level_play_sessions l
+              join testers t on t.user_id=l.user_id
+              join learner_level_progress g on g.user_id=l.user_id and g.level_version_id=l.level_version_id and g.best_awarded_points=100
+              join level_session_challenges sc on sc.session_id=l.id
+              join challenge_versions cv on cv.level_version_id=l.level_version_id and cv.id=sc.challenge_version_id and cv.state='published'
+              join challenge_attempts a on a.session_id=l.id and a.user_id=l.user_id and a.challenge_version_id=cv.id
+              where l.state='completed' and l.max_points=100 and l.awarded_points=100 and l.current_challenge_ordinal=10
+              and l.level_version_id=any($2::uuid[]) and a.status='correct' and a.awarded_points=10 and length(a.explanation)>0
+              group by l.level_id,l.id,l.user_id having count(distinct cv.id)=10 and count(distinct cv.type)=7
+             ) select (select count(*)::int from testers) testers, count(distinct level_id)::int complete,
+              (select count(*)::int from auth_sessions a join testers t using(user_id) where a.revoked_at is null) active_logins,
+              (select count(*)::int from learner_password_credentials a join testers t using(user_id)) credentials,
+              (select count(*)::int from entitlements a join testers t using(user_id) where a.status='active') test_grants,
+              (select count(*)::int from user_phone_identities a join testers t using(user_id)) temporary_numbers
+              from verified`,[names,rows.map(x=>x.level_version_id)])).rows[0];
+              console.log("QA_VIEWPORT_RECONCILIATION "+JSON.stringify({mode,...flags}));
+              reports.push(flags);
+            }
+            requireState(reports.every(r=>r.testers===runs.length&&r.complete===258&&r.active_logins===0&&r.credentials===0&&r.test_grants===0&&r.temporary_numbers===0));
+            step="verify temporary access by release and associated audit tag";
+            const cancelRuns=["52689622805-1", "52689901022-1"];
+            const retryTags=[];
+            const graded=["52689424222-1-0"];const tags=[...runs,...cancelRuns,...retryTags,...graded];
+            const audit=(await cn.query(`with testers as (
+              select distinct p.user_id,e.metadata->>'run' as tag from learner_profiles p
+                join privileged_audit_events e on e.target_id::text=p.user_id::text and e.reason=p.display_name
+               where e.action in ('staging_qa.premium_ready','staging_qa.sandbox_check')
+                 and e.metadata->>'run'=any($1::text[]) and e.release_sha=$2
+             ) select (select count(distinct user_id) from testers)::int identities,
+               (select count(*) from auth_sessions a join testers t using(user_id) where a.revoked_at is null)::int logins,
+               (select count(*) from learner_password_credentials a join testers t using(user_id))::int credentials,
+               (select count(*) from entitlements a join testers t using(user_id) where a.status in ('active','grace'))::int grants,
+               (select count(*) from user_phone_identities a join testers t using(user_id))::int phones,
+               (select count(*) from entitlements a join testers t using(user_id) where t.tag=any($3::text[]) and a.status='cancelled')::int cancelled,
+               (select count(*) from entitlement_events ev join entitlements a on a.id=ev.entitlement_id join testers t on a.user_id=t.user_id where t.tag=any($3::text[]) and ev.action='cancel')::int cancellations,
+               (select count(*) from payment_service_subscription_state a join testers t using(user_id) where t.tag=any($3::text[]) and a.subscription_status is not null and a.subscription_status not in ('expired','canceled'))::int still_open`,
+               [tags,process.env.EXPECTED_RELEASE,cancelRuns])).rows[0];
+            console.log("QA_CLEANUP "+JSON.stringify(audit));
+            requireState(audit.identities===runs.length*2+retryTags.length*2+cancelRuns.length*4+2);
+            requireState(audit.logins===0&&audit.credentials===0&&audit.grants===0&&audit.phones===0);
+            requireState(audit.cancelled===8&&audit.cancellations===audit.cancelled&&audit.still_open===0);
+            step="separate retained review records from actionable backlog";
+            const queue=(await cn.query(`select
+             (select count(*)::int from v2_written_grade_jobs) pilot_jobs,
+             (select count(*)::int from v2_written_grade_jobs g where not exists(select 1 from v2_written_human_reviews h where h.attempt_id=g.attempt_id)) pilot_without_human_record,
+             (select count(*)::int from v2_written_grade_jobs g where not exists(select 1 from v2_assessment_settlements h where h.attempt_id=g.attempt_id)) pilot_unsettled,
+             (select count(*)::int from v2_written_grade_jobs g join v2_assessment_attempts a on a.id=g.attempt_id join v2_assessment_sessions ss on ss.id=a.session_id where not exists(select 1 from v2_assessment_settlements h where h.attempt_id=g.attempt_id)
+               and v2_has_pilot_access(ss.user_id,a.assessment_version_id)) pilot_current_unsettled,
+             (select count(*)::int from v2x_attempts a where a.points is null and not exists(select 1 from v2x_manual_reviews m where m.attempt_id=a.id)) expansion_outstanding,
+             (select count(*)::int from v2x_slots s where response_type='written') written_slots,
+             (select count(*)::int from v2x_slots s where response_type<>'written' and (select count(*) from v2x_variants v where v.bank_id=s.bank_id and v.slot_id=s.slot_id and v.variant_no>0)>=2) two_or_more_alternatives,
+             (select count(*)::int from payment_service_subscription_state s join entitlements e on s.entitlement_id=e.id and s.user_id=e.user_id where s.subscription_status in ('canceled','expired') and e.status in ('active','grace')) terminal_with_access`)).rows[0];
+            console.log("QA_CLOSURE_CHECK "+JSON.stringify(queue));
+
+            requireState(queue.pilot_unsettled===0&&queue.pilot_current_unsettled===0&&queue.pilot_without_human_record===0&&queue.expansion_outstanding===0&&queue.two_or_more_alternatives===601&&queue.written_slots===119&&queue.terminal_with_access===0);
+            step='graded accounts';
+            const closed=(await cn.query(`with testers as (
+             select distinct p.user_id from learner_profiles p join privileged_audit_events e on e.target_id::text=p.user_id::text and e.reason=p.display_name
+             where e.action='staging_qa.premium_ready' and e.metadata->>'run'=any($1::text[]) and e.release_sha=$2
+            )
+            select count(distinct r.bank_id)::int banks,count(distinct r.id)::int runs,
+             (select count(*)::int from v2x_grants g join testers t using(user_id) where g.revoked_at is null) grants,
+             (select count(*)::int from v2x_grants g join testers t using(user_id) where g.revoked_at is not null) revoked,
+             (select count(*)::int from v2x_attempts a join v2x_runs f on f.id=a.run_id join testers t on t.user_id=f.user_id) scored_items
+             from v2x_runs r join testers t using(user_id)`,[graded,process.env.EXPECTED_RELEASE])).rows[0];
+            console.log('QA_GRADED_CLOSED '+JSON.stringify(closed));
+            requireState(closed.banks===60&&closed.runs===120&&closed.grants===0&&closed.revoked===120&&closed.scored_items===0);
+
+              if(!matches || good!==258)process.exitCode=2;
+            } catch { console.error("QA_FINAL_AUDIT_FAILED "+step);process.exitCode=1; }
+            finally {
+             if(cn){await cn.query("rollback").catch(()=>{});cn.release();}
+             if(db)await db.close();
+            }
+
+            NODE
+            echo 'QA_TRANSFER_CLEANUP key removed'
+
+            test "$(docker inspect -f '{{.Config.Image}}' "$worker_id")" = "ghcr.io/skillstep/skillup-platform-ai-worker:$EXPECTED"
+            actual_start="$(docker inspect -f '{{.State.StartedAt}}' "$worker_id")"
+            elapsed="$(($(date -u +%s)-$(date -u -d "$actual_start" +%s)))"
+            echo "QA_UPTIME $elapsed seconds since worker start"
+            test "$elapsed" -ge 900
+            docker logs "$worker_id" 2>&1 |python3 -c '
+            import sys
+            starts=0;faults=0
+            for x in sys.stdin:
+             starts+=int("ai_worker.started" in x)
+             faults+=int(any(k in x for k in ("Connection refused","ai_worker.stopped","Traceback (most recent call last)","ai_worker.failed","HTTP Error","Connection reset")))
+            print("QA_STABILITY",starts,"starts",faults,"fault signals")
+            assert starts==1 and faults==0'
+            compose config --format json |python3 -c 'import json,sys; d=json.load(sys.stdin)["services"];g=d["ai-worker"]["depends_on"]["api"];assert g["condition"]=="service_healthy" and g["restart"] is True;print("QA_GATE live configuration and restart propagation verified")'
+            echo "QA_AGGREGATE_SYSTEM $(docker inspect -f '{{json .HostConfig.LogConfig.Config}}' "$api_id" |python3 -c 'import json,sys; v=json.load(sys.stdin);print("size policy","set" if v.get("max-size") else "default")')"
+            ro <<'SQL'
+            select 'QA_ACCESS after repair '||count(*)||' triggers disabled' from pg_trigger t join pg_class c on c.oid=t.tgrelid where c.relnamespace='public'::regnamespace and t.tgenabled='D';
+            select 'QA_PRACTICE_CERTIFICATES '||count(*) from skill_certificate_awards a where a.issued_at>='2026-12-30 05:43:08+00' and exists(select 1 from privileged_audit_events p where p.target_id::text=a.user_id::text and p.action='staging_qa.premium_ready' and p.reason like 'QA 320 %');
+            select 'QA_EXPIRY '||count(*)||' unexpired grant banks, minimum reviewer coverage ends '||to_char(min(last_expiry) at time zone 'Asia/Karachi','YYYY-MM-DD HH24:MI')||' PKT'
+            from (select bank_id,max(expires_at) last_expiry from v2x_reviewer_grants g join v2x_releases r using(bank_id) where r.withdrawn_at is null and g.revoked_at is null and g.expires_at>clock_timestamp() and r.publisher_id=g.granted_by and v2_has_editorial_role(g.reviewer_id,'content_reviewer') and v2_has_editorial_role(r.publisher_id,'publisher') group by bank_id) valid;
+            select 'QA_CAPTURE_EFFECTS '||count(*)||' current orders missing a required capture' from payment_orders a where status in ('succeeded','refunded') and not exists(select 1 from payment_financial_effects b where b.order_id=a.id and b.effect_type='capture');
+            SQL
+
+            verify_migrations(){
+             docker exec -i --user node "$api_id" node --input-type=module - <<'NODE' | sort -n >"$audit/canonical"
+            import fs from 'node:fs';
+            import {createHash} from 'node:crypto';
+            const dir='/app/node_modules/@skillup/database/drizzle/';
+            const {entries}=JSON.parse(fs.readFileSync(dir+'meta/_journal.json','utf8'));
+            if(entries.length!==43)throw new Error('candidate migration list changed');
+            for (const {tag,when} of entries)console.log(when+'|'+createHash('sha256').update(fs.readFileSync(dir+tag+'.sql')).digest('hex'));
+            console.log('1790604000000|87b929322e5a741b23c961bcb17ac402a01e2420140e666b9d17d5a9e096ae75');
+            NODE
+             ro -c 'select created_at,hash from drizzle.__drizzle_migrations order by created_at' >"$audit/history"
+             cmp -s "$audit/canonical" "$audit/history" || { echo "QA_MISMATCH journal";exit 1; }
+             test "$(ro -c 'select count(*) from public.auth_challenges where identity_type is null or identity_normalized is null or identity_display is null')" = 0
+             echo "QA_MIGRATIONS exact 43 active and 1 preserved historical, identity columns populated"
+            }
+            audit="$(mktemp -d /opt/skillup/.check-321.XXXXXXXX)"
+            trap 'rm -f "$audit/history" "$audit/canonical";rmdir "$audit"' EXIT
+            verify_migrations
+
+            export EXPECTED_RELEASE="$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$worker_id")" = "ghcr.io/skillstep/skillup-platform-ai-worker:$EXPECTED_RELEASE"
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$worker_id")" = healthy
+            docker inspect -f 'QA_WORKER_STATE created={{.Created}} last_start={{.State.StartedAt}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} health={{.State.Health.Status}}' "$worker_id"
+            docker logs --timestamps --since 40m "$worker_id" 2>&1 | python3 -c '
+            import re,sys,collections,json
+            counts=collections.Counter()
+            times={}
+            for line in sys.stdin:
+             match=re.match(r"^([0-9T:.Z-]+) ",line)
+             if not match:continue
+             for term in ("ai_worker.started","ai_worker.stopped","Connection refused","Traceback (most recent call last)","Temporary failure in name resolution","timed out","Connection reset","RemoteDisconnected","HTTP Error 503","HTTP Error 502","HTTP Error 401","HTTP Error 403","ai_worker.failed"):
+              if term in line:
+               counts[term]+=1
+               times[term]=match[1][:19]
+            print("QA_WORKER_SIGNALS",json.dumps(counts),json.dumps(times))
+            '
+            # Read only this API container's recent structured request events. Never emit raw logs.
+            docker logs --since 30m "$api_id" 2>&1 | python3 -c '
+            import sys,json
+            names=["learner","unsubscribe","billing","expansion","other"]
+            counts={k:dict(responses=0,ok2xx=0,errors5xx=0,conflict409=0,throttled429=0) for k in names}
+            starts={}
+            for line in sys.stdin:
+             try:
+              j=json.loads(line)
+              if not isinstance(j,dict) or not isinstance(j.get("reqId"),str): continue
+              ident=j["reqId"]
+              if j.get("msg")=="incoming request":
+               path=j["req"]["url"].split("?")[0]
+               key="other"
+               if path.startswith("/v1/commercial/premium/unsubscribe"): key="unsubscribe"
+               elif path.startswith(("/v1/billing/","/v1/commercial/","/v1/premium/")): key="billing"
+               elif path.startswith("/v1/assessments/expansion"): key="expansion"
+               elif path.startswith(("/v1/learn","/v1/gameplay","/v1/levels","/v1/play","/v1/progress","/v1/sessions")): key="learner"
+               starts[ident]=key
+              elif j.get("msg")=="request completed" and ident in starts:
+               st=j["res"]["statusCode"]
+               c=counts[starts.pop(ident)]
+               c["responses"]+=1
+               c["ok2xx"]+=int(200<=st<=299)
+               c["errors5xx"]+=int(st>=500)
+               c["conflict409"]+=int(st==409)
+               c["throttled429"]+=int(st==429)
+             except (KeyError,AttributeError,ValueError,TypeError): continue
+            print("QA_API_AGGREGATE "+json.dumps(counts,separators=(",",":")))
+            print("QA_UNPAIRED_AT_SNAPSHOT",len(starts))
+            '
