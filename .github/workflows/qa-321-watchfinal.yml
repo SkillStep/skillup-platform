@@ -1,0 +1,114 @@
+name: Verify the first full scheduled window, alert resolution and deployed worker stability
+on:
+  push:
+    branches: [qa/readiness-watchfinal-20261230]
+    paths: ['.github/workflows/qa-321-watchfinal.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-watchfinal
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-watchfinal-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Verify the first full scheduled window, alert resolution and deployed worker stability
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=e5b429f38fd60e5f013c20f41a887a52a12f8321
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            test "$(docker inspect -f '{{.Config.Image}}' "$worker_id")" = "ghcr.io/skillstep/skillup-platform-ai-worker:$EXPECTED"
+            actual_start="$(docker inspect -f '{{.State.StartedAt}}' "$worker_id")"
+            elapsed="$(($(date -u +%s)-$(date -u -d "$actual_start" +%s)))"
+            echo "QA_UPTIME $elapsed seconds since worker start"
+            test "$elapsed" -ge 900
+            docker logs "$worker_id" 2>&1 |python3 -c '
+            import sys
+            starts=0;faults=0
+            for x in sys.stdin:
+             starts+=int("ai_worker.started" in x)
+             faults+=int(any(k in x for k in ("Connection refused","ai_worker.stopped","Traceback (most recent call last)","ai_worker.failed","HTTP Error","Connection reset")))
+            print("QA_STABILITY",starts,"starts",faults,"fault signals")
+            assert starts==1 and faults==0'
+            compose config --format json |python3 -c 'import json,sys; d=json.load(sys.stdin)["services"];g=d["ai-worker"]["depends_on"]["api"];assert g["condition"]=="service_healthy" and g["restart"] is True;print("QA_GATE live configuration and restart propagation verified")'
+            echo "QA_AGGREGATE_SYSTEM $(docker inspect -f '{{json .HostConfig.LogConfig.Config}}' "$api_id" |python3 -c 'import json,sys; v=json.load(sys.stdin);print("size policy","set" if v.get("max-size") else "default")')"
+            ro <<'SQL'
+            select 'QA_ACCESS after repair '||count(*)||' triggers disabled' from pg_trigger t join pg_class c on c.oid=t.tgrelid where c.relnamespace='public'::regnamespace and t.tgenabled='D';
+            select 'QA_PRACTICE_CERTIFICATES '||count(*) from skill_certificate_awards a where a.issued_at>='2026-12-30 05:43:08+00' and exists(select 1 from privileged_audit_events p where p.target_id::text=a.user_id::text and p.action='staging_qa.premium_ready' and p.reason like 'QA 320 %');
+            select 'QA_EXPIRY '||count(*)||' unexpired grant banks, minimum reviewer coverage ends '||to_char(min(last_expiry) at time zone 'Asia/Karachi','YYYY-MM-DD HH24:MI')||' PKT'
+            from (select bank_id,max(expires_at) last_expiry from v2x_reviewer_grants g join v2x_releases r using(bank_id) where r.withdrawn_at is null and g.revoked_at is null and g.expires_at>clock_timestamp() and r.publisher_id=g.granted_by and v2_has_editorial_role(g.reviewer_id,'content_reviewer') and v2_has_editorial_role(r.publisher_id,'publisher') group by bank_id) valid;
+            select 'QA_CAPTURE_EFFECTS '||count(*)||' current orders missing a required capture' from payment_orders a where status in ('succeeded','refunded') and not exists(select 1 from payment_financial_effects b where b.order_id=a.id and b.effect_type='capture');
+            SQL
+
+            export EXPECTED_RELEASE="$EXPECTED"
+            ro -v sha="$EXPECTED" <<'SQL'
+            begin read only;
+            with testers as (select distinct e.target_id::text as actor,e.metadata->>'mode' as screen from privileged_audit_events e where e.action='staging_qa.premium_ready' and e.release_sha=:'sha' and e.reason like 'QA 320 %')
+            select 'QA_PRACTICE '||t.screen||' completed with 100 points '||count(distinct l.level_id) from testers t join level_play_sessions l on l.user_id::text=t.actor where l.max_points=100 and l.state='completed' and l.awarded_points=100 group by t.screen;
+            with testers as (select distinct e.target_id::text as actor,e.metadata->>'mode' as screen from privileged_audit_events e where e.action='staging_qa.premium_ready' and e.release_sha=:'sha' and e.reason like 'QA grade 320 %')
+            select 'QA_GRADED_BROWSER '||t.screen||' modules '||count(distinct r.module_id) from testers t join v2x_runs r on r.user_id::text=t.actor group by t.screen;
+            select 'QA_AI_USAGE total requests since release '||count(*)||' estimated cost microUSD '||coalesce(sum(estimated_cost_microusd),0) from ai_generation_requests where created_at>='2026-12-30 05:43:15+00';
+            select 'QA_FAILURE_STATE orphaned auth current '||count(*) from auth_sessions a where not exists(select 1 from users u where u.id=a.user_id) and revoked_at is null and expires_at>now() and idle_expires_at>now();
+            select 'QA_JOURNAL active database triggers disabled '||count(*) from pg_trigger t join pg_class c on c.oid=t.tgrelid where c.relnamespace='public'::regnamespace and t.tgenabled='D';
+            select 'QA_RETENTION independent monitor '||count(*)||' frozen release digests' from v2x_banks b join v2x_releases r on r.bank_id=b.id where b.content_digest=r.content_digest and b.state='frozen' and r.withdrawn_at is null;
+            select 'QA_EVIDENCE scope '||tablename from pg_tables where schemaname='public' and (tablename like '%certif%' or tablename like '%activation%');
+            commit;
+            SQL
+
+            cd /opt/skillup/.monitor-321
+            test "$(cat sha)" = "$EXPECTED" && test "$(stat -c "%a" .)" = 700
+            test "$(crontab -l |grep -c '# codistan-skillup-321-')" = 2
+            python3 - <<'PY'
+            import json,os,time
+            for file in ['collect.json','watch.json','heartbeat.json']:
+             s=json.load(open(file))
+             age=int(time.time()-os.path.getmtime(file))
+             assert s['releaseSha']==os.environ['EXPECTED'] and s['environment']=='staging' and age>=0 and age<=430
+             print('QA_RECENT',file,age,s.get('decision',s.get('notificationDelivery')),s.get('traffic',''),s.get('database',''),s.get('api15m',''))
+             if file=='watch.json': assert s['decision']=='OK'
+             if file=='heartbeat.json':assert s['notificationDelivery']=='ACKNOWLEDGED'
+            for file in ['collect.lock','watch.lock']:
+             assert os.path.isfile(file)
+            print('QA_SCHEDULED both independent scheduled runs have executed')
+            PY
+
+            python3 - <<'PY'
+            import json,os,subprocess
+            d=json.load(open("collect.json"));state=json.load(open("collect.state"))
+            print("QA_MONITOR active alerts",sorted(state['active']),"decision",d['decision'])
+            assert d['releaseSha']==os.environ["EXPECTED"]
+            logs=subprocess.run(['journalctl','--since','40 minutes ago','-t','skillup-codistan-321','--no-pager','-o','cat','-q'],capture_output=True,text=True,check=True).stdout.splitlines()
+            for x in logs:
+             try:obj=json.loads(x)
+             except Exception:continue
+             if obj.get('releaseSha')==os.environ['EXPECTED'] and obj.get('code')=='TELEMETRY_INCOMPLETE' and obj.get('kind') in ['OPEN','RESOLVED']:print('QA_WINDOW',obj['kind'],obj['code'])
+            PY
