@@ -1,0 +1,267 @@
+name: Reconcile the running image set and validate staging-only learner and billing constraints
+on:
+  push:
+    branches: [qa/readiness-evidence-20261230]
+    paths: ['.github/workflows/qa-321-evidence.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-evidence
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-evidence-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Reconcile the running image set and validate staging-only learner and billing constraints
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=e5b429f38fd60e5f013c20f41a887a52a12f8321
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            verify_migrations(){
+             docker exec -i --user node "$api_id" node --input-type=module - <<'NODE' | sort -n >"$audit/canonical"
+            import fs from 'node:fs';
+            import {createHash} from 'node:crypto';
+            const dir='/app/node_modules/@skillup/database/drizzle/';
+            const {entries}=JSON.parse(fs.readFileSync(dir+'meta/_journal.json','utf8'));
+            if(entries.length!==43)throw new Error('candidate migration list changed');
+            for (const {tag,when} of entries)console.log(when+'|'+createHash('sha256').update(fs.readFileSync(dir+tag+'.sql')).digest('hex'));
+            console.log('1790604000000|87b929322e5a741b23c961bcb17ac402a01e2420140e666b9d17d5a9e096ae75');
+            NODE
+             ro -c 'select created_at,hash from drizzle.__drizzle_migrations order by created_at' >"$audit/history"
+             cmp -s "$audit/canonical" "$audit/history" || { echo "QA_MISMATCH journal";exit 1; }
+             test "$(ro -c 'select count(*) from public.auth_challenges where identity_type is null or identity_normalized is null or identity_display is null')" = 0
+             echo "QA_MIGRATIONS exact 43 active and 1 preserved historical, identity columns populated"
+            }
+            audit="$(mktemp -d /opt/skillup/.check-321.XXXXXXXX)"
+            trap 'rm -f "$audit/history" "$audit/canonical";rmdir "$audit"' EXIT
+            verify_migrations
+
+            export EXPECTED_RELEASE="$EXPECTED"
+            docker exec -i --user node -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" "$api_id" node --input-type=module - <<'NODE'
+            import {readFileSync} from "node:fs";
+            import {createHash} from "node:crypto";
+            import {createDatabaseClient} from "/app/node_modules/@skillup/database/dist/index.js";
+            import assert from "node:assert/strict";
+            const e=process.env;
+            let db,cn,step="identity";
+            try{
+             assert.equal(e.APP_ENV,"staging");assert.equal(e.RELEASE_SHA,e.EXPECTED_RELEASE);
+             assert.equal(e.PUBLIC_APP_URL,"https://skillupshop.codistan.org");
+             const h=createHash("sha256");
+             for(const f of ["commercial","external-billing","external-payment-client","premium-cancellation"])h.update(readFileSync("dist/"+f+".js","utf8"));
+             assert.equal(h.digest("hex"),"d291030ab31b496d9d8b7b3f3e2e772a34c87adfa927e69c03ffa1e639b22b1b");
+             console.log("QA_DEPLOYED_CANCELLATION_MODULES_MATCH");
+             const flags={};
+             for(const key of ["FEATURE_PREMIUM_ENABLED","FEATURE_PAYMENT_SERVICE_ENABLED","PREMIUM_CHECKOUT_BYPASS","FEATURE_PAYMENT_FAILURE_ACCESS_RESTRICTION","FEATURE_V2_ASSESSMENT_PILOT","FEATURE_V2_PILOT_ADMIN","FEATURE_V2_EXPANSION","FEATURE_AI_GENERATION_ENABLED"]){
+               flags[key]=e[key]==="true"?"on":e[key]==="false"?"off":"unset";
+             }
+             console.log("QA_STAGING_FLAGS "+JSON.stringify(flags));
+             assert.notEqual(flags.PREMIUM_CHECKOUT_BYPASS,"on");assert.equal(flags.FEATURE_PAYMENT_SERVICE_ENABLED,"on");
+             assert.equal(new URL(e.DATABASE_URL).pathname,"/skillup_staging");
+             db=createDatabaseClient({connectionString:e.DATABASE_URL,maxConnections:1});cn=await db.pool.connect();
+             await cn.query("begin isolation level repeatable read read only");
+             await cn.query("set local statement_timeout='12s'");
+             const state=(await cn.query("select current_database()='skillup_staging' and current_user='skillup_staging' and current_setting('transaction_read_only')='on' as safe")).rows[0];
+             assert.equal(state.safe,true);
+             step="expansion assessment releases";
+             const banks=(await cn.query(`select
+               (select count(*)::int from v2_assessment_pilot_releases where withdrawn_at is null) pilot_live,
+               (select count(*)::int from v2x_banks) banks,
+               (select count(*)::int from v2x_banks where state='frozen') frozen,
+               (select count(*)::int from v2x_releases where withdrawn_at is null) released,
+               (select count(*)::int from v2x_variants where variant_no=0) primaries,
+               (select count(*)::int from v2x_variants where variant_no>0) alternatives,
+               (select count(*)::int from v2x_approvals a join v2x_banks b on a.bank_id=b.id and a.content_digest=b.content_digest) digest_approvals,
+               (select count(distinct b.module_version_id)::int from v2x_banks b join v2x_releases r on r.bank_id=b.id and r.withdrawn_at is null and r.content_digest=b.content_digest
+                 join v2x_approvals s on s.bank_id=b.id and s.content_digest=b.content_digest and s.review_kind='subject'
+                 join v2x_approvals a on a.bank_id=b.id and a.content_digest=b.content_digest and a.review_kind='accessibility'
+                 where b.state='frozen' and s.reviewer_id<>a.reviewer_id and r.publisher_id not in (a.reviewer_id,s.reviewer_id)) approved_released_modules,
+               (select count(*)::int from v2_written_grade_jobs) pilot_written_jobs,
+               (select count(*)::int from v2x_attempts where points is null) unscored_expansion_attempts`)).rows[0];
+             console.log("QA_BANK_AUDIT "+JSON.stringify(banks));
+             step="bank coverage";
+             const coverage=(await cn.query(`with sets as (
+                select s.bank_id,s.slot_id,count(*) filter(where v.variant_no=0) as primary_count,
+                  count(*) filter(where v.variant_no>0) as alternatives,
+                  count(*) filter(where ev.variant_id is null) as gaps
+                from v2x_slots s join v2x_releases rel on rel.bank_id=s.bank_id and rel.withdrawn_at is null
+                left join v2x_variants v on v.bank_id=s.bank_id and v.slot_id=s.slot_id
+                left join v2x_evaluators ev on ev.bank_id=v.bank_id and ev.slot_id=v.slot_id and ev.variant_id=v.variant_id
+                group by s.bank_id,s.slot_id
+               ) select count(*)::int slots,count(*) filter(where primary_count=1)::int primary_coverage,
+                 count(*) filter(where alternatives>=1)::int alternate_coverage,sum(gaps)::int missing_evaluators,
+                 (select count(distinct content_digest)::int from v2x_banks) bank_digests,
+                 (select count(*)::int from v2x_releases rel where rel.withdrawn_at is null and exists(select 1 from v2x_reviewer_grants g
+                   where g.bank_id=rel.bank_id and rel.publisher_id=g.granted_by and g.revoked_at is null and g.expires_at>now()
+                   and v2_has_editorial_role(g.reviewer_id,'content_reviewer') and v2_has_editorial_role(rel.publisher_id,'publisher'))) as banks_with_current_reviewer
+                from sets`)).rows[0];
+             console.log("QA_BANK_COVERAGE "+JSON.stringify(coverage));
+             step="staging payment consistency";
+             const pay=(await cn.query(`select
+               (select count(*)::int from payment_service_subscription_state s join entitlements e on e.id=s.entitlement_id and e.user_id=s.user_id where s.subscription_status in ('canceled','expired') and e.status in ('active','grace')) as terminal_with_access,
+               (select count(*)::int from payment_service_webhook_events where processing_status='failed') as failed_webhooks,
+               (select count(*)::int from payment_service_webhook_events where processing_status='received' and received_at<now()-interval '15 minutes') as unprocessed_over_15min,
+               (select count(*)::int from v2x_attempts where points is null and created_at<now()-interval '24 hours') as pending_over_24h,
+               (select count(distinct bank_id)::int from v2x_grants where expires_at>now() and revoked_at is null) as banks_with_live_grants`)).rows[0];
+             console.log("QA_CONSISTENCY_AUDIT "+JSON.stringify(pay));
+             step="migration journal";
+             const path="/app/node_modules/@skillup/database/drizzle/";
+             const journal=JSON.parse(readFileSync(path+"meta/_journal.json","utf8")).entries;
+             const applied=(await cn.query("select created_at::text as ts,hash from drizzle.__drizzle_migrations order by id")).rows;
+             const matched=journal.filter((row,i)=>applied[i]?.ts===String(row.when)&&applied[i].hash===createHash("sha256").update(readFileSync(path+row.tag+".sql")).digest("hex"));
+             console.log("QA_PREVIOUS_POSITIONAL_CHECK "+JSON.stringify({journal:journal.length,applied:applied.length,exact:matched.length,latest:journal.at(-1).tag}));
+             const expected=journal.map(row=>({ts:String(row.when),hash:createHash("sha256").update(readFileSync(path+row.tag+".sql")).digest("hex"),tag:row.tag}));
+             const same=(a,b)=>a.ts===b.ts&&a.hash===b.hash;
+             const diff=expected.filter(r=>!applied.some(a=>same(r,a)));
+             const extras=applied.filter((a,i)=>!expected.some(r=>same(r,a))||applied.findIndex(v=>same(a,v))<i);
+             console.log("QA_JOURNAL_COMPARISON "+JSON.stringify({missing:diff.map(x=>x.tag),unmatched:extras.map(row=>({ts:row.ts,hash:row.hash.slice(0,12),file:expected.find(r=>r.hash===row.hash)?.tag??null,at:expected.find(r=>r.ts===row.ts)?.tag??null})),sameTimeDifferent:diff.filter(r=>applied.some(a=>r.ts===a.ts)).map(r=>r.tag),allAppliedInOrder:expected.every((r,i)=>i===0||applied.findIndex(a=>same(r,a))>applied.findIndex(a=>same(expected[i-1],a)))}));
+             assert.equal(pay.terminal_with_access,0);assert.equal(pay.failed_webhooks,0);assert.equal(pay.unprocessed_over_15min,0);assert.equal(coverage.slots,720);assert.equal(coverage.missing_evaluators,0);assert.equal(coverage.banks_with_current_reviewer,60);assert.equal(coverage.bank_digests,60);assert.equal(diff.length,0);assert.equal(extras.length,1);
+             assert.equal(extras[0].ts,"1790604000000");
+             assert.equal(extras[0].hash.slice(0,12),"87b929322e5a");
+             assert.equal(expected.length,43);
+             assert.ok(expected.every((r,i)=>i===0||applied.findIndex(a=>same(r,a))>applied.findIndex(a=>same(expected[i-1],a))));
+             step="review queue";
+             const pending=(await cn.query(`with outstanding as (
+               select a.created_at,rel.withdrawn_at is null and b.state='frozen' and rel.content_digest=b.content_digest as current_release,
+               exists(select 1 from v2x_reviewer_grants g where g.bank_id=b.id and g.reviewer_id<>r.user_id and g.granted_by=rel.publisher_id and
+                g.revoked_at is null and g.expires_at>now() and v2_has_editorial_role(g.reviewer_id,'content_reviewer') and v2_has_editorial_role(rel.publisher_id,'publisher')) as covered
+               from v2x_attempts a join v2x_runs r on a.run_id=r.id join v2x_banks b on a.bank_id=b.id
+               join v2x_slots s on s.bank_id=a.bank_id and s.slot_id=a.slot_id
+               left join v2x_releases rel on rel.bank_id=b.id
+               where s.response_type='written' and a.points is null and not exists(select 1 from v2x_manual_reviews mr where mr.attempt_id=a.id)
+             ) select count(*)::int pending,
+             count(*) filter(where current_release)::int current_pending,
+             count(*) filter(where current_release and not covered)::int no_reviewer,
+             count(*) filter(where current_release and created_at<now()-interval '24 hours')::int past_24h,
+             count(*) filter(where current_release and created_at<now()-interval '48 hours')::int past_48h,
+             (select count(*)::int from v2x_manual_reviews)::int settled,
+             (select count(*)::int from v2_written_grade_jobs where state='queued') pilot_queued,
+             (select count(*)::int from v2_written_grade_jobs where state='leased') pilot_leased,
+             (select count(*)::int from v2_written_grade_jobs where state in ('review','exhausted')) pilot_manual
+             from outstanding`)).rows[0];
+             assert.equal(pending.pending,0);console.log("QA_REVIEW_AUDIT "+JSON.stringify(pending));
+            }catch(err){console.error("QA_GATE_CHECK_FAILED "+step+" "+err.code);process.exitCode=1}
+            finally{if(cn){await cn.query("rollback").catch(()=>{});cn.release()}if(db)await db.close()}
+
+            NODE
+            docker exec -i --user node -e "EXPECTED_RELEASE=$EXPECTED_RELEASE" "$api_id" node --input-type=module - <<'NODE'
+            import assert from 'node:assert/strict';
+            const e=process.env;
+            try{
+            assert.equal(e.APP_ENV,"staging");assert.equal(e.RELEASE_SHA,e.EXPECTED_RELEASE);
+            assert.equal(e.PUBLIC_APP_URL,"https://skillupshop.codistan.org");
+            assert.equal(e.FEATURE_PAYMENT_SERVICE_ENABLED,"true");
+            assert.equal(new URL(e.PAYMENT_SERVICE_APP_RETURN_URL).origin,e.PUBLIC_APP_URL);
+            assert.equal(new URL(e.PAYMENT_SERVICE_BASE_URL).origin,"https://payments.staging.codistan.org");
+            const sandbox="https://onlinepayments.jazzcash.com.pk/payment-orchestrator/";
+            console.log("QA_SANDBOX_GATES "+JSON.stringify({provider:e.JAZZCASH_V11_LINK_URL?.startsWith(sandbox),merchant:e.JAZZCASH_V11_MERCHANT_ID?.startsWith("MC"),returnToStaging:new URL(e.JAZZCASH_V11_RETURN_URL).origin===e.PUBLIC_APP_URL,configuredClassic:["MERCHANT_ID","PASSWORD","INTEGRITY_SALT"].every(k=>!!e["JAZZCASH_"+k]),testWallet:!!e.TEST_MSISDN,checkoutBypass:e.PREMIUM_CHECKOUT_BYPASS==="true"}));
+            for(const [key,path] of [["health","https://payments.staging.codistan.org/v1/health"],["billing","http://127.0.0.1:3001/v1/billing/plans"],["commercial","http://127.0.0.1:3001/v1/commercial/plans"],["v11","http://127.0.0.1:3001/v1/premium/billing/jazzcash-v11/status"]]){
+             try{
+             const r=await fetch(path,{redirect:"error",signal:AbortSignal.timeout(20000)});
+             const body=await r.json().catch(()=>({}));
+             const arr=Array.isArray(body)?body:Array.isArray(body.plans)?body.plans:[];
+             console.log("QA_PAYMENT_CHECK "+JSON.stringify({key,status:r.status,ok:r.ok,enabled:body.enabled===true,mode:body.checkoutMode==="jazzcash_wallet_link",plans:arr.filter(p=>/^(premium-)?(monthly|yearly)$/.test(p.code)).map(p=>({code:p.code,available:p.checkoutAvailable,amount:p.amountMinor??p.fullAmountMinor,trial:p.trialHours}))}));
+             }catch{console.log("QA_PAYMENT_CHECK request failed "+key);process.exitCode=1}
+            }
+            }catch{console.error("QA_Staging scope mismatch");process.exitCode=1}
+
+            NODE
+
+            for svc in api web ai-worker;do
+             id="$(compose ps -q "$svc")"
+             base="$(docker inspect -f '{{.Config.Image}}' "$id")"
+             test "$base" = "ghcr.io/skillstep/skillup-platform-$svc:$EXPECTED"
+             test "$(docker inspect -f '{{.Image}}' "$id")" = "$(docker image inspect -f '{{.Id}}' "$base")"
+             test "$(docker inspect -f '{{.State.Health.Status}}:{{.RestartCount}}:{{.State.OOMKilled}}' "$id")" = healthy:0:false
+             digest="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$id" | sed -n 's/^RELEASE_IMAGE_DIGEST=//p')"
+             case "$svc" in
+             api) test "$digest" = 'sha256:42b22b76b0e0f034627a2ba554adc2b45a4d34cc719b36d34c7b6353765854f0';;
+             web) test "$digest" = 'sha256:780afaaf8962be3e3b7985070d03059d7e90333165b807326c8132bb40b559f5';;
+             ai-worker) test "$digest" = 'sha256:2deb8f1b7d63c941c3f7f0b2b2d356f18b1e57ea589eccc044d995823ab46819';;
+             esac
+             echo "QA_DIGEST $svc $digest confirmed healthy restarts=0"
+            done
+            test "$(ro -c "select count(*) from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name='identity_type' and is_nullable='NO' and column_default is null")" = 1
+            echo 'QA_STANDARDIZED current identity schema confirmed'
+            ro <<'SQL'
+            select 'QA_DB_STATE '||count(*)||' enabled foreign keys, '||count(*) filter (where (not convalidated) or exists(select from pg_trigger t where t.tgconstraint=c.oid and t.tgenabled='D'))||' disabled or unvalidated' from pg_constraint c where c.contype='f' and connamespace='public'::regnamespace;
+            select 'QA_ACTIVITY '||status||' '||count(*) from ai_generation_requests group by status;
+            SQL
+
+            export EXPECTED_RELEASE="$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$worker_id")" = "ghcr.io/skillstep/skillup-platform-ai-worker:$EXPECTED_RELEASE"
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$worker_id")" = healthy
+            docker inspect -f 'QA_WORKER_STATE created={{.Created}} last_start={{.State.StartedAt}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} health={{.State.Health.Status}}' "$worker_id"
+            docker logs --timestamps --since 40m "$worker_id" 2>&1 | python3 -c '
+            import re,sys,collections,json
+            counts=collections.Counter()
+            times={}
+            for line in sys.stdin:
+             match=re.match(r"^([0-9T:.Z-]+) ",line)
+             if not match:continue
+             for term in ("ai_worker.started","ai_worker.stopped","Connection refused","Traceback (most recent call last)","Temporary failure in name resolution","timed out","Connection reset","RemoteDisconnected","HTTP Error 503","HTTP Error 502","HTTP Error 401","HTTP Error 403","ai_worker.failed"):
+              if term in line:
+               counts[term]+=1
+               times[term]=match[1][:19]
+            print("QA_WORKER_SIGNALS",json.dumps(counts),json.dumps(times))
+            '
+            # Read only this API container's recent structured request events. Never emit raw logs.
+            docker logs --since 30m "$api_id" 2>&1 | python3 -c '
+            import sys,json
+            names=["learner","unsubscribe","billing","expansion","other"]
+            counts={k:dict(responses=0,ok2xx=0,errors5xx=0,conflict409=0,throttled429=0) for k in names}
+            starts={}
+            for line in sys.stdin:
+             try:
+              j=json.loads(line)
+              if not isinstance(j,dict) or not isinstance(j.get("reqId"),str): continue
+              ident=j["reqId"]
+              if j.get("msg")=="incoming request":
+               path=j["req"]["url"].split("?")[0]
+               key="other"
+               if path.startswith("/v1/commercial/premium/unsubscribe"): key="unsubscribe"
+               elif path.startswith(("/v1/billing/","/v1/commercial/","/v1/premium/")): key="billing"
+               elif path.startswith("/v1/assessments/expansion"): key="expansion"
+               elif path.startswith(("/v1/learn","/v1/gameplay","/v1/levels","/v1/play","/v1/progress","/v1/sessions")): key="learner"
+               starts[ident]=key
+              elif j.get("msg")=="request completed" and ident in starts:
+               st=j["res"]["statusCode"]
+               c=counts[starts.pop(ident)]
+               c["responses"]+=1
+               c["ok2xx"]+=int(200<=st<=299)
+               c["errors5xx"]+=int(st>=500)
+               c["conflict409"]+=int(st==409)
+               c["throttled429"]+=int(st==429)
+             except (KeyError,AttributeError,ValueError,TypeError): continue
+            print("QA_API_AGGREGATE "+json.dumps(counts,separators=(",",":")))
+            print("QA_UNPAIRED_AT_SNAPSHOT",len(starts))
+            '
