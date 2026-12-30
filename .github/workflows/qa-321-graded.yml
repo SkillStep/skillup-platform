@@ -1,4 +1,4 @@
-name: Run all 60 graded banks including synthetic review and retry against isolated staging data
+name: Exercise all 60 staged assessment banks with explicit isolated test configuration
 on:
   push:
     branches: [qa/readiness-graded-20261230]
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 35
     environment: codistan-staging
     steps:
-      - name: Run all 60 graded banks including synthetic review and retry against isolated staging data
+      - name: Exercise all 60 staged assessment banks with explicit isolated test configuration
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
         with:
           host: ${{ secrets.STAGING_HOST }}
@@ -211,7 +211,7 @@ jobs:
             let step='bootstrap',count=0;
             const sessions=new Map();
             const app=Fastify({logger:false});
-            const config={PUBLIC_APP_URL:'https://qa.invalid',SESSION_COOKIE_NAME:'synthetic_session'};
+            const config={APP_ENV:'test',PUBLIC_APP_URL:'https://qa.invalid',SESSION_COOKIE_NAME:'synthetic_session'};
             const service=createExpansionService(pool,true,process.env.EXPECTED);
             const stats={};let failureCode;
             app.setErrorHandler((err,req,reply)=>{failureCode=(/^([0-9A-Z]{5})$/.test(err.code)?err.code:err.name);reply.code(err.statusCode??500).send({failed:true})});
