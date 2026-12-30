@@ -1,0 +1,298 @@
+name: Verify the deployed release across all 60 graded banks and 1922 variants with temporary learners
+on:
+  push:
+    branches: [qa/readiness-gradedfinal-20261230]
+    paths: ['.github/workflows/qa-321-gradedfinal.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-gradedfinal
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-gradedfinal-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Verify the deployed release across all 60 graded banks and 1922 variants with temporary learners
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=e5b429f38fd60e5f013c20f41a887a52a12f8321
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            size="$(ro -c 'select pg_database_size(current_database())')"
+            test "$size" -lt 500000000
+            test "$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)" -gt 2600000
+            test "$(df -Pk /opt/skillup | awk 'NR==2 {print $4}')" -gt 2000000
+            tmp="$(mktemp -d /opt/skillup/.qa-321.XXXXXXXX)"
+            chmod 700 "$tmp"
+            clone=
+            cleanup(){
+              local rc=$?
+              trap - EXIT
+              if [[ "$clone" =~ ^[0-9a-f]{64}$ ]] && [ "$clone" != "$pg" ];then docker rm -fv "$clone" >/dev/null || rc=1; fi
+              if [[ "$tmp" =~ ^/opt/skillup/\.qa-321\.[[:alnum:]]{8}$ ]];then rm -rf -- "$tmp";else rc=1;fi
+              echo "QA_EPHEMERAL_CLEANUP rc=$rc"
+              exit "$rc"
+            }
+            trap cleanup EXIT
+            export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+            clone="$(docker run --network none --memory=1300m --cpus 1 --tmpfs /qa:rw,noexec,nosuid,size=900m -e PGDATA=/qa/data -e POSTGRES_USER=skillup_staging -e POSTGRES_PASSWORD -e POSTGRES_DB=qa_restore_321 -d "$(docker inspect -f '{{.Image}}' "$pg")")"
+            test -n "$clone" && test "$clone" != "$pg"
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            export QA_DB="postgresql://skillup_staging:$POSTGRES_PASSWORD@127.0.0.1:5432/qa_restore_321"
+            unset POSTGRES_PASSWORD
+            for n in $(seq 1 60); do
+              if docker exec "$clone" pg_isready -h 127.0.0.1 -U skillup_staging -d qa_restore_321 >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            copy_sql(){ docker exec -i "$clone" psql -X -qAt -U skillup_staging -d qa_restore_321 -v ON_ERROR_STOP=1 "$@"; }
+            test "$(copy_sql -c 'select current_database()')" = qa_restore_321
+            # All writes below target only the standalone temporary PostgreSQL server on a disabled network.
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            test "$clone" != "$pg"
+            test "$(copy_sql -c 'select current_database()')" = qa_restore_321
+            ro >"$tmp/edges" <<'SQL'
+            select format('with moved as (delete from public.%I a where %s and not exists(select 1 from public.%I b where %s) returning *) insert into recovery_hold.%I overriding system value select * from moved;',cl.relname,string_agg(format('a.%I is not null',la.attname),' and ' order by p.ord),cr.relname,string_agg(format('a.%I=b.%I',la.attname,ra.attname),' and ' order by p.ord),cl.relname)
+            from pg_constraint c cross join lateral unnest(c.conkey,c.confkey) with ordinality p(l,r,ord)
+            join pg_attribute la on la.attrelid=c.conrelid and la.attnum=p.l
+            join pg_attribute ra on ra.attrelid=c.confrelid and ra.attnum=p.r
+            join pg_class cl on cl.oid=c.conrelid join pg_class cr on cr.oid=c.confrelid
+            where c.contype='f' and c.connamespace='public'::regnamespace and cr.relnamespace=c.connamespace
+            group by c.oid,cl.relname,cr.relname order by c.conname;
+            SQL
+            test "$(wc -l < "$tmp/edges")" = 188
+            cat > "$tmp/segregate" <<'SQL'
+            do $$begin if current_database()<>'qa_restore_321' then raise exception 'not an isolated recovery'; end if;end$$;
+            create schema recovery_hold;
+            revoke all on schema recovery_hold from public;
+            select format('create table recovery_hold.%I as table public.%I with no data',tablename,tablename)
+            from pg_tables where schemaname='public'
+            \gexec
+            SQL
+            cat >"$tmp/recount" <<'SQL'
+            set timezone='UTC';
+            set extra_float_digits=3;
+            set datestyle='ISO, YMD';
+            select format('select %L, count(*), md5(coalesce(string_agg(d, '''' order by d),'''')) from (select md5(to_jsonb(a)::text) d from %I.%I a %s) t', schemaname||'.'||tablename,schemaname,tablename,case when schemaname='public' then format('union all select md5(to_jsonb(h)::text) from recovery_hold.%I h',tablename) else '' end)
+            from pg_tables where schemaname in ('public','drizzle') order by schemaname,tablename
+            \gexec
+            select schemaname||'.'||sequencename, coalesce(last_value,0), 'sequence' from pg_sequences where schemaname in ('public','drizzle') order by schemaname,sequencename;
+            SQL
+            cat >"$tmp/count_hold" <<'SQL'
+            select string_agg(format('select %L, count(*) n from recovery_hold.%I having count(*)>0',tablename,tablename),' union all ' order by tablename) from pg_tables where schemaname='recovery_hold'
+            \gexec
+            SQL
+            partition_copy(){
+             copy_sql <"$tmp/segregate"
+             last=-1
+             for cycle in $(seq 1 14); do
+               copy_sql < "$tmp/edges" 2>"$tmp/hold_error" || { echo "QA_FAILURE hold";exit 1; }
+               copy_sql < "$tmp/count_hold" > "$tmp/holdcounts"
+               total="$(awk -F'|' '{sum+=$2} END{print sum+0}' "$tmp/holdcounts")"
+               if [ "$last" = "$total" ]; then break; fi
+               last="$total"
+             done
+             awk -F'|' '{print "QA_HELD " $1, $2}' "$tmp/holdcounts"
+             echo "QA_HISTORY_HELD $total rows on isolated server, no production or staging DML"
+            }
+
+
+            stream_from_staging(){
+             test "$pg" != "$clone"
+             test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+             test "$(copy_sql -c 'select current_database()')" = qa_restore_321
+             docker exec -u postgres -e 'PGOPTIONS=-c default_transaction_read_only=on' "$pg" pg_dump -U skillup_staging -d skillup_staging --lock-wait-timeout=3s --no-comments "$@" 2>/dev/null | copy_sql --single-transaction >/dev/null 2>/dev/null || { echo 'QA_ISOLATION stream halted';exit 1; }
+            }
+            stream_from_staging --section=pre-data --section=data
+            partition_copy
+            stream_from_staging --section=post-data
+            test "$(copy_sql -c "select count(*) from pg_constraint where contype='f' and connamespace='public'::regnamespace and convalidated")" = 188
+            echo 'QA_OFFLINE ephemeral memory database, no retained archive, 188 validated foreign keys'
+
+            test "$clone" != "$pg"
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            artifact="$(docker inspect -f '{{.Image}}' "$api_id")"
+            docker run --rm -i --read-only --no-healthcheck --memory 512m --network "container:$clone" --user node -w /app -e QA_DB -e EXPECTED "$artifact" node --input-type=module - <<'NODE'
+            import {createExpansionService,evaluateExpansionItem,registerExpansionRoutes} from './dist/v2-expansion-service.js';
+            import {createDatabaseClient} from '@skillup/database';
+            import {randomUUID} from 'node:crypto';
+            import Fastify from 'fastify';
+            import assert from 'node:assert/strict';
+            const uri=new URL(process.env.QA_DB);
+            assert.equal(uri.hostname,'127.0.0.1');
+            assert.equal(uri.pathname,'/qa_restore_321');
+            const db=createDatabaseClient({connectionString:uri.href,applicationName:'staging_graded_321'});
+            const {pool}=db;
+            const rows=async(s,p)=> (await pool.query(s,p)).rows;
+            let step='bootstrap',count=0;
+            const sessions=new Map();
+            const app=Fastify({logger:false});
+            const config={APP_ENV:'test',PUBLIC_APP_URL:'https://qa.invalid',SESSION_COOKIE_NAME:'synthetic_session'};
+            const service=createExpansionService(pool,true,process.env.EXPECTED);
+            const stats={};let failureCode;
+            app.setErrorHandler((err,req,reply)=>{failureCode=(/^([0-9A-Z]{5})$/.test(err.code)?err.code:err.name);reply.code(err.statusCode??500).send({failed:true})});
+            registerExpansionRoutes(app,{enabled:true,config,authService:{resolveSession:async token=>sessions.get(token)||null},service});
+            async function send(id,path,payload,code=200,origin=config.PUBLIC_APP_URL){
+             const h={};if(id)h.cookie=config.SESSION_COOKIE_NAME+'='+id;if(origin)h.origin=origin;
+             const res=await app.inject({method:payload?'POST':'GET',url:'/v1/assessments/expansion'+path,headers:h,payload});
+             stats[res.statusCode]=(stats[res.statusCode]||0)+1;
+             if(res.statusCode!==code){console.log('QA_HTTP_UNEXPECTED',code,res.statusCode,failureCode);throw Error('status')}
+             assert.equal(res.headers['cache-control'],'private, no-store');
+             if(code!==200)return;
+             if(!path.startsWith('/reviews'))assert(!/"(correctOptionKeys|correctOrder|correctPairs|private_payload|expected|reference|evaluation|private_response|rubricAnchors)":/.test(res.body));
+             return res.json();
+            }
+            function answer(v,wrong=false){
+             const {evaluation:r}=v.private_payload,i=v.public_payload;
+             const type=r.type;assert.equal(type,i.type);
+             switch(type){
+             case 'choice':return {type,selected:wrong?[i.options.find(o=>!r.correctOptionKeys.includes(o.id)).id]:r.correctOptionKeys};
+             case 'ordering':return {type,ordered:wrong?[...r.correctOrder.slice(1),r.correctOrder[0]]:r.correctOrder};
+             case 'matching':return {type,matches:wrong?r.correctPairs.map((p,k,a)=>({leftKey:p.leftKey,rightKey:a[(k+1)%a.length].rightKey})):r.correctPairs};
+             case 'numeric':return {type,unit:r.unit,value:wrong?(Number(r.expected)>0?'-999999999':'999999999'):r.expected};
+             case 'written':return {type,value:'Isolated QA simulation'.slice(0,i.maxLength)};
+             default:throw Error('unsupported')
+             }
+            }
+            const submit=(x,v,bad=false)=>({requestKey:randomUUID(),slotId:x.next.slotId,variantId:x.next.variantId,response:answer(v,bad)});
+            try{
+             assert.equal((await rows('select current_database() d'))[0].d,'qa_restore_321');
+             const banks=await rows("select b.id,mv.module_id,mv.locale,sk.slug from v2x_banks b join learning_module_versions mv on mv.id=b.module_version_id join learning_modules m on m.id=mv.module_id join learning_paths p on p.id=m.learning_path_id join skills sk on sk.id=p.skill_id join v2x_releases r on r.bank_id=b.id and r.withdrawn_at is null and r.content_digest=b.content_digest where b.state='frozen' order by sk.slug,m.sort_order");
+             assert.equal(banks.length,60);assert.equal(new Set(banks.map(b=>b.module_id)).size,60);
+             const courses=[...new Set(banks.map(b=>b.slug))];assert.equal(courses.length,10);
+             const variants=await rows('select v.*,e.private_payload from v2x_variants v join v2x_evaluators e using(bank_id,slot_id,variant_id)');
+             assert.equal(variants.length,1922);
+             const lookup=new Map();const byType={};let neg=0;
+             for(const v of variants){
+               step='evaluator_'+v.response_type;
+               lookup.set(v.bank_id+v.variant_id,v);
+               byType[v.response_type]=(byType[v.response_type]||0)+1;
+               const test=a=>evaluateExpansionItem(v.public_payload,v.private_payload,a);
+               assert.equal(test(answer(v)),v.response_type==='written'?null:v.max_points);
+               if(v.response_type!=='written'){assert(test(answer(v,true))<v.max_points);neg++}
+               assert.throws(()=>test({...answer(v),unexpected:true}),{statusCode:400})
+             }
+             console.log('QA_EVALUATION',JSON.stringify(byType),'wrong',neg,'invalid',variants.length);
+             step='fixtures';
+             async function actor(){
+               const id=(await rows('insert into users default values returning id'))[0].id;
+               sessions.set(id,{id});return id
+             }
+             const [student,lock,reviewer,denied]=await Promise.all([actor(),actor(),actor(),actor()]);
+             for(const id of [student,lock]){
+               await rows("insert into entitlements(user_id,plan_version_id,status,starts_at,ends_at) select $1,id,'active',now()-interval '1 hour',now()+interval '1 hour' from commercial_plan_versions where status='active' limit 1",[id]);
+               await rows("insert into v2x_grants(bank_id,user_id,expires_at) select bank_id,$1,now()+interval '1 hour' from v2x_releases where withdrawn_at is null",[id]);
+               assert.equal((await rows("select count(*)::int n from v2x_banks where v2x_has_access($1,id)",[id]))[0].n,60)
+             }
+             await rows("insert into admin_principals(user_id,status) values($1,'active')",[reviewer]);
+             await rows("insert into admin_role_assignments(user_id,role,reason) values($1,'content_reviewer','Synthetic offline QA reviewer only')",[reviewer]);
+             await rows("insert into v2x_reviewer_grants(bank_id,reviewer_id,granted_by,expires_at) select bank_id,$1,publisher_id,now()+interval '1 hour' from v2x_releases where withdrawn_at is null",[reviewer]);
+             let written=0,objective=0,locks=0,duplicates=0,settles=0;
+             for(const b of banks){
+               const p='/modules/'+b.module_id+'/runs',params={locale:b.locale};
+               step='access';
+               await send(null,p,params,401);await send(student,p,params,403,null);await send(denied,p,params,404);
+               const x=await send(student,p,params);const run='/runs/'+x.runId;const path=run+'/submissions';
+               assert.deepEqual(await send(student,p,params),x);
+               await send(lock,run,null,404);
+               let current=x;let iter=0;
+               while(current.next){
+                 assert(++iter<=15);
+                 const v=lookup.get(b.id+current.next.variantId);
+                 step='submit_'+v.response_type;
+                 const isWriting=v.response_type==='written';
+                 const payload=submit(current,v,!isWriting);
+                 await send(student,path,{...payload,variantId:'qa_invalid_variant'},409);
+                 const result=await send(student,path,payload);
+                 assert.deepEqual(await send(student,path,payload),result);duplicates++;
+                 await send(student,path,{...payload,slotId:'changed'},409);
+                 if(isWriting){
+                   assert.equal(result.state,'pending');assert.equal(result.points,null);written++;
+                   step='pending';
+                   const attempts=await rows('select id from v2x_attempts where run_id=$1 and request_key=$2',[x.runId,payload.requestKey]);
+                   const attempt=attempts[0].id;
+                   const q=await send(reviewer,'/reviews');
+                   assert(q.some(a=>a.attemptId===attempt));
+                   const detail='/reviews/'+attempt;
+                   await send(student,detail,null,404);
+                   const d=await send(reviewer,detail);
+                   assert.equal(Object.keys(d.anchors).length,5);
+                   assert.equal(d.response,payload.response.value);
+                   const grade={evaluatorVersion:d.evaluatorVersion,criteria:{accuracy:5,reasoning:5,completeness:5,practical_relevance:5,clarity:5}};
+                   step='settle';
+                   await send(student,detail+'/settle',grade,404);
+                   await send(reviewer,detail+'/settle',{...grade,evaluatorVersion:'not-current'},409);
+                   assert.equal((await send(reviewer,detail+'/settle',grade)).awardedPoints,25);
+                   await send(reviewer,detail+'/settle',grade,404);
+                   await send(reviewer,detail,null,404);settles++;
+                 }else{
+                   step='retry_'+v.response_type;
+                   assert.equal(result.state,'retry');
+                   const next=await send(student,run);
+                   assert.equal(next.next.slotId,current.next.slotId);
+                   assert.notEqual(next.next.variantId,current.next.variantId);
+                   assert(next.next.hint);assert.equal(next.next.attemptsRemaining,1);
+                   await send(student,path,{...payload,requestKey:randomUUID()},409);
+                   const correct=submit(next,lookup.get(b.id+next.next.variantId));
+                   const credit=await send(student,path,correct);
+                   assert.equal(credit.points,v.max_points);assert.equal(credit.state,'credited');objective++
+                 }
+                 current=await send(student,run);
+               }
+               step='final';
+               assert.equal(current.state,'passed');assert.equal(current.score.scoreOutOf100,100);
+               assert.equal(current.score.passed,true);assert.deepEqual(await send(student,p,params),current);
+               step='lock';
+               let l=await send(lock,p,params),lr='/runs/'+l.runId;
+               for(let i=0;l.next&&i<16;i++){
+                 const v=lookup.get(b.id+l.next.variantId);
+                 const r=await send(lock,lr+'/submissions',submit(l,v,true));
+                 if(r.state==='locked')break;
+                 l=await send(lock,lr)
+               }
+               const locked=await send(lock,lr);
+               assert.equal(locked.state,'locked');
+               const unlock=new Date(locked.unlockAt);assert.equal(unlock.toISOString().slice(11),'19:00:00.000Z');
+               assert(unlock.getTime()>Date.now()&&unlock.getTime()-Date.now()<=86400000);
+               assert.deepEqual(await send(lock,p,params),locked);locks++;
+               count++;if(count%10===0)console.log('QA_BANKS completed',count,'passed and locked');
+             }
+             step='courses';
+             for(const slug of courses){
+               const summary=await send(student,'/courses/'+slug+'?locale=en');
+               assert.equal(summary.modules.length,6);assert.equal(summary.courseResult.score,100);assert.equal(summary.courseResult.passed,true)
+             }
+             assert.equal(objective,601);assert.equal(written,119);assert.equal(settles,119);assert.equal(duplicates,720);
+             console.log('QA_RESULT',JSON.stringify({count,objective,written,settles,duplicates,locks,courses:courses.length,stats}));
+            }catch(e){
+             console.log('QA_BANK_FAILURE',step,count,e.name,String(e.code||'').slice(0,20),e.stack.split('\n').filter(s=>s.includes('eval1')).map(s=>s.match(/eval1:\d+/)?.[0]).slice(-2).join(' '));
+             process.exitCode=1;
+            }finally{await app.close();await db.close()}
+            NODE
