@@ -1,0 +1,102 @@
+name: Reconcile staging only historical identity default after full isolated cutback
+on:
+  push:
+    branches: [qa/readiness-reconcile-20261230]
+    paths: ['.github/workflows/qa-321-reconcile.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-reconcile
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-reconcile-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Reconcile staging only historical identity default after full isolated cutback
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=f773db123bc21abe631169510cc81597222155e2
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            for path in /opt/skillup /opt/skillup/backups /opt/skillup/backup /var/backups/skillup-staging; do
+             if [ -d "$path" ] && [ ! -L "$path" ]; then
+              echo "QA_ARCHIVES $path"
+              find "$path" -xdev -maxdepth 2 -type f \( -iname '*.dump*' -o -iname '*.sql*' -o -iname '*.backup*' -o -iname '*pgdump*' \) -size +100k -printf '%TY-%Tm-%Td %s\n' | sort | uniq -c | head -40
+             fi
+            done
+            echo "QA_LINGER $(loginctl show-user "$(id -u)" -p Linger --value || true)"
+            echo "QA_USER_TIMER_COUNT $(systemctl --user list-timers --all --no-legend|grep -c skillup || true)"
+            docker compose version --short |sed 's/^/QA_COMPOSE /'
+            echo "QA_ZONE $(date -u +%FT%T)"
+
+            verify_migrations(){
+             docker exec -i --user node "$api_id" node --input-type=module - <<'NODE' | sort -n >"$audit/canonical"
+            import fs from 'node:fs';
+            import {createHash} from 'node:crypto';
+            const dir='/app/node_modules/@skillup/database/drizzle/';
+            const {entries}=JSON.parse(fs.readFileSync(dir+'meta/_journal.json','utf8'));
+            if(entries.length!==43)throw new Error('candidate migration list changed');
+            for (const {tag,when} of entries)console.log(when+'|'+createHash('sha256').update(fs.readFileSync(dir+tag+'.sql')).digest('hex'));
+            console.log('1790604000000|87b929322e5a741b23c961bcb17ac402a01e2420140e666b9d17d5a9e096ae75');
+            NODE
+             ro -c 'select created_at,hash from drizzle.__drizzle_migrations order by created_at' >"$audit/history"
+             cmp -s "$audit/canonical" "$audit/history" || { echo "QA_MISMATCH journal";exit 1; }
+             test "$(ro -c 'select count(*) from public.auth_challenges where identity_type is null or identity_normalized is null or identity_display is null')" = 0
+             echo "QA_MIGRATIONS exact 43 active and 1 preserved historical, identity columns populated"
+            }
+            audit="$(mktemp -d /opt/skillup/.check-321.XXXXXXXX)"
+            trap 'rm -f "$audit/history" "$audit/canonical";rmdir "$audit"' EXIT
+            verify_migrations
+
+            test "$(compose ps -q api)" = "$api_id"
+            test "$(compose ps -q postgres)" = "$pg"
+            docker exec -i "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 <<'SQL'
+            begin;
+            set local lock_timeout='2s';
+            set local statement_timeout='10s';
+            do $$
+            begin
+             if current_database() not in ('qa_restore_321','skillup_staging') or current_user<>'skillup_staging' then raise exception 'Wrong database';end if;
+             if (select count(*) from drizzle.__drizzle_migrations where created_at=1790604000000 and hash='87b929322e5a741b23c961bcb17ac402a01e2420140e666b9d17d5a9e096ae75')<>1
+               or (select count(*) from drizzle.__drizzle_migrations)<>44 then raise exception 'Unrecognized migration history'; end if;
+             if exists(select 1 from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name='email_normalized')
+               or (select count(*) from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name in ('identity_type','identity_normalized','identity_display') and is_nullable='NO')<>3
+               then raise exception 'Unexpected identity schema'; end if;
+             if exists(select 1 from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name='identity_type' and column_default is not null) then
+               if not exists(select 1 from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name='identity_type' and column_default=$v$'email'::text$v$) then raise exception 'Unrecognized default';end if;
+               alter table public.auth_challenges alter column identity_type drop default;
+             end if;
+            end $$;
+            commit;
+            SQL
+            test "$(ro -c "select count(*) from information_schema.columns where table_schema='public' and table_name='auth_challenges' and column_name='identity_type' and is_nullable='NO' and column_default is null")" = 1
+            verify_migrations
+            echo 'QA_SCHEMA explicit identity type restored, all journal entries retained'
