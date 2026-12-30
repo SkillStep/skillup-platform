@@ -1,4 +1,4 @@
-name: Rehearse a full staging restore and the historical identity correction without network
+name: Verify complete isolated restore and staging schema rehearsal
 on:
   push:
     branches: [qa/readiness-restore-20261230]
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 35
     environment: codistan-staging
     steps:
-      - name: Rehearse a full staging restore and the historical identity correction without network
+      - name: Verify complete isolated restore and staging schema rehearsal
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
         with:
           host: ${{ secrets.STAGING_HOST }}
@@ -114,7 +114,15 @@ jobs:
             restore_all(){
              test "$clone" != "$pg"
              test "$(docker exec -u postgres "$pg" sha256sum "$work/full.dump"|cut -d' ' -f1)" = "$archive_hash"
-             docker exec -u postgres "$pg" cat "$work/full.dump" | docker exec -i "$clone" pg_restore --exit-on-error --single-transaction -U skillup_staging -d qa_restore_321 >"$tmp/restorelog" 2>&1 || { echo "QA_FAILURE restore"; grep -Eo 'role "[^"]+" does not exist|unrecognized configuration parameter|permission denied|already exists|violates [a-z]+ constraint|out of memory|No space left on device|could not execute query' "$tmp/restorelog" | head -4 |sed 's/role ".*"/role/'||true;exit 1; }
+             docker exec -u postgres "$pg" cat "$work/full.dump" | docker exec -i "$clone" pg_restore --exit-on-error --single-transaction -U skillup_staging -d qa_restore_321 >"$tmp/restorelog" 2>&1 || { echo "QA_FAILURE restore"; python3 - "$tmp/restorelog" <<'RESTERR'
+            import re,sys
+            for line in open(sys.argv[1]):
+             if "ERROR:" in line or 'pg_restore: error:' in line:
+              v=re.sub(r"['\"][^'\"]*['\"]",'(redacted)',line.strip().split('DETAIL:')[0])
+              print("QA_RESTORE_REASON", re.sub(r'[^A-Za-z _.:()]','',v)[:200])
+             if 'Command was:' in line:print('QA_OPERATION',re.sub('[^A-Za-z_ ]','',line.split('Command was:')[1])[:48])
+            RESTERR
+            exit 1; }
             }
             compare_copy(){
              copy_sql <"$tmp/tables.sql" > "$tmp/restored"
