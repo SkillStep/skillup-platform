@@ -1,0 +1,112 @@
+name: Compare every staging column, index, constraint, trigger, view and routine to the current migration set
+on:
+  push:
+    branches: [qa/readiness-drift-20261230]
+    paths: ['.github/workflows/qa-321-drift.yml']
+permissions:
+  contents: read
+concurrency:
+  group: skillup-qa-321-drift
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == 'waseem99' && github.repository == 'SkillStep/skillup-platform' && github.ref == 'refs/heads/qa/readiness-drift-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: codistan-staging
+    steps:
+      - name: Compare every staging column, index, constraint, trigger, view and routine to the current migration set
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          fingerprint: ${{ secrets.STAGING_SSH_HOST_FINGERPRINT }}
+          timeout: 30s
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            umask 077
+            cd /opt/skillup
+            export EXPECTED=e5b429f38fd60e5f013c20f41a887a52a12f8321
+            compose() { docker compose -f docker-compose.staging.yml "$@"; }
+            api_id="$(compose ps -q api)"
+            web_id="$(compose ps -q web)"
+            worker_id="$(compose ps -q ai-worker)"
+            pg="$(compose ps -q postgres)"
+            test -n "$api_id" && test -n "$web_id" && test -n "$pg"
+            test "$(docker inspect -f '{{.Name}}' "$pg")" = /skillup-postgres-staging-container
+            test "$(docker inspect -f '{{.State.Health.Status}}' "$pg")" = healthy
+            test "$(docker inspect -f '{{.Config.Image}}' "$api_id")" = "ghcr.io/skillstep/skillup-platform-api:$EXPECTED"
+            test "$(docker inspect -f '{{.Config.Image}}' "$web_id")" = "ghcr.io/skillstep/skillup-platform-web:$EXPECTED"
+            test "$(docker exec --user node "$api_id" node -p "process.env.APP_ENV==='staging' && process.env.PUBLIC_APP_URL==='https://skillupshop.codistan.org' && new URL(process.env.DATABASE_URL).pathname==='/skillup_staging'")" = true
+            for url in http://127.0.0.1:4020/v1/ready http://127.0.0.1:3020/api/health; do
+              curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys,os; j=json.load(sys.stdin); assert j["status"]=="ok" and j["releaseSha"]==os.environ["EXPECTED"];print("QA_RELEASE",j["service"],j["releaseSha"],j["imageDigest"])'
+            done
+            ro(){ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=3000" "$pg" psql -X -qAt -U skillup_staging -d skillup_staging -v ON_ERROR_STOP=1 "$@"; }
+            test "$(ro -c "select current_database()||':'||current_user||':'||current_setting('transaction_read_only')")" = 'skillup_staging:skillup_staging:on'
+
+            size="$(ro -c 'select pg_database_size(current_database())')"
+            test "$size" -lt 500000000
+            test "$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)" -gt 2600000
+            test "$(df -Pk /opt/skillup | awk 'NR==2 {print $4}')" -gt 2000000
+            tmp="$(mktemp -d /opt/skillup/.qa-321.XXXXXXXX)"
+            chmod 700 "$tmp"
+            clone=
+            cleanup(){
+              local rc=$?
+              trap - EXIT
+              if [[ "$clone" =~ ^[0-9a-f]{64}$ ]] && [ "$clone" != "$pg" ];then docker rm -fv "$clone" >/dev/null || rc=1; fi
+              if [[ "$tmp" =~ ^/opt/skillup/\.qa-321\.[[:alnum:]]{8}$ ]];then rm -rf -- "$tmp";else rc=1;fi
+              echo "QA_EPHEMERAL_CLEANUP rc=$rc"
+              exit "$rc"
+            }
+            trap cleanup EXIT
+            export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+            clone="$(docker run --network none --memory=1300m --cpus 1 --tmpfs /qa:rw,noexec,nosuid,size=900m -e PGDATA=/qa/data -e POSTGRES_USER=skillup_staging -e POSTGRES_PASSWORD -e POSTGRES_DB=qa_restore_321 -d "$(docker inspect -f '{{.Image}}' "$pg")")"
+            test -n "$clone" && test "$clone" != "$pg"
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$clone")" = none
+            export QA_DB="postgresql://skillup_staging:$POSTGRES_PASSWORD@127.0.0.1:5432/qa_restore_321"
+            unset POSTGRES_PASSWORD
+            for n in $(seq 1 60); do
+              if docker exec "$clone" pg_isready -h 127.0.0.1 -U skillup_staging -d qa_restore_321 >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            copy_sql(){ docker exec -i "$clone" psql -X -qAt -U skillup_staging -d qa_restore_321 -v ON_ERROR_STOP=1 "$@"; }
+            test "$(copy_sql -c 'select current_database()')" = qa_restore_321
+            export DATABASE_URL="$QA_DB"
+            artifact="$(docker inspect -f '{{.Image}}' "$api_id")"
+            docker run --rm -i --read-only --no-healthcheck --memory=384m --network "container:$clone" --user node -w /app -e DATABASE_URL "$artifact" node node_modules/@skillup/database/dist/cli/migrate.js >"$tmp/migrate" 2>&1 || { echo 'QA_FAILURE clean migrations';exit 1; }
+            test "$(copy_sql -c 'select count(*) from drizzle.__drizzle_migrations')" = 43
+            echo 'QA_REFERENCE clean 43-migration image installed in isolated memory'
+            cat >"$tmp/layout" <<'SQL'
+            select 'column',table_name,column_name,md5(jsonb_build_array(data_type,udt_name,is_nullable,column_default,is_generated)::text) from information_schema.columns where table_schema='public'
+            union all select 'trigger',tgrelid::regclass::text,tgname,md5(pg_get_triggerdef(oid)) from pg_trigger where not tgisinternal and tgrelid in(select oid from pg_class where relnamespace='public'::regnamespace)
+            union all select 'switch',tgrelid::regclass::text,tgname,tgenabled::text from pg_trigger where not tgisinternal and tgrelid in(select oid from pg_class where relnamespace='public'::regnamespace)
+            union all select 'function',p.proname,md5(pg_get_function_identity_arguments(p.oid)),md5(pg_get_functiondef(p.oid)) from pg_proc p where p.pronamespace='public'::regnamespace and prokind='f'
+            union all select 'constraint',conrelid::regclass::text,conname,md5(pg_get_constraintdef(oid)) from pg_constraint where connamespace='public'::regnamespace
+            union all select 'index',tablename,indexname,md5(indexdef) from pg_indexes where schemaname='public'
+            union all select 'view',viewname,'definition',md5(definition) from pg_views where schemaname='public'
+            order by 1,2,3;
+            SQL
+            copy_sql <"$tmp/layout" >"$tmp/ideal"
+            compare_schema(){
+             ro <"$tmp/layout" >"$tmp/runtime"
+             python3 - "$tmp/ideal" "$tmp/runtime" <<'PY'
+            import sys,collections
+            def read(f):
+             return {tuple(x.strip().split('|')[:3]):x.strip().split('|')[3] for x in open(f)}
+            a,b=map(read,sys.argv[1:])
+            delta=[(k,a.get(k),b.get(k)) for k in sorted(a.keys()|b.keys()) if a.get(k)!=b.get(k)]
+            print('QA_SCHEMA_TOTAL',len(a),len(b),'deltas',len(delta),dict(collections.Counter(k[0] for k in a)))
+            for k,old,new in delta[:18]:
+             print('QA_DIFF',*k,'reference',old,'staging',new)
+            PY
+            }
+            compare_schema
+            ro <<'SQL'
+            select 'QA_ORDER_GROUP '||status||' '||count(*)||' last='||max(created_at)::date from payment_orders group by status;
+            select 'QA_MISSING_LEDGERS captures='||count(*) filter(where o.status in ('succeeded','refunded') and not exists(select from payment_financial_effects f where f.order_id=o.id and f.effect_type='capture'))||' refunds='||count(*) filter(where status='refunded' and not exists(select from payment_financial_effects f where f.order_id=o.id and f.effect_type='refund')) from payment_orders o;
+            select 'QA_ORDER_FIELDS '||string_agg(column_name,',') from information_schema.columns where table_name='payment_orders' and table_schema='public' and is_nullable='NO' and column_default is null;
+            select 'QA_MONEY_HISTORY '||provider||' '||effect_type||' '||status||' '||count(*)||' most_recent='||max(created_at)::date from payment_financial_effects f where not exists(select 1 from payment_orders o where o.id=f.order_id) group by provider,effect_type,status;
+            SQL
