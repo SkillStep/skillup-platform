@@ -63,7 +63,7 @@ function isCurrentPlan(plan: Plan, entitlement: Entitlement | null): boolean {
 
 function badgeLabel(plan: Plan, current: boolean): string {
   if (current) return "Current Plan";
-  return plan.billingPeriod === "year" ? "Coming soon" : "Flexible";
+  return plan.billingPeriod === "year" ? "Best value" : "Flexible";
 }
 
 export function PremiumOffer({
@@ -158,7 +158,7 @@ export function PremiumOffer({
                 <span>/{plan.billingPeriod}</span>
               </p>
               {yearly && !current ? (
-                <p className={styles["saving"]}>Yearly Premium is coming soon.</p>
+                <p className={styles["saving"]}>Yearly Premium is PKR 4,999 per year.</p>
               ) : null}
               <ul className={styles["features"]}>
                 {plan.capabilities.map((capability) => (
@@ -174,14 +174,6 @@ export function PremiumOffer({
                 >
                   Current Plan
                 </button>
-              ) : yearly ? (
-                <button
-                  type="button"
-                  className={`${styles["action"]} ${styles["actionDisabled"]}`}
-                  disabled
-                >
-                  Coming soon
-                </button>
               ) : (
                 <Link className={styles["action"]} href={landingHref as Route}>
                   Select Plan
@@ -190,9 +182,7 @@ export function PremiumOffer({
               <p className={styles["note"]}>
                 {current
                   ? "This is your active SkillUp Premium plan."
-                  : yearly
-                    ? "Yearly billing will open here when the campaign is ready."
-                    : "Continue to enter your JazzCash number and complete Subscribe Now on the Premium landing page. SkillUp grants Premium only after a verified JazzCash response."}
+                  : "Continue to enter your JazzCash number and complete Subscribe Now on the Premium landing page. SkillUp grants Premium only after a verified JazzCash response."}
               </p>
             </article>
           );

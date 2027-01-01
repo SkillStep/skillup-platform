@@ -23,7 +23,12 @@ import {
   premiumAttributionJson,
   sanitizePremiumAttribution,
 } from "./premium-attribution.js";
-import { cancelAtProvider, recordCancellation, remotePremiumPlan } from "./premium-cancellation.js";
+import {
+  cancelAtProvider,
+  recordCancellation,
+  remotePremiumPlan,
+  unlinkWalletAtProvider,
+} from "./premium-cancellation.js";
 import { BoundedRateLimitStore } from "./rate-limit.js";
 import { requireAuthenticatedLearner, requireTrustedRequestOrigin } from "./request-auth.js";
 
@@ -525,7 +530,10 @@ export function createCommercialService(
     pool: DatabaseClient["pool"];
     config: ApiConfig;
     jazzCashCps?: JazzCashCpsClient;
-    paymentClient?: Pick<ExternalPaymentClient, "getStatus" | "cancelSubscription">;
+    paymentClient?: Pick<
+      ExternalPaymentClient,
+      "getStatus" | "cancelSubscription" | "unlinkWallet"
+    >;
     now?: () => Date;
   }>,
 ): CommercialService {
@@ -1263,6 +1271,20 @@ export function createCommercialService(
         : null;
       const cancelledAt = now();
       const connection = await options.pool.connect();
+      let result:
+        | { entitlement: null; cancelled: boolean }
+        | {
+            cancelled: true;
+            entitlement: {
+              id: string;
+              planCode: "premium-monthly" | "premium-yearly";
+              status: "cancelled";
+              startsAt: string;
+              endsAt: string;
+              graceEndsAt: null;
+              capabilities: readonly string[];
+            };
+          };
       try {
         await connection.query("begin");
         const remoteCancelled = await recordCancellation(connection, userId, proof);
@@ -1300,88 +1322,92 @@ export function createCommercialService(
         if (locked.rows.length === 0) {
           if (!remoteCancelled) {
             await connection.query("commit");
-            return { entitlement: null, cancelled: false };
+            result = { entitlement: null, cancelled: false };
+          } else {
+            await connection.query(
+              `update jazzcash_wallet_links
+                  set status = 'revoked', revoked_at = coalesce(revoked_at, $2), updated_at = $2
+                where user_id = $1 and status = 'active'`,
+              [userId, cancelledAt],
+            );
+            await connection.query("commit");
+            result = { entitlement: null, cancelled: remoteCancelled };
           }
+        } else {
+          for (const row of locked.rows) {
+            await connection.query(
+              `update entitlements
+                  set status = 'cancelled',
+                      cancelled_at = coalesce(cancelled_at, $2),
+                      grace_ends_at = null,
+                      ends_at = case
+                        when least(ends_at, $2) > starts_at then least(ends_at, $2)
+                        else starts_at + interval '1 second'
+                      end,
+                      updated_at = $2
+                where id = $1`,
+              [row.id, cancelledAt],
+            );
+            await connection.query(
+              `insert into entitlement_events (
+                 entitlement_id,
+                 action,
+                 actor_type,
+                 reason,
+                 previous_status,
+                 next_status
+               )
+               values ($1, 'cancel', 'system', $2, $3, 'cancelled')`,
+              [row.id, "Learner unsubscribed from Premium; access locked immediately.", row.status],
+            );
+            await connection.query(
+              `insert into commercial_events (
+                 user_id,
+                 event_name,
+                 plan_code,
+                 entitlement_id,
+                 properties
+               )
+               values ($1, 'entitlement_cancelled', $2, $3, '{"immediateLock":true,"source":"learner_unsubscribe"}'::jsonb)`,
+              [userId, row.plan_code, row.id],
+            );
+          }
+
           await connection.query(
             `update jazzcash_wallet_links
                 set status = 'revoked', revoked_at = coalesce(revoked_at, $2), updated_at = $2
               where user_id = $1 and status = 'active'`,
             [userId, cancelledAt],
           );
+
           await connection.query("commit");
-          return { entitlement: null, cancelled: remoteCancelled };
+
+          const primary = locked.rows[0];
+          if (!primary) {
+            result = { entitlement: null, cancelled: false };
+          } else {
+            result = {
+              cancelled: true,
+              entitlement: {
+                id: primary.id,
+                planCode: primary.plan_code,
+                status: "cancelled",
+                startsAt: primary.starts_at.toISOString(),
+                endsAt: cancelledAt.toISOString(),
+                graceEndsAt: null,
+                capabilities: primary.capabilities,
+              },
+            };
+          }
         }
-
-        for (const row of locked.rows) {
-          await connection.query(
-            `update entitlements
-                set status = 'cancelled',
-                    cancelled_at = coalesce(cancelled_at, $2),
-                    grace_ends_at = null,
-                    ends_at = case
-                      when least(ends_at, $2) > starts_at then least(ends_at, $2)
-                      else starts_at + interval '1 second'
-                    end,
-                    updated_at = $2
-              where id = $1`,
-            [row.id, cancelledAt],
-          );
-          await connection.query(
-            `insert into entitlement_events (
-               entitlement_id,
-               action,
-               actor_type,
-               reason,
-               previous_status,
-               next_status
-             )
-             values ($1, 'cancel', 'system', $2, $3, 'cancelled')`,
-            [row.id, "Learner unsubscribed from Premium; access locked immediately.", row.status],
-          );
-          await connection.query(
-            `insert into commercial_events (
-               user_id,
-               event_name,
-               plan_code,
-               entitlement_id,
-               properties
-             )
-             values ($1, 'entitlement_cancelled', $2, $3, '{"immediateLock":true,"source":"learner_unsubscribe"}'::jsonb)`,
-            [userId, row.plan_code, row.id],
-          );
-        }
-
-        await connection.query(
-          `update jazzcash_wallet_links
-              set status = 'revoked', revoked_at = coalesce(revoked_at, $2), updated_at = $2
-            where user_id = $1 and status = 'active'`,
-          [userId, cancelledAt],
-        );
-
-        await connection.query("commit");
-
-        const primary = locked.rows[0];
-        if (!primary) {
-          return { entitlement: null, cancelled: false };
-        }
-        return {
-          cancelled: true,
-          entitlement: {
-            id: primary.id,
-            planCode: primary.plan_code,
-            status: "cancelled",
-            startsAt: primary.starts_at.toISOString(),
-            endsAt: cancelledAt.toISOString(),
-            graceEndsAt: null,
-            capabilities: primary.capabilities,
-          },
-        };
       } catch (error) {
         await connection.query("rollback").catch(() => undefined);
         throw error;
       } finally {
         connection.release();
       }
+      if (paymentClient) await unlinkWalletAtProvider(paymentClient, userId);
+      return result;
     },
 
     lookupPremiumByMsisdn: async (msisdn, learnerId) => {
