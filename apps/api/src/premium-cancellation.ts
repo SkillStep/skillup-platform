@@ -11,7 +11,31 @@ import {
 } from "./external-payment-client.js";
 import { digispherePlanCodeForLocal } from "./payment-service-plan-catalog.js";
 
-type Client = Pick<ExternalPaymentClient, "getStatus" | "cancelSubscription">;
+type Client = Pick<ExternalPaymentClient, "getStatus" | "cancelSubscription" | "unlinkWallet">;
+
+const RATE_LIMIT_RETRY_DELAYS_MS = [200, 400, 800, 1200] as const;
+
+function isRateLimited(error: unknown): boolean {
+  return error instanceof ExternalPaymentRequestError && error.statusCode === 429;
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withRateLimitRetry<T>(operation: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= RATE_LIMIT_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      if (!isRateLimited(error) || attempt === RATE_LIMIT_RETRY_DELAYS_MS.length) throw error;
+      await sleep(RATE_LIMIT_RETRY_DELAYS_MS[attempt] ?? 1200);
+    }
+  }
+  throw lastError;
+}
 
 export class CancellationUnavailable extends Error {
   readonly statusCode = 503;
@@ -77,10 +101,24 @@ function openSubscriptions(config: ApiConfig, status: ExternalPaymentStatus) {
 
 export async function remotePremiumPlan(config: ApiConfig, client: Client, userId: string) {
   try {
-    const [item] = openSubscriptions(config, await client.getStatus(userId));
+    const [item] = openSubscriptions(
+      config,
+      await withRateLimitRetry(() => client.getStatus(userId)),
+    );
     return item ? planFor(config, item) : null;
   } catch {
     throw new CancellationUnavailable();
+  }
+}
+
+export async function unlinkWalletAtProvider(client: Client, userId: string) {
+  try {
+    await withRateLimitRetry(() => client.unlinkWallet(userId));
+  } catch (error) {
+    // Already unlinked wallets can 404. Any other failure leaves landing resubscribe blocked.
+    if (!(error instanceof ExternalPaymentRequestError) || error.statusCode !== 404) {
+      throw new CancellationUnavailable();
+    }
   }
 }
 
@@ -88,18 +126,20 @@ export async function cancelAtProvider(config: ApiConfig, client: Client, userId
   // Never take a subscription ID from the browser. Complete bounded network calls
   // before acquiring database locks. A retry re-reads the provider after any failure.
   try {
-    const before = await client.getStatus(userId);
+    const before = await withRateLimitRetry(() => client.getStatus(userId));
     const targets = openSubscriptions(config, before);
     for (const target of targets) {
       try {
-        await client.cancelSubscription(target.id);
+        await withRateLimitRetry(() => client.cancelSubscription(target.id));
       } catch (error) {
         // A concurrent cancellation can return 404. Only the readback proves success.
         if (!(error instanceof ExternalPaymentRequestError) || error.statusCode !== 404)
           throw error;
       }
     }
-    const after = targets.length ? await client.getStatus(userId) : before;
+    const after = targets.length
+      ? await withRateLimitRetry(() => client.getStatus(userId))
+      : before;
     if (openSubscriptions(config, after).length) throw new CancellationUnavailable();
     const closed = new Set(after.subscriptions.filter((s) => !isOpen(s.status)).map((s) => s.id));
     if (targets.some((s) => !closed.has(s.id))) throw new CancellationUnavailable();

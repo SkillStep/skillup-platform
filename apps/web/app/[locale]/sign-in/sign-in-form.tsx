@@ -306,8 +306,7 @@ export function SignInForm({ returnTo, mode = "learner", intent = "sign-in" }: S
         </p>
       ) : (
         <p className={styles["privacy"]}>
-          Existing learners who previously used OTP can sign in with password Abc@123, then change
-          it later from support if needed.
+          Use the password created for this JazzCash number. If you cannot sign in, contact support.
         </p>
       )}
     </div>
